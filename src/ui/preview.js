@@ -7,6 +7,8 @@ import { PdfPreview } from './pdf-preview.js';
 import { OfficePreview } from './office-preview.js';
 import { useMediaViewport } from './preview-zoom.js';
 import { TextFilePreview } from './text-preview.js';
+import { MarkdownFilePreview } from './markdown-preview.js';
+import { isMarkdownFile } from './markdown.js';
 import { formatSize } from './file-size.js';
 import { VideoPreview } from './video-preview.js';
 import { MusicPreview } from './music-preview.js';
@@ -107,8 +109,9 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
   const isOffice = officeExtensions.has(extension);
   const isDocument = extension === 'pdf' || isOffice;
   const Body = previewBodies[definition?.id];
+  const isMarkdown = isMarkdownFile(file.name) && !mime;
   const waiting = !isDocument && Boolean(isHtml || Body) && !confirmed;
-  const isText = !isHtml && !isDocument && !Body && !mime;
+  const isText = !isHtml && !isDocument && !Body && !mime && !isMarkdown;
   const onQuote = sendQuote && (selection => sendQuote(file, selection));
 
   useEffect(() => {
@@ -157,6 +160,10 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
     if (waiting || result.kind === 'vendor' || result.kind === 'unavailable') onReady?.();
   }, [waiting, result.kind, onReady]);
 
+  if (isMarkdown) return h(MarkdownFilePreview, {
+    key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately,
+    onQuote, beforePresent, onReady,
+  });
   if (isText) return h(TextFilePreview, {
     key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately, onQuote, beforePresent, onReady,
   });
