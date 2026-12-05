@@ -1,4 +1,4 @@
-import { buttonDisplays, conversationFileViews, fileDoubleClickActions, gestureActions, gestureDirections,
+import { buttonDisplays, conversationFileViews, fileDoubleClickActions, fileOpenActions, gestureActions, gestureDirections,
   inlinePreviewActions, quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
 import { icon } from './interface-icon.js';
 
@@ -16,9 +16,9 @@ function PreferenceLabel({ id, label, illustration, description }) {
     description && h('p', { id: id + '-description', className: 'dwe-preference-description' }, description));
 }
 
-function PreferenceRow({ label, illustration, description, value, options, range, change }) {
+function PreferenceRow({ label, illustration, description, value, options, range, change, disabled }) {
   const id = useId();
-  const control = { id, 'aria-describedby': description ? id + '-description' : undefined };
+  const control = { id, disabled, 'aria-describedby': description ? id + '-description' : undefined };
   return h('div', { className: 'dwe-preference-row' },
     h(PreferenceLabel, { id, label, illustration, description }),
     range ? h('div', { className: 'dwe-preference-range' },
@@ -41,7 +41,7 @@ export function ExplorerPreferences({ preferences }) {
   const state = useSyncExternalStore(preferences.subscribe, preferences.get);
   const toolbarHeading = useId();
   const { tabScope, gesturesEnabled, gestures, newTabPreviewOpen, workspaceTabsAutoCollapse,
-    favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
+    favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileOpen, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
   });
@@ -69,7 +69,12 @@ export function ExplorerPreferences({ preferences }) {
       h('legend', null, '右侧栏与会话', h('br'), '交互方式'),
       h('div', { className: 'dwe-preference-rows' },
         setting('tabScope', '文件浏览标签与会话的关系', tabScope, tabScopes, { description: scopeDescriptions[tabScope] }),
-        setting('fileDoubleClick', '鼠标双击文件时的操作', fileDoubleClick, fileDoubleClickActions),
+        setting('fileOpen', '打开文件的方式', fileOpen, fileOpenActions,
+          { description: fileOpen === 'native'
+            ? '单击只选中文件；双击改用系统默认程序打开，不再启动内置预览。'
+            : '双击文件时执行的操作由下方选项决定。' }),
+        setting('fileDoubleClick', '鼠标双击文件时的操作', fileOpen === 'native' ? 'native' : fileDoubleClick,
+          fileDoubleClickActions, fileOpen === 'native' ? { disabled: true } : undefined),
         setting('inlinePreviewAction', '底部预览窗的常用打开按钮', state.inlinePreviewAction, inlinePreviewActions),
         setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
         setting('conversationFileView', '从会话中打开文件的方式', conversationFileView, conversationFileViews),

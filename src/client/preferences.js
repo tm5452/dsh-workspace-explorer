@@ -21,6 +21,11 @@ export const conversationFileViews = {
   window: '使用小窗打开',
 };
 
+export const fileOpenActions = {
+  preview: '内置预览',
+  native: '系统默认程序',
+};
+
 export const fileDoubleClickActions = {
   native: '使用本机程序运行',
   preview: '使用小窗打开',
@@ -59,6 +64,7 @@ export const gestureActions = {
 const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none' };
 
 function normalize(value) {
+  const fileOpen = Object.hasOwn(fileOpenActions, value?.fileOpen) ? value.fileOpen : 'preview';
   const fileDoubleClick = Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick) ? value.fileDoubleClick : 'preview';
   const oldInlineAction = fileDoubleClick === 'preview' ? 'window' : fileDoubleClick === 'fullscreen' ? 'maximized' : 'sidebar';
   const previewFloatPercent = Number(value?.previewFloatPercent);
@@ -68,6 +74,7 @@ function normalize(value) {
     previewFloatPercent: Number.isInteger(previewFloatPercent) && previewFloatPercent >= 10 && previewFloatPercent <= 100
       ? previewFloatPercent : 30,
     fileDoubleClick,
+    fileOpen,
     inlinePreviewAction: Object.hasOwn(inlinePreviewActions, value?.inlinePreviewAction)
       ? value.inlinePreviewAction : oldInlineAction,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'composer',

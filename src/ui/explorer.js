@@ -507,6 +507,8 @@ export function Explorer({
   }, [path, root, navigate]);
 
   const openPreview = useCallback((absolute, name, size, line, surface, previewRoot = root) => {
+    // 「打开文件的方式」为系统默认程序时，单击只选中，不自动打开内置预览。
+    if (preferences.get().fileOpen === 'native') return;
     const targetLine = Number.isSafeInteger(line) && line > 0 ? line : undefined;
     const file = { name, absolute, size, line: targetLine, address: resourceAddress(absolute) };
     const player = surface ?? (isPlaybackFile(name) ? claimInlineMedia(file) : undefined);
@@ -526,6 +528,7 @@ export function Explorer({
     }
     resultToReveal.current = { folder, name };
     setSelection(singleSelection(name));
+    if (preferences.get().fileOpen === 'native') return;
     openPreview(absolute, name, size, line, surface, underPath(folder, root) ? root : null);
     setPreviewOpen(true);
   }, [workspaceMode, root, path, ready, resetNavigation, navigate, refresh, openPreview]);
@@ -558,6 +561,7 @@ export function Explorer({
   }
 
   function activate(entry, source, action = preferences.get().fileDoubleClick) {
+    if (entry.type === 'file' && preferences.get().fileOpen === 'native') action = 'native';
     const destination = entry.path ?? joinPath(path, entry.name);
     if (entry.type === 'directory' || entry.type === 'drive') navigate(destination);
     else if (entry.type === 'file') {
