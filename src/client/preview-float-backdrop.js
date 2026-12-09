@@ -1,4 +1,11 @@
+import { previewFloatBlurPercent } from './preview-float-size.js';
+
 const visibleAttribute = 'data-dwe-float-backdrop-visible';
+const fullscreenBlur = 'data-dwe-float-sidebar-backdrop';
+const sidebarOnly = 'data-dwe-float-sidebar-only';
+const backdropHost = 'data-dwe-float-backdrop-host';
+const sidebarControls = '[data-rightbar-col], [data-sidebar-right-panel], [data-side="rightbar"]';
+const sidebarBackdropContent = '[data-dockkit-host="dock"], [data-dockkit-empty]';
 const floatGrip = '[data-dockkit-float-grip], [data-dockkit-float-resize]';
 const visibleFloat = '[data-dwe-file-preview-float]:not([data-dwe-float-minimized])';
 const backgroundEvents = [
@@ -10,7 +17,7 @@ export function exceedsPreviewFloatCoverage({ width, height, top }, rects) {
   if (width <= 0 || top >= height) return false;
 
   // Area-based sizing can leave a result a few floating-point units above exactly 40%.
-  const threshold = width * height * 0.4 * (1 + 8 * Number.EPSILON);
+  const threshold = (width * height * previewFloatBlurPercent / 100) * (1 + 8 * Number.EPSILON);
   const rectangles = [];
   let total = 0;
   for (const rect of rects) {
@@ -65,6 +72,9 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   let activeSession;
   let shield;
   let contentTop = 0;
+  let fullscreenPanel;
+  let conversationHost;
+  let rightGap = 0;
 
   function inFloat(target) {
     return target instanceof Element && target.closest(visibleFloat);
@@ -76,8 +86,38 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
     return rect.height > 0 && rect.bottom <= contentTop;
   }
 
+  function outsideBackdrop(target) {
+    if (!(target instanceof Element) || target === layer) return false;
+    if (target.closest('.dwe-sidebar-header-controls')) return true;
+    if (fullscreenPanel) return !fullscreenPanel.contains(target) || !target.closest(sidebarBackdropContent);
+    return Boolean(target.closest(sidebarControls));
+  }
+
+  function updateSidebar(gap, panel, conversation) {
+    const host = panel ? undefined : conversation;
+    if (host !== conversationHost) {
+      const focused = document.activeElement === layer;
+      conversationHost?.removeAttribute(backdropHost);
+      conversationHost = host;
+      conversationHost?.setAttribute(backdropHost, '');
+      (conversationHost ?? document.body).append(layer);
+      if (focused) layer.focus({ preventScroll: true });
+    }
+    if (!panel && gap !== rightGap) {
+      rightGap = gap;
+      layer.style.setProperty('--dwe-float-backdrop-right-gap', gap + 'px');
+    }
+    if (panel !== fullscreenPanel) {
+      fullscreenPanel?.removeAttribute(fullscreenBlur);
+      fullscreenPanel = panel;
+      layer.toggleAttribute(sidebarOnly, Boolean(panel));
+      fullscreenPanel?.toggleAttribute(fullscreenBlur, layer.hasAttribute(visibleAttribute));
+    }
+  }
+
   function setVisible(visible) {
     layer.toggleAttribute(visibleAttribute, visible);
+    fullscreenPanel?.toggleAttribute(fullscreenBlur, visible);
     if (visible) {
       contentTop = layer.getBoundingClientRect().top;
       if (shield) return;
@@ -86,7 +126,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
         window.addEventListener(type, blockBackground, { capture: true, passive: false, signal: shield.signal });
       }
       const focused = document.activeElement;
-      if (!inFloat(focused) && !inTitlebar(focused)) layer.focus({ preventScroll: true });
+      if (!inFloat(focused) && !inTitlebar(focused) && !outsideBackdrop(focused)) layer.focus({ preventScroll: true });
     } else if (shield) {
       shield.abort();
       shield = undefined;
@@ -95,9 +135,13 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   }
 
   function blockBackground(event) {
-    if (inFloat(event.target)) return;
+    const { target } = event;
+    if (inFloat(target) || outsideBackdrop(target)) return;
+    // The live rail forwards its system buttons to their native sidebar controls.
+    if (event.type === 'click' && !event.isTrusted && target instanceof Element && target.matches('button[data-dwe-header-proxied]')) return;
     const pointer = event instanceof MouseEvent && (event.type !== 'click' || event.detail > 0);
     if (pointer ? event.clientY < contentTop : inTitlebar(event.target)) return;
+    if (pointer && !fullscreenPanel && rightGap > 0 && event.clientX >= document.documentElement.clientWidth - rightGap) return;
     if (event.type === 'focusin') {
       if (event.target !== layer) {
         event.stopImmediatePropagation();
@@ -155,7 +199,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
       const titlebar = windowsTitlebar && !root.hasAttribute('data-fullscreen')
         ? (Number.parseFloat(getComputedStyle(root).getPropertyValue('--dsh-windows-titlebar-height')) || 36) : 0;
       active = exceedsPreviewFloatCoverage({
-        width: window.innerWidth, height: window.innerHeight, top: windowsTitlebar ? titlebar + 20 : 0,
+        width: root.clientWidth, height: root.clientHeight, top: windowsTitlebar ? titlebar + 20 : 0,
       }, rects);
     }
     setVisible(active);
@@ -186,6 +230,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   return {
     schedule,
     resume,
+    updateSidebar,
     showFor(entry) {
       forcedEntry = entry;
       dismissed = false;
@@ -197,6 +242,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
       chromeChanges.disconnect();
       clearTimeout(resizeTimer);
       cancelAnimationFrame(frame);
+      conversationHost?.removeAttribute(backdropHost);
       layer.remove();
     },
   };

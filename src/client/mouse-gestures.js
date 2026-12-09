@@ -47,6 +47,9 @@ function directionOf(gesture) {
 }
 
 function createFeedback(getBadgeBounds) {
+  const root = document.documentElement;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const showTrail = () => !reducedMotion.matches && !root.hasAttribute('data-dwe-motion-off');
   const overlay = document.createElement('div');
   overlay.className = 'dwe-mouse-gesture';
   overlay.setAttribute('aria-hidden', 'true');
@@ -85,17 +88,22 @@ function createFeedback(getBadgeBounds) {
   }
 
   function draw(gesture) {
-    if (frame !== undefined) return;
+    if (!showTrail() || frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      render(gesture);
+      if (showTrail()) render(gesture);
     });
   }
 
   function finish(gesture) {
     cancelAnimationFrame(frame);
     frame = undefined;
-    render(gesture);
+    if (showTrail()) render(gesture);
+    else {
+      trail.removeAttribute('points');
+      if (!overlay.isConnected) document.body.append(overlay);
+      displayed = gesture;
+    }
     overlay.setAttribute('data-finished', '');
     timer = setTimeout(hide, feedbackDelay);
   }

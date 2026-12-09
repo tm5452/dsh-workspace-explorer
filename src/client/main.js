@@ -1,7 +1,7 @@
 import { HiddenPreviewTabs } from '../ui/preview-pin.js';
 import { PreviewFloatControls, PreviewFloatDock } from '../ui/preview-float-dock.js';
 import { createPreviewFloatDock } from './preview-float-dock.js';
-import { previewFloatSize } from './preview-float-size.js';
+import { placePreviewFloat, previewFloatCenter, previewFloatSize, translatePreviewFloat } from './preview-float-size.js';
 import { Preview, PreviewBoundary } from '../ui/preview.js';
 import { removeStackPreviews } from '../ui/preview-stack.js';
 import { loadSidebarLayout, saveSidebarLayout, savedBrowserState } from './sidebar-layout-state.js';
@@ -39,6 +39,7 @@ import { cardIconMarkup, cardIconRatio, cardIconViewBox } from '../ui/card-icon.
 import { myPcIconMarkup, myPcIconRatio, myPcIconViewBox } from '../ui/my-pc-icon.js';
 import { icon } from '../ui/interface-icon.js';
 import { installExtensionEffects } from '../extensions/registry.js';
+import { createNativeFileOpener } from './native-file-open.js';
 
 import { changedFileButton, installConversationDrop } from './conversation-drop.js';
 
@@ -100,7 +101,7 @@ function apply(ctx) {
     name: 'settings.section.icon', id,
   }, SettingsIcon)));
 
-  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'remote.session', 'remote.workspaceFiles', 'conversation', 'sessions'], (scope) => {
+  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'conversation', 'sessions'], (scope) => {
     const sidebar = scope.sidebarRight;
     let sidebarWidth;
     const bindings = new Map();
@@ -110,6 +111,9 @@ function apply(ctx) {
     const listeners = new Set();
     const previews = createPreviewCollections(sidebar, openNextToActive, notify);
     const initialFloatFits = new WeakMap();
+    const minimizedFloatCenters = new WeakMap();
+    const placedFloatFrames = new WeakMap();
+    let previewSidebarFrame;
     const floatDockHost = document.createElement('div');
     floatDockHost.className = 'dwe-preview-float-dock';
     const floatDock = createPreviewFloatDock({
@@ -119,7 +123,14 @@ function apply(ctx) {
       close: closePreviewShortcut,
       persist: previews.persistWindow,
       pin: entry => previews.setPinned(entry, true),
-      onMinimize: entry => initialFloatFits.delete(entry),
+      onMinimize: entry => {
+        initialFloatFits.delete(entry);
+        const pane = previewPaneFor(entry);
+        if (pane?.host === 'float') {
+          minimizedFloatCenters.set(entry, { paneId: pane.id, center: defaultPreviewFloatCenter() });
+        }
+      },
+      onRestore: restorePreviewFloatPosition,
       motionEnabled: () => preferences.get().motionEnabled,
     });
     let sidebarPlacement;
@@ -549,10 +560,7 @@ function apply(ctx) {
       }
     }
 
-    const openLocal = async (path, action) => {
-      const result = await scope.remote.session.openWorkspacePath({ path, action });
-      if (!result.ok) throw result.error;
-    };
+    const openLocal = createNativeFileOpener(scope);
 
     function openDocument(address, options) {
       sidebar.openResource(address, { ...options, paneId: dockedPane(options?.paneId), kind: 'text' });
@@ -839,7 +847,7 @@ function apply(ctx) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || !pane.rect) return;
       initialFloatFits.set(entry, { paneId: pane.id, itemId: item.id, absolute: item.file.absolute,
-        rect: pane.rect, point, percent: preferences.get().previewFloatPercent });
+        rect: pane.rect, point: point ?? defaultPreviewFloatCenter(), percent: preferences.get().previewFloatPercent });
       fitInitialPreviewFloat(entry);
     }
 
@@ -851,18 +859,72 @@ function apply(ctx) {
       return { width: root.clientWidth, height: root.clientHeight, top: windows ? titlebar + 20 : 0 };
     }
 
+    function defaultPreviewFloatCenter(viewport = previewFloatViewport()) {
+      const sessionId = sidebar.mounted.getSnapshot();
+      if (!sessionId || !sidebar.isExpanded()) return previewFloatCenter(viewport);
+      const panel = document.querySelector('[data-sidebar-right-panel][data-sidebar-right-session="'
+        + CSS.escape(sessionId) + '"]');
+      return previewFloatCenter(viewport, panel?.hasAttribute('data-sidebar-right-open') ? previewFloatSidebarWidth(panel) : 0);
+    }
+
+    function previewFloatSidebarWidth(panel) {
+      if (!panel || panel.dataset.sidebarRightPanel === 'fullscreen') return 0;
+      // Use the settled sidebar width while the shell is sliding its column.
+      return Number.parseFloat(panel.style.getPropertyValue('--dsh-sidebar-width')) || panel.getBoundingClientRect().width;
+    }
+
+    function syncPreviewSidebar({ sessionId, panel, conversation, push, fullscreenPanel, rightGap }) {
+      floatDock.updateBackdropSidebar(rightGap, fullscreenPanel, conversation);
+      const rightWidth = push ? previewFloatSidebarWidth(panel) : 0;
+      const previous = previewSidebarFrame;
+      if (previous && previous.sessionId === sessionId && previous.push === push) {
+        previous.rightWidth = rightWidth;
+        return;
+      }
+      previewSidebarFrame = { sessionId, push, rightWidth };
+      if (!previous || previous.sessionId !== sessionId || detached) return;
+      const actions = sidebar.actionsFor?.(sessionId);
+      const layout = sidebar.mountedSurface?.()?.layout;
+      if (!layout || !actions?.moveFloat) return;
+      const viewport = previewFloatViewport();
+      const from = previewFloatCenter(viewport, previous.rightWidth);
+      const to = previewFloatCenter(viewport, rightWidth);
+      if (from.x === to.x) return;
+      if (floatDock.rebaseForSidebar(sessionId, layout, viewport, from, to, (entry, pane, rect) => {
+        const placed = placedFloatFrames.get(entry);
+        if (placed?.frame === previous && placed.paneId === pane.id && placed.center === to.x) return false;
+        if (rect.x !== pane.rect.x || rect.y !== pane.rect.y) actions.moveFloat(sessionId, pane.id, rect.x, rect.y);
+        return true;
+      })) rememberPresentation();
+    }
+
+    function restorePreviewFloatPosition(entry, positionProvided) {
+      const saved = minimizedFloatCenters.get(entry);
+      minimizedFloatCenters.delete(entry);
+      if (!saved || positionProvided || entry.sessionId !== sidebar.mounted.getSnapshot()) return false;
+      const pane = previewPaneFor(entry);
+      if (pane?.host !== 'float' || pane.id !== saved.paneId || !pane.rect) return false;
+      const viewport = previewFloatViewport();
+      const rect = translatePreviewFloat(pane.rect, viewport, saved.center, defaultPreviewFloatCenter(viewport));
+      if (rect.x === pane.rect.x && rect.y === pane.rect.y) return false;
+      const actions = sidebar.actionsFor?.(entry.sessionId);
+      if (!actions?.moveFloat) return false;
+      actions.moveFloat(entry.sessionId, pane.id, rect.x, rect.y);
+      placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter(viewport).x });
+      return true;
+    }
+
     function previewFloatPlacement(rect, point, initial = false, aspect) {
       const viewport = previewFloatViewport();
-      const { width, height } = initial ? previewFloatSize(viewport, preferences.get().previewFloatPercent, aspect) : rect;
-      const x = Math.max(0, Math.min(point ? point.x - width / 2 : rect.x, viewport.width - width));
-      const y = Math.max(viewport.top, Math.min(point ? point.y - height / 2 : rect.y, viewport.height - height));
-      return { x, y, width, height };
+      const size = initial ? previewFloatSize(viewport, preferences.get().previewFloatPercent, aspect) : rect;
+      return placePreviewFloat(size, viewport, point ?? (initial ? defaultPreviewFloatCenter(viewport) : undefined));
     }
 
     function positionPreviewFloat(entry, point, initial = false) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || !pane.rect) return;
       const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry)?.surface?.mediaAspect);
+      placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter().x });
       const actions = sidebar.actionsFor?.(entry.sessionId);
       if (initial) actions?.resizeFloat?.(entry.sessionId, pane.id, rect);
       else if (rect.x !== pane.rect.x || rect.y !== pane.rect.y) {
@@ -878,7 +940,7 @@ function apply(ctx) {
       if (entry.window?.dockOrder !== undefined) {
         if (entry.needsOpen || entry.stack.suspended) previews.select(entry, entry.stack.active);
         floatDock.restore(entry, { maximized: false, restoreToSidebar: false, restoreToInline: false, minimizedFromInline: false },
-          { animate: !point });
+          { animate: !point, positionProvided: Boolean(point) });
       } else {
         if (entry.window?.maximized) {
           entry.window = { ...entry.window, maximized: false, restoreToSidebar: false, restoreToInline: false };
@@ -1254,9 +1316,9 @@ function apply(ctx) {
     function showConversationFile(file, sessionId) {
       switch (preferences.get().conversationFileView) {
         case 'full': return openPreviewTab(file, null, undefined, sessionId);
+        case 'maximized': return openPreviewFloat(sessionId, { file, maximized: true });
         case 'window': {
-          const { clientWidth, clientHeight } = document.documentElement;
-          return openPreviewFloat(sessionId, { file, fromConversation: true, point: { x: clientWidth / 2, y: clientHeight / 2 } });
+          return openPreviewFloat(sessionId, { file, fromConversation: true });
         }
         default: return revealInExplorer(file);
       }
@@ -1988,7 +2050,7 @@ function apply(ctx) {
           projecting = false;
           syncTabs();
         }
-      });
+      }, syncPreviewSidebar);
       const disposeFloatBackdrop = floatDock.installBackdrop(() => ({
         sessionId: sidebar.mounted.getSnapshot(), layout: sidebar.mountedSurface?.()?.layout,
       }));

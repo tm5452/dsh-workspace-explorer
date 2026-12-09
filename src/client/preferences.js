@@ -1,5 +1,6 @@
 import { extensions } from '../extensions/index.js';
 import { fileManagerLabel } from '../ui/platform.js';
+import { previewFloatBlurPercent } from './preview-float-size.js';
 
 const preferenceKey = 'dsh-workspace-explorer.preferences';
 
@@ -16,16 +17,17 @@ export const buttonDisplays = {
 };
 
 export const conversationFileViews = {
-  split: '右侧栏文件位置与预览',
-  full: '右侧栏全屏预览',
+  split: '定位文件并在底部预览',
+  full: '在右侧栏阅读',
   window: '使用小窗打开',
+  maximized: '最大化预览',
 };
 
 export const fileDoubleClickActions = {
   native: '使用本机程序运行',
   preview: '使用小窗打开',
   sidebar: '使用右侧栏打开',
-  fullscreen: '使用全屏打开',
+  fullscreen: '最大化预览',
   shortcut: '添加到侧列快捷键',
   reveal: '在' + fileManagerLabel + '中显示',
 };
@@ -33,8 +35,39 @@ export const fileDoubleClickActions = {
 export const inlinePreviewActions = {
   window: '小窗打开',
   sidebar: '侧栏打开',
-  maximized: '最大化',
+  maximized: '最大化预览',
 };
+
+const browseFileOpenSettings = {
+  conversationFileView: 'split', fileDoubleClick: 'native', inlinePreviewAction: 'window', newTabPreviewOpen: true,
+};
+
+export const fileOpenPresets = [
+  {
+    label: '浏览后细看',
+    description: '点会话文件定位到目录，双击列表文件使用本机程序运行。',
+    settings: browseFileOpenSettings,
+  },
+  {
+    label: '会话旁阅读',
+    description: '点会话文件或双击列表文件，都在右侧栏阅读。',
+    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', inlinePreviewAction: 'sidebar', newTabPreviewOpen: true },
+  },
+  {
+    label: '窗口阅读',
+    description: '点会话文件或双击列表文件，都用小窗打开。',
+    settings: { conversationFileView: 'window', fileDoubleClick: 'preview', inlinePreviewAction: 'window', newTabPreviewOpen: false },
+  },
+  {
+    label: '全屏阅读',
+    description: '点会话文件或双击列表文件，都直接最大化预览。',
+    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', inlinePreviewAction: 'maximized', newTabPreviewOpen: true },
+  },
+];
+
+export function matchingFileOpenPreset(state) {
+  return fileOpenPresets.find(({ settings }) => Object.entries(settings).every(([key, value]) => state[key] === value));
+}
 
 export const quickFloatMinimizeActions = {
   anywhere: '任意区域三击',
@@ -59,14 +92,16 @@ export const gestureActions = {
 const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none' };
 
 function normalize(value) {
-  const fileDoubleClick = Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick) ? value.fileDoubleClick : 'preview';
-  const oldInlineAction = fileDoubleClick === 'preview' ? 'window' : fileDoubleClick === 'fullscreen' ? 'maximized' : 'sidebar';
+  const savedDoubleClick = Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick) ? value.fileDoubleClick : undefined;
+  const fileDoubleClick = savedDoubleClick ?? browseFileOpenSettings.fileDoubleClick;
+  const oldInlineAction = savedDoubleClick === undefined ? browseFileOpenSettings.inlinePreviewAction
+    : savedDoubleClick === 'preview' ? 'window' : savedDoubleClick === 'fullscreen' ? 'maximized' : 'sidebar';
   const previewFloatPercent = Number(value?.previewFloatPercent);
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
     conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : 'split',
     previewFloatPercent: Number.isInteger(previewFloatPercent) && previewFloatPercent >= 10 && previewFloatPercent <= 100
-      ? previewFloatPercent : 30,
+      ? previewFloatPercent : previewFloatBlurPercent,
     fileDoubleClick,
     inlinePreviewAction: Object.hasOwn(inlinePreviewActions, value?.inlinePreviewAction)
       ? value.inlinePreviewAction : oldInlineAction,

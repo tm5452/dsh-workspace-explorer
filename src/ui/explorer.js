@@ -470,10 +470,15 @@ export function Explorer({
   }, [saved, path, ready, found]);
   useLayoutEffect(() => {
     const result = resultToReveal.current;
-    if (!result || !ready || !samePath(result.folder, path) || !selection.names.has(result.name)) return;
+    if (!result || term || !ready || !samePath(result.folder, path) || !selection.names.has(result.name)) return;
     resultToReveal.current = null;
-    scroll.current.querySelector('.dwe-row[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [path, ready, selection]);
+    const list = scroll.current;
+    const row = list.querySelector('.dwe-row[aria-pressed="true"]');
+    if (!row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    const header = list.querySelector('.dwe-head');
+    if (header) list.scrollTop -= Math.max(0, header.getBoundingClientRect().bottom - row.getBoundingClientRect().top);
+  }, [path, term, ready, selection]);
 
   const editing = editor !== null;
   useLayoutEffect(() => {
@@ -514,7 +519,7 @@ export function Explorer({
     setPreviewStack(stack => openInlinePreview(stack, file, underPath(absolute, previewRoot) ? previewRoot : null, player));
   }, [root, claimInlineMedia]);
 
-  const revealFile = useCallback((absolute, name, size, line, surface) => {
+  const locateFile = useCallback((absolute, name) => {
     const folder = parentOf(absolute);
     if (workspaceMode && !underPath(folder, root)) {
       resetNavigation();
@@ -522,13 +527,17 @@ export function Explorer({
       setLocalHistory(history => visit(history, folder));
     } else {
       navigate(folder);
-      if (samePath(folder, path) && ready && !ready.entries.some(entry => entry.name === name)) refresh();
+      if (samePath(folder, path) && ready && !ready.entries?.some(entry => entry.name === name)) refresh();
     }
     resultToReveal.current = { folder, name };
     setSelection(singleSelection(name));
-    openPreview(absolute, name, size, line, surface, underPath(folder, root) ? root : null);
+  }, [workspaceMode, root, path, ready, resetNavigation, navigate, refresh]);
+
+  const revealFile = useCallback((absolute, name, size, line, surface) => {
+    locateFile(absolute, name);
+    openPreview(absolute, name, size, line, surface);
     setPreviewOpen(true);
-  }, [workspaceMode, root, path, ready, resetNavigation, navigate, refresh, openPreview]);
+  }, [locateFile, openPreview]);
 
   useLayoutEffect(() => bindFileActions({ refresh, rename, reveal: revealFile, historyStep, goUp, clearPreviewFile }),
     [bindFileActions, refresh, rename, revealFile, historyStep, goUp, clearPreviewFile]);
@@ -774,6 +783,17 @@ export function Explorer({
     event.stopPropagation();
   }
 
+  function sideButtonHistory(event) {
+    if (event.defaultPrevented || (event.button !== 3 && event.button !== 4)) return;
+    const folder = event.currentTarget;
+    if (!folder.contains(event.target) || !folder.closest('[data-sidebar-right-panel][data-sidebar-right-open]')) return;
+    const target = getTarget();
+    if (!target || target.isFloating) return;
+    event.preventDefault();
+    event.stopPropagation();
+    historyStep(event.button === 3 ? -1 : 1);
+  }
+
   function rowKeyboard(event, entry) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === 'Enter') {
@@ -790,7 +810,7 @@ export function Explorer({
     'data-workspace-mode': workspaceMode || undefined,
     style: { '--dwe-upper': splitRatio + 'fr', '--dwe-lower': (1 - splitRatio) + 'fr' },
   },
-    h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表' },
+    h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表', onAuxClickCapture: sideButtonHistory },
       h('div', { className: 'dwe-address-bar' },
         h('div', {
           ref: pathField, className: 'dwe-path-field', 'data-editing': editing || undefined,
@@ -916,6 +936,7 @@ export function Explorer({
         activePreview && h(PreviewFileLabel, {
           key: activePreview.id, item: activePreview, canDragOut: Boolean(sessionId),
           labelRef: previewLabel, startPreviewDrag,
+          onLocate: file => locateFile(file.absolute, file.name),
           contextMenu: (event, tab) => previewMenu.show(event, { ...tab, root: shownRoot }),
         }),
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },

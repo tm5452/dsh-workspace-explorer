@@ -1,10 +1,12 @@
 import { createPreviewShortcutMotion } from './preview-shortcut-motion.js';
 import { installPreviewFloatBackdrop } from './preview-float-backdrop.js';
+import { translatePreviewFloat } from './preview-float-size.js';
 
 const motionAttribute = 'data-dwe-float-motion';
+const sidebarMotionAttribute = 'data-dwe-float-sidebar-moving';
 const collapsingAttribute = 'data-dwe-float-collapsing';
 
-export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, motionEnabled }) {
+export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled }) {
   const windows = new Map();
   const slots = new WeakMap();
   const listeners = new Set();
@@ -12,6 +14,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   let scheduleBackdrop;
   let resumeBackdrop;
   let forceBackdrop;
+  let setBackdropSidebar;
   let revision = 0;
   let order = Date.now();
   const playFullMotion = () => motionEnabled() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -38,11 +41,26 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   }
 
   function cancelMotion(window) {
+    stopSidebarSlide(window);
     cancelAnimationFrame(window.frame);
     window.animation?.cancel();
     window.animation = undefined;
     window.element.removeAttribute(motionAttribute);
     window.slot?.removeAttribute(collapsingAttribute);
+  }
+
+  function stopSidebarSlide(window) {
+    clearTimeout(window.sidebarSlideTimer);
+    window.sidebarSlideTimer = undefined;
+    window.element.removeAttribute(sidebarMotionAttribute);
+  }
+
+  function allowSidebarSlide(window) {
+    const { element } = window;
+    if (element.hasAttribute(motionAttribute) || !playFullMotion()) return false;
+    element.setAttribute(sidebarMotionAttribute, '');
+    element.getBoundingClientRect();
+    return true;
   }
 
   function animate(window, source, destination) {
@@ -109,6 +127,13 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
 
     function press(event) {
       if (!event.isPrimary || !canInteract(event)) return;
+      if (event.target.closest?.('[data-dockkit-float-grip], [data-dockkit-float-resize]')) {
+        const window = windows.get(entry);
+        if (window) {
+          stopSidebarSlide(window);
+          window.sidebarShift = undefined;
+        }
+      }
       focus(entry);
       resumeBackdrop?.();
     }
@@ -164,14 +189,46 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       scheduleBackdrop = backdrop.schedule;
       resumeBackdrop = backdrop.resume;
       forceBackdrop = backdrop.showFor;
+      setBackdropSidebar = backdrop.updateSidebar;
       return () => {
         scheduleBackdrop = undefined;
         resumeBackdrop = undefined;
         forceBackdrop = undefined;
+        setBackdropSidebar = undefined;
         backdrop.dispose();
       };
     },
     refreshBackdrop() { scheduleBackdrop?.(); },
+    updateBackdropSidebar(rightGap, fullscreenPanel, conversation) { setBackdropSidebar?.(rightGap, fullscreenPanel, conversation); },
+    rebaseForSidebar(sessionId, layout, viewport, from, to, move) {
+      let moved = false;
+      for (const window of windows.values()) {
+        const { entry, element } = window;
+        if (entry.target?.sessionId !== sessionId || !entry.target.floating || entry.window?.maximized
+            || entry.window?.dockOrder !== undefined || !element.isConnected) continue;
+        const pane = layout.nodes[entry.target.paneId];
+        if (pane?.host !== 'float' || !pane.rect) continue;
+        const previous = window.sidebarShift;
+        const paneX = previous?.paneId === pane.id && previous.x === pane.rect.x && previous.width === pane.rect.width
+          ? previous.unclampedX : pane.rect.x;
+        const rect = translatePreviewFloat({ ...pane.rect, x: paneX }, viewport, from, to);
+        const changed = rect.x !== pane.rect.x || rect.y !== pane.rect.y;
+        const wasSliding = window.sidebarSlideTimer !== undefined;
+        const slide = changed && allowSidebarSlide(window);
+        if (!move(entry, pane, rect)) {
+          if (slide && !wasSliding) stopSidebarSlide(window);
+          continue;
+        }
+        if (slide) {
+          clearTimeout(window.sidebarSlideTimer);
+          window.sidebarSlideTimer = setTimeout(() => stopSidebarSlide(window), 500);
+        }
+        window.sidebarShift = { paneId: pane.id, x: rect.x, width: rect.width, unclampedX: paneX + to.x - from.x };
+        moved ||= changed;
+      }
+      if (moved) scheduleBackdrop?.();
+      return moved;
+    },
     showBackdrop(entry) { forceBackdrop?.(entry); },
     startShortcutRelease(start) {
       cancelShortcutRelease();
@@ -286,12 +343,20 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     },
     maximize(entry, maximized = !entry.window?.maximized) {
       const window = windows.get(entry);
-      if (!window) return;
-      setState(window, { ...entry.window, maximized, restoreToSidebar: maximized && entry.window?.restoreToSidebar,
-        restoreToInline: maximized && entry.window?.restoreToInline });
+      const state = { ...entry.window, maximized, restoreToSidebar: maximized && entry.window?.restoreToSidebar,
+        restoreToInline: maximized && entry.window?.restoreToInline };
+      if (window) {
+        stopSidebarSlide(window);
+        setState(window, state);
+      }
+      else {
+        // A freshly rebound preview applies this state when its floating pane mounts.
+        entry.window = state;
+        persist(entry);
+      }
       publish();
     },
-    restore(entry, state, { animate: playMotion = true } = {}) {
+    restore(entry, state, { animate: playMotion = true, positionProvided = false } = {}) {
       const window = windows.get(entry);
       if (!window) return;
       resumeBackdrop?.();
@@ -303,10 +368,16 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       const source = animateRestore && (window.element.hasAttribute(motionAttribute) ? window.element.getBoundingClientRect()
         : window.slot?.getBoundingClientRect());
       cancelMotion(window);
+      window.sidebarShift = undefined;
+      const moved = onRestore?.(entry, positionProvided);
       if (animateRestore) window.element.setAttribute(motionAttribute, '');
       setState(window, { ...entry.window, ...state, dockOrder: undefined });
       focus(entry);
-      if (animateRestore) animate(window, source, window.element.getBoundingClientRect());
+      if (animateRestore && moved) {
+        window.frame = requestAnimationFrame(() => animate(window, source, window.element.getBoundingClientRect()));
+      } else if (animateRestore) {
+        animate(window, source, window.element.getBoundingClientRect());
+      }
       publish();
     },
     close(list, entry, mode) {

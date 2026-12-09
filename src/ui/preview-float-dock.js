@@ -22,7 +22,7 @@ export function PreviewWindowButtons({
   const modes = [
     ['preview-open-sidebar', '侧栏打开', dockFile, 'preview-dock'],
     ['preview-open-window', '小窗打开', openFloat, 'preview-float'],
-    ['float-maximize', '最大化', maximize],
+    ['float-maximize', '最大化预览', maximize],
   ];
   const preferred = modes[{ sidebar: 0, window: 1, maximized: 2 }[preferredPreviewMode]];
   const actions = [

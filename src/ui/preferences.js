@@ -1,5 +1,6 @@
-import { buttonDisplays, conversationFileViews, fileDoubleClickActions, gestureActions, gestureDirections,
+import { buttonDisplays, conversationFileViews, fileDoubleClickActions, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
   inlinePreviewActions, quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
+import { previewFloatBlurPercent } from '../client/preview-float-size.js';
 import { icon } from './interface-icon.js';
 
 const { createElement: h, useId, useSyncExternalStore } = react;
@@ -40,12 +41,21 @@ function PreferenceRow({ label, illustration, description, value, options, range
 export function ExplorerPreferences({ preferences }) {
   const state = useSyncExternalStore(preferences.subscribe, preferences.get);
   const toolbarHeading = useId();
+  const presetGroup = useId();
+  const currentPreset = matchingFileOpenPreset(state);
   const { tabScope, gesturesEnabled, gestures, newTabPreviewOpen, workspaceTabsAutoCollapse,
     favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
   });
   return h('div', { className: 'dwe-preferences' },
+    h('fieldset', null,
+      h('legend', null, '文件打开预设', !currentPreset && ' · 自定义'),
+      h('div', { className: 'dwe-preference-presets' }, fileOpenPresets.map(preset =>
+        h('label', { key: preset.label, className: 'dwe-preference-preset' },
+          h('input', { type: 'radio', name: presetGroup, checked: currentPreset === preset,
+            onChange: () => preferences.update(preset.settings) }),
+          h('span', null, h('strong', null, preset.label), h('small', null, preset.description)))))),
     h('fieldset', null,
       h('legend', null, '通用布局'),
       h('div', { className: 'dwe-preference-rows' },
@@ -62,7 +72,7 @@ export function ExplorerPreferences({ preferences }) {
             setting('workspaceButtonDisplay', '工作区内浏览按钮', workspaceButtonDisplay, buttonDisplays, { illustration: 'workspace-scope' }))),
         h('div', { className: 'dwe-preference-motion' },
           h(PreferenceRow, {
-            label: '* 关闭动画效果', description: '降低电脑性能消耗', value: !motionEnabled,
+            label: '* 关闭动画效果', description: '右侧栏开关改用淡化，关闭飞行、轨迹和循环动效。', value: !motionEnabled,
             change: disabled => preferences.update({ motionEnabled: !disabled }),
           })))),
     h('fieldset', null,
@@ -74,7 +84,8 @@ export function ExplorerPreferences({ preferences }) {
         setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
         setting('conversationFileView', '从会话中打开文件的方式', conversationFileView, conversationFileViews),
         setting('previewFloatPercent', '小窗打开大小', state.previewFloatPercent, undefined,
-          { range: { min: 10, max: 100 }, description: '小窗占DeepSeek Harness窗口的比例' }))),
+          { range: { min: 10, max: 100 },
+            description: '按 DSH 窗口面积计算。可见小窗合计覆盖超过 ' + previewFloatBlurPercent + '% 时，背景会模糊。' }))),
     h('fieldset', null,
       h('legend', null, '右键手势'),
       h('div', { className: 'dwe-preference-rows' },

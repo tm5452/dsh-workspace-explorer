@@ -113,7 +113,8 @@ function MusicCard({ track, file, active, playing }) {
       const needed = coverSize + details.offsetHeight + parseFloat(getComputedStyle(card).gap);
       const horizontal = viewport.clientHeight <= needed;
       if (horizontal === card.hasAttribute('data-horizontal')) return;
-      const first = animate && motion.matches ? parts.map(part => part.getBoundingClientRect()) : null;
+      const first = animate && motion.matches && !document.documentElement.hasAttribute('data-dwe-motion-off')
+        ? parts.map(part => part.getBoundingClientRect()) : null;
       for (const animation of animations) animation.cancel();
       card.toggleAttribute('data-horizontal', horizontal);
       animations = first ? parts.map((part, index) => {

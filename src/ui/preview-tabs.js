@@ -3,9 +3,10 @@ import { createTabDragIcon } from './drag-icon.js';
 
 const { createElement: h, useEffect, useRef } = react;
 
-export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMenu, labelRef, inFlight }) {
+export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMenu, labelRef, inFlight, onLocate }) {
   const strip = useRef(null);
   const dragging = useRef(null);
+  const didDrag = useRef(false);
   const { file } = item;
 
   function reset() {
@@ -21,7 +22,9 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
   useEffect(() => reset, []);
 
   function start(event) {
-    if (event.button !== 0 || !event.isPrimary || !canDragOut || dragging.current) return;
+    if (event.button !== 0 || !event.isPrimary || dragging.current) return;
+    didDrag.current = false;
+    if (!canDragOut) return;
     const source = event.currentTarget;
     const { clientX, clientY, pointerId, pointerType, isPrimary } = event;
     const listeners = new AbortController();
@@ -35,6 +38,7 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
       const { clientX: x, clientY: y } = event;
       if (!drag.badge) {
         if (Math.hypot(x - clientX, y - clientY) <= 6) return;
+        didDrag.current = true;
         document.documentElement.setAttribute('data-dwe-preview-dragging', '');
         drag.external = startPreviewDrag?.(strip.current, file, { clientX, clientY, pointerId, pointerType, isPrimary });
         drag.badge = createTabDragIcon(source.querySelector('.dwe-preview-icon :is(svg, img)'));
@@ -56,7 +60,10 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
     h('div', { className: 'dwe-preview-name', onContextMenu: event => contextMenu?.(event, item) },
       h('button', {
         ref: labelRef, type: 'button', className: 'dwe-preview-drag', 'data-draggable': canDragOut || undefined,
-        'data-dwe-shortcut-flight-target': inFlight || undefined, title: file.absolute, onDragStart: event => event.preventDefault(), onPointerDown: start,
+        'data-dwe-shortcut-flight-target': inFlight || undefined, 'data-dwe-locate': onLocate ? true : undefined,
+        title: onLocate ? '在文件列表中定位\n' + file.absolute : file.absolute,
+        onDragStart: event => event.preventDefault(), onPointerDown: start,
+        onClick: onLocate ? event => { if (!event.detail || !didDrag.current) onLocate(file); } : undefined,
       }, h('span', { className: 'dwe-preview-icon', 'aria-hidden': true }, fileIcon(file.name, 'file')),
       h('span', { className: 'dwe-preview-filename' }, file.name))));
 }

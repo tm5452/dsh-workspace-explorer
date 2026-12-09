@@ -2,21 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exceedsPreviewFloatCoverage, installPreviewFloatBackdrop } from '../src/client/preview-float-backdrop.js';
 import { previewFloatSize } from '../src/client/preview-float-size.js';
+import { createPreferences } from '../src/client/preferences.js';
 
-test('exactly 40 percent does not trigger the coverage rule', () => {
+test('a default-sized window reaches 40 percent without triggering blur', t => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } });
+  t.after(() => storage ? Object.defineProperty(globalThis, 'localStorage', storage) : delete globalThis.localStorage);
+  const { previewFloatPercent } = createPreferences().get();
+  assert.equal(previewFloatPercent, 40);
   const viewport = { width: 1920, height: 1080, top: 0 };
   const rectangles = percent => [{ x: 0, y: 0, ...previewFloatSize(viewport, percent) }];
-  assert.equal(exceedsPreviewFloatCoverage(viewport, rectangles(40)), false);
-  assert.equal(exceedsPreviewFloatCoverage(viewport, rectangles(41)), true);
+  assert.equal(exceedsPreviewFloatCoverage(viewport, rectangles(previewFloatPercent)), false);
+  assert.equal(exceedsPreviewFloatCoverage(viewport, rectangles(previewFloatPercent + 1)), true);
 });
 
 class FakeElement extends EventTarget {
   attributes = new Set();
+  style = { setProperty() {} };
   setAttribute(name) { this.attributes.add(name); }
+  removeAttribute(name) { this.attributes.delete(name); }
   hasAttribute(name) { return this.attributes.has(name); }
   toggleAttribute(name, on) { if (on) this.attributes.add(name); else this.attributes.delete(name); }
   getBoundingClientRect() { return { top: 0 }; }
   closest() { return null; }
+  matches() { return false; }
   focus() {}
   blur() {}
   remove() {}
@@ -32,7 +41,8 @@ function fixture(t) {
   const frames = new Map();
   let nextFrame = 0;
   const layer = new FakeElement();
-  const document = { createElement: () => layer, body: { append() {} }, documentElement: new FakeElement() };
+  const root = Object.assign(new FakeElement(), { clientWidth: 1000, clientHeight: 800 });
+  const document = { createElement: () => layer, body: { append() {} }, documentElement: root };
   const globals = {
     document, window, Element: FakeElement, MouseEvent: FakeMouseEvent,
     MutationObserver: class { observe() {} disconnect() {} },
@@ -51,15 +61,42 @@ function fixture(t) {
   const windows = new Map();
   const backdrop = installPreviewFloatBackdrop(windows, () => ({ sessionId, layout }));
   return {
-    backdrop, entry, pane,
+    backdrop, entry, pane, layer,
     visible: () => layer.hasAttribute('data-dwe-float-backdrop-visible'),
     attach: () => { windows.set(entry, { entry, element: { isConnected: true, closest: () => null } }); backdrop.schedule(); },
-    dismiss: () => window.dispatchEvent(new FakeMouseEvent('click', { cancelable: true })),
+    dismiss(target) {
+      const event = new FakeMouseEvent('click', { cancelable: true });
+      if (target) Object.defineProperty(event, 'target', { value: target });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
     flush() {
       for (const [id, callback] of [...frames]) { frames.delete(id); callback(); }
     },
   };
 }
+
+test('fullscreen blur stays in the right dock and leaves the rest of the UI interactive', t => {
+  const { backdrop, entry, layer, attach, dismiss, flush, visible } = fixture(t);
+  const panel = new FakeElement();
+  const inside = new FakeElement();
+  const left = new FakeElement();
+  panel.contains = target => target === inside;
+  inside.closest = selector => selector.includes('[data-dockkit-host="dock"]') ? inside : null;
+  attach();
+  backdrop.showFor(entry);
+  flush();
+  backdrop.updateSidebar(0, panel);
+  assert.equal(layer.hasAttribute('data-dwe-float-sidebar-only'), true);
+  assert.equal(panel.hasAttribute('data-dwe-float-sidebar-backdrop'), true);
+  assert.equal(dismiss(left), false);
+  assert.equal(visible(), true);
+  assert.equal(dismiss(inside), true);
+  assert.equal(panel.hasAttribute('data-dwe-float-sidebar-backdrop'), false);
+  backdrop.updateSidebar(250, undefined);
+  assert.equal(layer.hasAttribute('data-dwe-float-sidebar-only'), false);
+  backdrop.dispose();
+});
 
 test('conversation openings force blur when mounted and dismissal restores the coverage rule', t => {
   const { backdrop, entry, pane, visible, attach, dismiss, flush } = fixture(t);

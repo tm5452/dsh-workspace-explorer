@@ -2,9 +2,9 @@
 
 在 DeepSeek Harness 桌面端浏览本机文件、整理资料和预览文档。**适配 Windows、macOS 和兼容的 Linux 桌面宿主，支持在独立窗口中预览文件。** 你可以继续在文件列表里查找、复制或整理文件，同时在另一栏或浮窗里阅读文档、看图或播放媒体。
 
-[下载 1.3.4](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.3.4) · [版本记录](CHANGELOG.md)
+[下载安装包](https://github.com/tm5452/dsh-workspace-explorer/releases) · [版本记录](CHANGELOG.md)
 
-1.3.4 新增从会话居中打开文件小窗，可按 DSH 窗口面积设定小窗大小，并按需关闭快捷键和预览切换动画。图片和视频会按画面比例适配小窗。
+欢迎在「设置 → 电脑文件资源管理器 → 文件打开预设」选择自己习惯的浏览方式：浏览后细看、会话旁阅读、窗口阅读或全屏阅读。「浏览后细看」支持单击列表文件快速预览、双击交给本机默认程序；选好预设后也可以单独调整。
 
 ## 文件预览方式
 
@@ -62,7 +62,7 @@
 
 需要能加载本插件的 **DeepSeek Harness 桌面宿主**。Windows、macOS 和兼容的 Linux 桌面宿主使用同一份安装包。磁盘和目录访问遵循运行 DSH 的账户权限。原生文件操作使用各系统的文件服务，Linux 上部分宗卷的回收站操作需要系统提供 `gio`。
 
-在 DSH 的「插件 → 添加插件」输入 `dsh-workspace-explorer`，或从 [GitHub Releases](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.3.3) 下载 `.tgz` 后填入本地路径。用命令行也可以安装：
+在 DSH 的「插件 → 添加插件」输入 `dsh-workspace-explorer`，或从 [GitHub Releases](https://github.com/tm5452/dsh-workspace-explorer/releases/latest) 下载 `.tgz` 后填入本地路径。用命令行也可以安装：
 
 ```sh
 dsh plugin --profile web add dsh-workspace-explorer

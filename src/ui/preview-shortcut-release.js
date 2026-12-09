@@ -160,7 +160,7 @@ export function animateShortcutArrival(locate, finished) {
   function present(now) {
     const element = locate()?.element;
     if (element?.animate) {
-      animation = element.animate([{ scale: '.96' }, { scale: '1' }], { duration: 100, easing: 'ease-out' });
+      animation = element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
       animation.onfinish = animation.oncancel = cancel;
     } else if (now < deadline) {
       frame = requestAnimationFrame(present);

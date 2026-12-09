@@ -69,7 +69,7 @@ export function MessageQuote({ node, interactive, openFile }) {
   const children = [h('span', { key: 'mark', 'aria-hidden': true }, '❝'), ' ' + original];
   if (!interactive) return h('span', props, children);
   return h('button', {
-    ...props, type: 'button', 'aria-label': `在右侧栏打开 ${pathName(absolute)} 的引用：${quoteExcerpt(original).label}`,
+    ...props, type: 'button', 'aria-label': `打开 ${pathName(absolute)} 的引用：${quoteExcerpt(original).label}`,
     onClick: async () => setFailed(!await openFile(absolute)),
   }, children, failed && h('span', { role: 'status' }, ' · 无法打开'));
 }

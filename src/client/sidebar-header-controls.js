@@ -56,7 +56,7 @@ function hasSplitRoom({ strip, pane, split, chrome }) {
   return paneWidth / 2 - Math.max(0, paneWidth - stripWidth) >= fixed + (minTab || 100);
 }
 
-export function installSidebarHeaderControls(sidebar, preferences, floatDockHost, mergePane) {
+export function installSidebarHeaderControls(sidebar, preferences, floatDockHost, mergePane, syncPreviewSidebar) {
   const group = document.createElement('div');
   group.className = 'dwe-sidebar-header-controls';
   group.setAttribute('data-dwe-shortcuts-detached', '');
@@ -71,6 +71,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
   let backdropDark;
   let anchor;
   let wideStrip;
+  let railReturnBounds;
+  let railReturnAnimation;
   const nativeCanSplit = sidebar.canSplitPane;
   function canSplitPane(sessionId, paneId) {
     if (wideStrip && wideStrip.session === sessionId && wideStrip.paneId === paneId && !hasSplitRoom(wideStrip)) return false;
@@ -111,11 +113,20 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
   });
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const railAnimations = new Map();
+  const railMotionEnabled = () => !reducedMotion.matches && preferences?.get().motionEnabled !== false;
+  function stopRailMotion() {
+    for (const animation of railAnimations.values()) animation.cancel();
+    railAnimations.clear();
+    railReturnAnimation?.cancel();
+    railReturnAnimation = undefined;
+    railReturnBounds = undefined;
+  }
+  const stopMotionPreference = preferences?.subscribe(() => { if (!railMotionEnabled()) stopRailMotion(); });
   let railSession;
   function updateRailSplit(split, session, expanded) {
     const changed = group.hasAttribute('data-dwe-rail-split') !== split;
     if (!changed && session === railSession && expanded) return;
-    const startingPositions = changed && session === railSession && expanded && !reducedMotion.matches
+    const startingPositions = changed && session === railSession && expanded && railMotionEnabled()
       ? [proxies[2], ...group.querySelectorAll('.dwe-shortcut-extensions > .dwe-extension-group'), floatDockHost]
         .filter(node => node?.getClientRects().length)
         .map(node => [node, node.getBoundingClientRect().top])
@@ -166,21 +177,31 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     group.toggleAttribute('data-dwe-shortcuts-detached', !anchor);
     if (!anchor) {
       group.style.removeProperty('--dwe-shortcut-available-width');
-      return;
+    } else {
+      const bounds = anchor.getBoundingClientRect();
+      const toolSize = Number.parseFloat(getComputedStyle(group).getPropertyValue('--dwe-tool-size')) || 28;
+      const top = bounds.top + (bounds.height - toolSize) / 2;
+      const right = document.documentElement.clientWidth - bounds.right;
+      group.style.setProperty('--dwe-shortcut-top', top + 'px');
+      group.style.setProperty('--dwe-shortcut-right', right + 'px');
+      group.style.setProperty('--dwe-shortcut-available-width', Math.max(toolSize, bounds.right - 8) + 'px');
     }
-    const bounds = anchor.getBoundingClientRect();
-    const toolSize = Number.parseFloat(getComputedStyle(group).getPropertyValue('--dwe-tool-size')) || 28;
-    const top = bounds.top + (bounds.height - toolSize) / 2;
-    const right = document.documentElement.clientWidth - bounds.right;
-    group.style.setProperty('--dwe-shortcut-top', top + 'px');
-    group.style.setProperty('--dwe-shortcut-right', right + 'px');
-    group.style.setProperty('--dwe-shortcut-available-width', Math.max(toolSize, bounds.right - 8) + 'px');
+    const previous = railReturnBounds;
+    railReturnBounds = undefined;
+    if (!previous || group.hidden) return;
+    const current = group.getBoundingClientRect();
+    if (!current.width || (current.left === previous.left && current.top === previous.top)) return;
+    const animation = group.animate([previous, current].map(({ left, top }) => ({
+      left: left + 'px', top: top + 'px',
+    })), { duration: 290, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+    railReturnAnimation = animation;
+    animation.onfinish = () => { if (railReturnAnimation === animation) railReturnAnimation = undefined; };
   }
 
-  function positionBackdrop(sidebarColumn, conversation, expanded, fullscreenBounds) {
+  function positionBackdrop(sidebarColumn, conversation, sidebarLeft, fullscreenBounds) {
     const dark = document.body.hasAttribute('data-ds-dark-theme');
     if (conversation !== observedConversation || dark !== backdropDark) {
-      group.style.setProperty('--dwe-shortcut-conversation-background', dark ? conversationBackground(conversation) : '');
+      document.body.style.setProperty('--dwe-conversation-backdrop-color', dark ? conversationBackground(conversation) : '');
       backdropDark = dark;
     }
     if (conversation !== observedConversation) {
@@ -194,12 +215,13 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       observedSidebarColumn = sidebarColumn;
     }
     const bounds = fullscreenBounds ?? conversation?.getBoundingClientRect();
-    const seam = expanded && sidebarColumn && bounds ? Math.min(bounds.right, sidebarColumn.getBoundingClientRect().left) : bounds?.right;
+    const viewportRight = document.documentElement.clientWidth;
+    const seam = bounds && Math.min(bounds.right, sidebarLeft ?? bounds.right);
     const width = bounds ? seam - bounds.left : 0;
     const visible = width > 0 && bounds.height > 0;
     group.toggleAttribute('data-dwe-shortcut-backdrop', visible);
     if (!visible) return;
-    group.style.setProperty('--dwe-shortcut-backdrop-right', document.documentElement.clientWidth - seam + 'px');
+    group.style.setProperty('--dwe-shortcut-backdrop-right', viewportRight - seam + 'px');
     group.style.setProperty('--dwe-shortcut-backdrop-top', bounds.top + 'px');
     group.style.setProperty('--dwe-shortcut-backdrop-height', bounds.height + 'px');
     group.style.setProperty('--dwe-shortcut-backdrop-available', width + 'px');
@@ -252,6 +274,11 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const fullscreen = expanded && panel?.dataset.sidebarRightPanel === 'fullscreen';
     const railPanel = fullscreen ? panel : undefined;
     if (fullscreenPanel !== railPanel) {
+      if (fullscreenPanel && !railPanel && !group.hidden && railMotionEnabled()) {
+        railReturnBounds = group.getBoundingClientRect();
+      }
+      railReturnAnimation?.cancel();
+      railReturnAnimation = undefined;
       if (fullscreenPanel) resize.unobserve(fullscreenPanel);
       if (railPanel) resize.observe(railPanel);
       fullscreenPanel = railPanel;
@@ -262,7 +289,14 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     else group.style.removeProperty('--dwe-shortcut-panel-left');
     const sidebarColumn = panel?.closest('[data-rightbar-col]');
     const conversation = sidebarColumn?.previousElementSibling;
-    positionBackdrop(fullscreen ? null : sidebarColumn, conversation, expanded, railBounds);
+    const panelOpen = sidebar.isExpanded() && panel?.hasAttribute('data-sidebar-right-open');
+    const previewFullscreen = panelOpen && panel.dataset.sidebarRightPanel === 'fullscreen';
+    const push = Boolean(panelOpen && !previewFullscreen);
+    const sidebarLeft = push ? (sidebarColumn ?? panel).getBoundingClientRect().left : undefined;
+    const viewportRight = document.documentElement.clientWidth;
+    syncPreviewSidebar?.({ sessionId: session, panel, conversation, push,
+      fullscreenPanel: previewFullscreen ? panel : undefined, rightGap: Math.max(0, viewportRight - (sidebarLeft ?? viewportRight)) });
+    positionBackdrop(fullscreen ? null : sidebarColumn, conversation, expanded ? sidebarLeft : undefined, railBounds);
     let corner = conversation?.querySelector('header ' + cornerSelector);
     if (session && !expanded && !corner?.querySelector(expandSelector)) {
       corner = [...document.querySelectorAll(cornerSelector)].find(node => node.getClientRects().length
@@ -371,11 +405,14 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     resize.disconnect();
     window.removeEventListener('resize', schedule);
     cancelAnimationFrame(frame);
+    stopMotionPreference?.();
+    stopRailMotion();
     extensionRoot?.unmount();
     paneControls.sync();
     updateRailSplit(false, undefined, false);
     clear();
     group.remove();
+    document.body.style.removeProperty('--dwe-conversation-backdrop-color');
     if (sidebar.canSplitPane === canSplitPane) sidebar.canSplitPane = nativeCanSplit;
   };
 }
