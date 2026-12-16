@@ -18,18 +18,19 @@ function openPreferences(t, saved) {
 test('a fresh installation uses native double-click with the browse preset', t => {
   const preferences = openPreferences(t);
   assert.equal(preferences.get().fileDoubleClick, 'native');
-  assert.equal(preferences.get().inlinePreviewAction, 'window');
+  assert.equal(preferences.get().bottomPreviewMode, 'click');
   assert.equal(matchingFileOpenPreset(preferences.get())?.label, '浏览后细看');
   assert.deepEqual(fileOpenPresets.map(preset => preset.settings.fileDoubleClick),
     ['native', 'sidebar', 'preview', 'fullscreen']);
 });
 
 test('saved file behavior stays unchanged until the user selects the updated preset', t => {
-  const preferences = openPreferences(t, { fileDoubleClick: 'preview', inlinePreviewAction: 'maximized' });
+  const preferences = openPreferences(t, { fileDoubleClick: 'preview', bottomPreviewMode: 'closed', inlinePreviewAction: 'maximized' });
   assert.equal(preferences.get().fileDoubleClick, 'preview');
-  assert.equal(preferences.get().inlinePreviewAction, 'maximized');
+  assert.equal(preferences.get().bottomPreviewMode, 'closed');
+  assert.equal(Object.hasOwn(preferences.get(), 'inlinePreviewAction'), false);
   const browse = fileOpenPresets.find(preset => preset.label === '浏览后细看');
   preferences.update(browse.settings);
   assert.equal(preferences.get().fileDoubleClick, 'native');
-  assert.equal(preferences.get().inlinePreviewAction, 'window');
+  assert.equal(preferences.get().bottomPreviewMode, 'click');
 });

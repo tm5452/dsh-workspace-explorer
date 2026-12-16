@@ -24,7 +24,7 @@ export const conversationFileViews = {
 };
 
 export const fileDoubleClickActions = {
-  native: '使用本机程序运行',
+  native: '用默认应用打开',
   preview: '使用小窗打开',
   sidebar: '使用右侧栏打开',
   fullscreen: '最大化预览',
@@ -32,36 +32,34 @@ export const fileDoubleClickActions = {
   reveal: '在' + fileManagerLabel + '中显示',
 };
 
-export const inlinePreviewActions = {
-  window: '小窗打开',
-  sidebar: '侧栏打开',
-  maximized: '最大化预览',
+export const bottomPreviewModes = {
+  open: '保持打开', closed: '保持关闭', click: '点击文件时打开',
 };
 
 const browseFileOpenSettings = {
-  conversationFileView: 'split', fileDoubleClick: 'native', inlinePreviewAction: 'window', newTabPreviewOpen: true,
+  conversationFileView: 'split', fileDoubleClick: 'native', bottomPreviewMode: 'click',
 };
 
 export const fileOpenPresets = [
   {
     label: '浏览后细看',
-    description: '点会话文件定位到目录，双击列表文件使用本机程序运行。',
+    description: '点会话文件定位到目录，双击列表文件用默认应用打开。',
     settings: browseFileOpenSettings,
   },
   {
     label: '会话旁阅读',
     description: '点会话文件或双击列表文件，都在右侧栏阅读。',
-    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', inlinePreviewAction: 'sidebar', newTabPreviewOpen: true },
+    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'open' },
   },
   {
     label: '窗口阅读',
     description: '点会话文件或双击列表文件，都用小窗打开。',
-    settings: { conversationFileView: 'window', fileDoubleClick: 'preview', inlinePreviewAction: 'window', newTabPreviewOpen: false },
+    settings: { conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'closed' },
   },
   {
     label: '全屏阅读',
     description: '点会话文件或双击列表文件，都直接最大化预览。',
-    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', inlinePreviewAction: 'maximized', newTabPreviewOpen: true },
+    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', bottomPreviewMode: 'open' },
   },
 ];
 
@@ -70,6 +68,7 @@ export function matchingFileOpenPreset(state) {
 }
 
 export const quickFloatMinimizeActions = {
+  blank: '双击对话框空白处',
   anywhere: '任意区域三击',
   composer: '对话框双击',
   none: '无',
@@ -92,27 +91,24 @@ export const gestureActions = {
 const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none' };
 
 function normalize(value) {
-  const savedDoubleClick = Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick) ? value.fileDoubleClick : undefined;
-  const fileDoubleClick = savedDoubleClick ?? browseFileOpenSettings.fileDoubleClick;
-  const oldInlineAction = savedDoubleClick === undefined ? browseFileOpenSettings.inlinePreviewAction
-    : savedDoubleClick === 'preview' ? 'window' : savedDoubleClick === 'fullscreen' ? 'maximized' : 'sidebar';
   const previewFloatPercent = Number(value?.previewFloatPercent);
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
     conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : 'split',
     previewFloatPercent: Number.isInteger(previewFloatPercent) && previewFloatPercent >= 10 && previewFloatPercent <= 100
       ? previewFloatPercent : previewFloatBlurPercent,
-    fileDoubleClick,
-    inlinePreviewAction: Object.hasOwn(inlinePreviewActions, value?.inlinePreviewAction)
-      ? value.inlinePreviewAction : oldInlineAction,
-    quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'composer',
+    fileDoubleClick: Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick)
+      ? value.fileDoubleClick : browseFileOpenSettings.fileDoubleClick,
+    quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
     motionEnabled: value?.motionEnabled !== false,
     initialSidebarPercent: Number.isInteger(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 30,
-    newTabPreviewOpen: value?.newTabPreviewOpen !== false,
+    bottomPreviewMode: Object.hasOwn(bottomPreviewModes, value?.bottomPreviewMode) ? value.bottomPreviewMode : 'click',
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
     favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
     workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',
+    showComputerButton: value?.showComputerButton === true,
+    showWorkspaceButton: value?.showWorkspaceButton === true,
     gesturesEnabled: value?.gesturesEnabled !== false,
     extensions: Object.freeze(Object.fromEntries(Object.entries(value?.extensions ?? {}).filter(
       ([id, option]) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) && (typeof option === 'boolean' || typeof option === 'string'),

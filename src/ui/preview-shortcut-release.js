@@ -5,6 +5,20 @@ const maxSpeed = 3.5;
 const flightTimes = [0, 2, 8, 16, 28, 46, 70, 100, 140, 190, 245, 300, 350, 400, 470, 560, 680];
 const handoffDuration = 160;
 
+export function boundsFrame(rect, base, opacity) {
+  return {
+    ...(opacity === undefined ? {} : { opacity }),
+    transformOrigin: '0px 0px',
+    transform: panelTransform({ left: rect.left - base.left, top: rect.top - base.top,
+      width: rect.width, height: rect.height }, base),
+  };
+}
+
+export function animatePreviewBounds(element, source, destination, base, duration = 260, opacity) {
+  return element.animate([boundsFrame(source, base, opacity?.[0]), boundsFrame(destination, base, opacity?.[1])],
+    { duration, easing: 'cubic-bezier(.18, .75, .28, 1)', fill: 'both' });
+}
+
 export function shortcutReleaseImpulse({ x, y }) {
   const speed = Math.hypot(x, y);
   const gain = speed ? Math.min(2.4, 4.8 / speed) : 1;
@@ -50,18 +64,18 @@ export function createShortcutSpring(source, target, velocity) {
 
   return {
     sample,
-    keyframes() {
+    keyframes(times = flightTimes) {
       const frames = [];
       let duration = 0;
       // Sample once at uneven intervals to capture the initial impulse and settle.
-      for (const time of flightTimes) {
+      for (const time of times) {
         const { rect, done } = sample(time);
         duration = time;
-        const atRest = (done && time >= 245) || time === flightTimes.at(-1);
+        const atRest = (done && time >= 245) || time === times.at(-1);
         frames.push(atRest ? target : rect);
         if (atRest) break;
       }
-      return { frames, duration, offsets: flightTimes.slice(0, frames.length).map(time => time / duration) };
+      return { frames, duration, offsets: times.slice(0, frames.length).map(time => time / duration) };
     },
   };
 }
@@ -86,10 +100,18 @@ function protectStrip(stage, strip) {
   stage.style.clipPath = 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ' + hole + ')';
 }
 
-function animateFlight(face, source, target, impulse) {
+// Only pointer releases carry momentum. A click never samples a spring.
+export function animateSidebarDrop(page, source, base, velocity, box) {
+  const { frames, duration, offsets } = createShortcutSpring(source, base, shortcutReleaseImpulse(velocity)).keyframes();
+  const transformOrigin = (base.left - box.left) + 'px ' + (base.top - box.top) + 'px';
+  return page.animate(frames.map((rect, i) => ({
+    offset: offsets[i], transformOrigin,
+    transform: panelTransform({ ...rect, left: rect.left - base.left, top: rect.top - base.top }, base),
+  })), { duration, fill: 'both' });
+}
+
+function animateFlight(icon, iconWidth, source, target, impulse) {
   const base = target.bounds;
-  const icon = face.querySelector('svg, img');
-  const iconWidth = icon?.getBoundingClientRect().width;
   const stage = document.createElement('div');
   stage.className = 'dwe-shortcut-release-stage';
   stage.setAttribute('aria-hidden', 'true');
@@ -111,13 +133,14 @@ function animateFlight(face, source, target, impulse) {
   document.body.append(stage);
 
   const { frames, duration, offsets } = createShortcutSpring(source, base, impulse).keyframes();
-  const options = { duration, fill: 'backwards' };
-  const launch = panel.animate(frames.map((rect, i) => ({
-    offset: offsets[i], transform: panelTransform(rect, base),
-  })), options);
-  const iconLaunch = icon?.animate(frames.map((rect, i) => ({
-    offset: offsets[i], transform: iconTransform(rect, initialScale + (1 - initialScale) * Math.min(1, offsets[i] * 2)),
-  })), options);
+  function play(element, transform) {
+    return element.animate(frames.map((rect, i) => ({
+      offset: offsets[i], transform: transform(rect, offsets[i]),
+    })), { duration, fill: 'backwards' });
+  }
+  const launch = play(panel, rect => panelTransform(rect, base));
+  const iconLaunch = icon && play(icon, (rect, progress) =>
+    iconTransform(rect, initialScale + (1 - initialScale) * Math.min(1, progress * 2)));
 
   return {
     stage, launch, iconLaunch,
@@ -137,38 +160,6 @@ function animateFlight(face, source, target, impulse) {
       ];
     },
   };
-}
-
-export function animateShortcutArrival(locate, finished) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    finished();
-    return;
-  }
-  const deadline = performance.now() + 650;
-  let frame;
-  let animation;
-  let done = false;
-
-  function cancel() {
-    if (done) return;
-    done = true;
-    cancelAnimationFrame(frame);
-    animation?.cancel();
-    finished();
-  }
-
-  function present(now) {
-    const element = locate()?.element;
-    if (element?.animate) {
-      animation = element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
-      animation.onfinish = animation.oncancel = cancel;
-    } else if (now < deadline) {
-      frame = requestAnimationFrame(present);
-    } else cancel();
-  }
-
-  frame = requestAnimationFrame(present);
-  return cancel;
 }
 
 export function releaseShortcut(badge, face, destination, velocity, open, locate, estimate, finished) {
@@ -209,7 +200,8 @@ export function releaseShortcut(badge, face, destination, velocity, open, locate
       try { open(landing, anticipated.movesSurface); } finally { cancel(); }
       return cancel;
     }
-    visual = animateFlight(face, source, anticipated, impulse);
+    const icon = face.querySelector('svg, img');
+    visual = animateFlight(icon, icon?.getBoundingClientRect().width, source, anticipated, impulse);
     badge.dispose();
 
     function reveal(target) {

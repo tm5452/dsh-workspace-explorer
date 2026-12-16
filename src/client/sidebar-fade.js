@@ -1,7 +1,10 @@
+import { isPreviewTab } from './preview-collections.js';
+
 export function installSidebarFade(sidebar) {
   if (typeof sidebar.mountedSurface !== 'function') return () => {};
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const shown = new Map();
+  const readers = new Set();
   const animations = new Map();
   let sessionId;
   let panel;
@@ -14,6 +17,7 @@ export function installSidebarFade(sidebar) {
   function reset() {
     for (const paneId of animations.keys()) stopAnimation(paneId);
     shown.clear();
+    readers.clear();
     sessionId = undefined;
     panel = undefined;
   }
@@ -39,10 +43,16 @@ export function installSidebarFade(sidebar) {
       if (layout.nodes[paneId]?.kind === 'pane') continue;
       stopAnimation(paneId);
       shown.delete(paneId);
+      readers.delete(paneId);
     }
     for (const pane of Object.values(layout.nodes)) {
       if (pane.kind !== 'pane' || shown.get(pane.id) === pane.activeTabId) continue;
-      if (!pane.activeTabId || first || reducedMotion.matches || (pane.host === 'dock' && !layout.expanded)) {
+      // The live reader owns its transition. Fading the parent tab too would
+      // composite both the folder and the reader a second time in each pane.
+      const wasReader = readers.delete(pane.id);
+      const reader = isPreviewTab(layout.tabs?.[pane.activeTabId]);
+      if (reader) readers.add(pane.id);
+      if (reader || wasReader || !pane.activeTabId || first || reducedMotion.matches || (pane.host === 'dock' && !layout.expanded)) {
         stopAnimation(pane.id);
         shown.set(pane.id, pane.activeTabId);
         continue;
@@ -62,7 +72,8 @@ export function installSidebarFade(sidebar) {
   }
 
   const observer = new MutationObserver(records => {
-    if (!panel?.isConnected || records.some(record => panel.contains(record.target))) sync();
+    if (records.some(({ target }) => !target.closest?.('.dwe-host, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces')
+        && (!panel?.isConnected || panel.contains(target)))) sync();
   });
   observer.observe(document.body, {
     childList: true, subtree: true, attributes: true,

@@ -86,7 +86,7 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
 }
 
 export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,
-  onConfirm, onRestore, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize,
+  onConfirm, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize,
 }) {
   const dot = file.name.lastIndexOf('.');
   const extension = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '';
@@ -96,7 +96,7 @@ export function Preview({ file, root, openImmediately = false, confirmed = openI
   }
   const audio = audioType(file.name);
   if (audio) {
-    return h(MusicPreview, { file, root, mime: audio, onRestore, beforePresent, onReady });
+    return h(MusicPreview, { file, root, mime: audio, beforePresent, onReady });
   }
   return h(FilePreview, { file, root, openImmediately, confirmed, onConfirm, extension, mime: mediaType,
     sendQuote, pdfPosition, beforePresent, onReady, onMediaSize });
@@ -145,9 +145,9 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
           if (!isDocument) await beforePresent?.();
           if (!signal.aborted) setResult({ kind: isDocument ? 'pdf' : 'image', source });
         }
-      } catch {
+      } catch (error) {
         await beforePresent?.();
-        if (!signal.aborted) setResult({ kind: 'unavailable' });
+        if (!signal.aborted) setResult({ kind: 'unavailable', error });
       }
     }
     void load();
@@ -197,7 +197,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
         onError: () => setResult({ kind: 'unavailable' }),
       });
     case 'unavailable':
-      return h(PreviewUnavailable, { standalone: openImmediately });
+      return h(PreviewUnavailable, { standalone: openImmediately, error: result.error });
     default:
       return h('p', { className: 'dwe-preview-hint', role: 'status' },
         isDocument ? '正在加载文档…' : '正在读取文件…');

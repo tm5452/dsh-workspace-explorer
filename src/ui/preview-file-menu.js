@@ -1,3 +1,4 @@
+import { openSystemFile } from './file-commands.js';
 import { FileMenu, RenameDialog } from './file-menu.js';
 import { icon } from './interface-icon.js';
 import { disks } from './workspace.js';
@@ -31,30 +32,34 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
     setMenu({ item, x: event.clientX, y: event.clientY });
   }
 
-  async function invoke(id) {
-    const item = menu.item;
+  async function invoke(id, item = menu.item) {
     const { file, root } = item;
     setError('');
     close();
     try {
       if (id === 'reveal') await reveal(item);
+      else if (id === 'system') await openSystemFile(file.absolute, root, openLocal);
       else if (id === 'native') await openNative(file, root);
-      else if (id === 'path') await navigator.clipboard.writeText(file.absolute);
+      else if (id === 'path') {
+        await navigator.clipboard.writeText(file.absolute);
+        window.dispatchEvent(new Event('dwe-clipboard-change'));
+      }
       else if (id === 'rename') setRenaming(item);
-      else await send([{ path: file.absolute, name: file.name }], id === 'composer-path' ? 'text' : 'attachment', root);
+      else await send([{ path: file.absolute, name: file.name, size: file.size }], id === 'composer-path' ? 'reference' : 'attachment', root);
     } catch (error) { setError(error?.message || String(error)); }
   }
 
-  return { show, render: h(react.Fragment, null,
+  return { show, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
     menu && h(FileMenu, { menu, close, invoke, groups: [
       { label: '对话框操作', items: [
-        { id: 'composer-path', label: '引用路径文本到对话框', icon: icon('path') },
-        { id: 'composer-attach', label: '复制文件到对话框', icon: icon('copy') },
+        { id: 'composer-path', label: '引用到会话', icon: icon('path') },
+        { id: 'composer-attach', label: '添加为附件', icon: icon('copy') },
       ] },
       { label: '文件管理', items: [
+        { id: 'system', label: '用默认应用打开', icon: icon('external') },
         { id: 'native', label: '在 DSH 文档预览中打开', icon: icon('preview-native') },
         { id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal') },
-        { id: 'path', label: '复制文件路径', icon: icon('path') },
+        { id: 'path', label: '复制路径', icon: icon('path') },
         { id: 'rename', label: '重命名', icon: icon('edit') },
       ] },
     ] }),

@@ -88,6 +88,22 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
   let allEntries = [];
   let reconciling = false;
   let cleanupQueued = false;
+  // One reusable native slot per pane, never shared across sessions or splits.
+  const retained = new Map();
+  function forgetDock(entry) {
+    for (const [id, slot] of retained) {
+      if (slot.tabId === entry.tabId && slot.sessionId === entry.sessionId) retained.delete(id);
+    }
+  }
+  function canReuseDock(entry, layout, pane) {
+    const root = layout?.nodes[layout.rootId];
+    return Boolean(layout?.expanded && pane?.host === 'dock'
+      && (layout.rootId === pane.id || (root?.kind === 'split' && root.children.includes(pane.id)))
+      && pane.tabs.includes(entry.tabId) && layout.tabs[entry.tabId]
+      && pane.activeTabId !== entry.tabId && layout.tabs[pane.activeTabId]
+      && !isPreviewTab(layout.tabs[pane.activeTabId]) && !entry.unpinned && !entry.explicitClose
+      && entry.stack.tabs.length && !entry.needsOpen && entry.sessionId === sidebar.mounted.getSnapshot());
+  }
   let revision = 0;
   function publish() {
     revision++;
@@ -166,6 +182,7 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
   }
 
   function withdraw(entry, floating = Boolean(entry.shortcut?.floating)) {
+    forgetDock(entry);
     entry.tabId = entry.sessionId = undefined;
     entry.dockSelected = false;
     entry.shortcut = { floating, displayed: false };
@@ -173,10 +190,11 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
   }
 
   function discard(entry) {
+    forgetDock(entry);
     entry.sessionId = entry.tabId = undefined;
     entry.stack = emptyPreviewStack;
     records.delete(entry.key);
-    entry.host?.remove();
+    // Presentation cleanup removes the host after a shared inline reader has moved out.
     allEntries = allEntries.filter(item => item !== entry);
     try {
       localStorage.removeItem(entry.key);
@@ -302,6 +320,26 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
       entry.checkFiles = false;
       change(entry, storeShortcut(stack, target));
     },
+    retainDocked(entry, paneId) {
+      const layout = sidebar.mountedSurface?.()?.layout;
+      const pane = layout?.nodes[paneId];
+      if (!canReuseDock(entry, layout, pane)) return false;
+      forgetDock(entry);
+      retained.set(paneId, { sessionId: entry.sessionId, tabId: entry.tabId, root: layout.rootId, folder: pane.activeTabId });
+      entry.dockSelected = false;
+      entry.shortcut = { floating: false, displayed: false };
+      notify(false);
+      return true;
+    },
+    isRetained(entry, layout, pane) {
+      const slot = retained.get(pane.id);
+      if (!slot || slot.tabId !== entry.tabId || slot.sessionId !== entry.sessionId) return false;
+      if (!entry.dockSelected && layout.rootId === slot.root && pane.activeTabId === slot.folder
+          && canReuseDock(entry, layout, pane)) return true;
+      retained.delete(pane.id);
+      return false;
+    },
+    forgetDock,
     park(entry, floating = false) {
       if (!entry.tabId) return;
       const { sessionId, tabId } = entry;
@@ -313,10 +351,12 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
       finishRetired(sessionId, find(sessionId), sidebar.mountedSurface?.()?.layout);
       if (!entry.unpinned) publish();
     },
-    afterPark(entry, callback) {
+    afterPark(entry, callback, toggle = false) {
       for (const pending of retiring.values()) {
         if (pending.entry !== entry) continue;
-        pending.callback = callback;
+        // Pairs of clicks while the native tab is retiring cancel each other.
+        pending.callback = toggle && pending.toggle ? undefined : callback;
+        pending.toggle = toggle && Boolean(pending.callback);
         return true;
       }
       return false;
@@ -344,6 +384,7 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
       if (tabs.some((item, index) => item !== entry.stack.tabs[index])) change(entry, { ...entry.stack, tabs });
     },
     unbind(entry) {
+      forgetDock(entry);
       const id = entry.tabId;
       if (entry.unpinned) {
         discard(entry);

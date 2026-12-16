@@ -2,49 +2,88 @@ import { trashLabel } from './platform.js';
 
 const { createElement: h, Fragment, useLayoutEffect, useRef, useState } = react;
 
-export function FileMenu({ menu, groups, close, invoke, label = '文件操作' }) {
+export function FileMenu({ menu, groups, close, invoke, caption, label = '文件操作', closing = false, onExited }) {
   const root = useRef(null);
   useLayoutEffect(() => {
     const node = root.current;
+    if (closing) {
+      // Wait only for this popup. A quick reopen cancels this cleanup.
+      let cancelled = false;
+      const fades = node.getAnimations().filter(animation => animation.transitionProperty === 'opacity');
+      Promise.allSettled(fades.map(animation => animation.finished)).then(() => {
+        if (!cancelled) onExited(null);
+      });
+      return () => { cancelled = true; };
+    }
+    node.style.maxHeight = '';
     const bounds = node.getBoundingClientRect();
-    const rowHeight = node.querySelector('button')?.offsetHeight ?? 0;
-    node.style.left = Math.max(4, Math.min(menu.x, window.innerWidth - bounds.width - 4)) + 'px';
-    node.style.top = Math.max(4, Math.min(menu.y + rowHeight / 2, window.innerHeight - bounds.height - 4)) + 'px';
-    (node.querySelector('button:not(:disabled)') ?? node).focus({ preventScroll: true });
-  }, [menu]);
+    const anchor = menu.trigger?.getBoundingClientRect();
+    let x = menu.x;
+    let y = (menu.y ?? 0) + (node.querySelector('button')?.offsetHeight ?? 0) / 2;
+    if (anchor) {
+      x = menu.source === 'search-scope' ? anchor.left - 4 : anchor.right - bounds.width;
+      y = anchor.bottom + 4;
+      if (y + bounds.height > window.innerHeight - 4) {
+        if (anchor.top >= bounds.height + 8) y = anchor.top - bounds.height - 4;
+        else if (anchor.left >= bounds.width + 8) x = anchor.left - bounds.width - 4;
+        else if (anchor.right + bounds.width + 8 <= window.innerWidth) x = anchor.right + 4;
+        else {
+          const above = anchor.top > window.innerHeight - anchor.bottom;
+          const space = (above ? anchor.top : window.innerHeight - anchor.bottom) - 8;
+          node.style.maxHeight = Math.max(40, space) + 'px';
+          if (above) y = 4;
+        }
+      }
+    }
+    node.style.left = Math.max(4, Math.min(x, window.innerWidth - bounds.width - 4)) + 'px';
+    node.style.top = Math.max(4, Math.min(y, window.innerHeight - node.offsetHeight - 4)) + 'px';
+    const checked = menu.source === 'search-scope' && node.querySelector('button[aria-checked="true"]');
+    (checked || node.querySelector('button:not(:disabled)') || node).focus({ preventScroll: true });
+  }, [menu, closing, onExited]);
 
   useLayoutEffect(() => {
+    if (closing) return;
     const node = root.current;
+    const toolbar = menu.source === 'more';
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
     function outside(event) {
-      const panel = event.target.closest?.('.dwe-file-menu-panel');
-      if (!panel || !node.contains(panel)) close();
+      // The trigger owns its click. Closing on pointerdown would reopen the menu on click.
+      if (menu.trigger?.contains(event.target)) return;
+      // Blank grid cells and the gutter between panels are outside the visible popup.
+      const gap = toolbar && event.target === node && ['pointerdown', 'click', 'contextmenu'].includes(event.type);
+      if (!gap && node.contains(event.target)) return;
+      close();
     }
-    document.addEventListener('pointerdown', outside, options);
-    document.addEventListener('click', outside, options);
-    document.addEventListener('focusin', outside, options);
-    document.addEventListener('wheel', outside, options);
+    const scope = toolbar ? window : document;
+    scope.addEventListener('pointerdown', outside, options);
+    scope.addEventListener('click', outside, options);
+    scope.addEventListener('focusin', outside, options);
+    scope.addEventListener('wheel', outside, options);
+    if (toolbar) scope.addEventListener('contextmenu', outside, options);
     // Focus moves to the embedded document when a click lands in a preview iframe.
     window.addEventListener('blur', close, { signal: controller.signal });
     window.addEventListener('resize', close, options);
     return () => controller.abort();
-  }, [close]);
+  }, [close, menu.trigger, menu.source, closing]);
 
-  const panels = groups.filter(group => group.items.length).map(({ label, items }) =>
-    h('div', { className: 'dwe-file-menu-panel', key: label, role: 'group', 'aria-label': label },
+  const panels = groups.filter(group => group.items.length).map(({ label, items, column }) =>
+    h('div', { className: 'dwe-file-menu-panel', key: label, role: 'group', 'aria-label': label, 'data-dwe-view-column': column || undefined },
       ...items.map((item, index) => h(Fragment, { key: item.id },
-        index > 0 && item.id === 'reveal' && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
+        index > 0 && (item.divider || item.id === 'reveal') && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
         h('button', {
-          type: 'button', role: 'menuitem', disabled: item.disabled, 'data-dwe-action': item.id,
+          type: 'button', role: item.checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.checked, disabled: item.disabled, 'data-dwe-action': item.id,
           'data-dwe-destructive': item.destructive || undefined,
-          onClick: () => invoke(item.id),
-        }, item.icon, h('span', null, item.label))))));
+          onClick: closing ? undefined : () => invoke(item.id),
+        }, item.icon, h('span', null, item.label),
+          item.checked && h('span', { className: 'dwe-menu-check', 'aria-hidden': true }, '✓'))))));
 
   return reactDom.createPortal(h('div', {
-    ref: root, className: 'dwe-file-menu', role: 'menu', 'aria-label': label, tabIndex: -1,
+    'data-dwe-closing': closing || undefined, 'aria-hidden': closing || undefined, inert: closing || undefined,
+    ref: root, className: 'dwe-file-menu', 'data-dwe-menu': menu.source, role: 'menu', 'aria-label': label, tabIndex: -1,
     onContextMenu: event => event.preventDefault(),
     onKeyDown: event => {
+      if (closing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -59,10 +98,11 @@ export function FileMenu({ menu, groups, close, invoke, label = '文件操作' }
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
       buttons[next].focus({ preventScroll: true });
+      buttons[next].scrollIntoView({ block: 'nearest' });
       event.preventDefault();
       event.stopPropagation();
     },
-  }, ...panels), document.body);
+  }, caption && h('div', { className: 'dwe-file-menu-panel dwe-menu-caption' }, caption), ...panels), document.body);
 }
 
 export function DeleteDialog({ entries, close, remove }) {

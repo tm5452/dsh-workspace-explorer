@@ -98,7 +98,11 @@ function topBar(viewport) {
 }
 
 export function previewTopInset(viewport, top = viewport.getBoundingClientRect().top, header = topBar(viewport)) {
-  return header ? Math.max(0, header.getBoundingClientRect().bottom - top) : 0;
+  if (!header) return 0;
+  const box = header.getBoundingClientRect();
+  const scale = header.closest('[data-dwe-click-motion]') && box.height && header.offsetHeight
+    ? box.height / header.offsetHeight : 1;
+  return Math.max(0, (box.bottom - top) / scale);
 }
 
 export function useMediaViewport(viewport) {
@@ -153,9 +157,11 @@ export function useMediaViewport(viewport) {
       }
       const view = element.getBoundingClientRect();
       const inset = previewTopInset(element, view.top, header);
-      if (!view.width || view.height <= inset) return;
-      width = view.width;
-      height = view.height - inset;
+      // ResizeObserver can run while the reader is still thumbnail-sized.
+      // Fit the image to layout pixels, not its transformed screen bounds.
+      if (!element.clientWidth || element.clientHeight <= inset) return;
+      width = element.clientWidth;
+      height = element.clientHeight - inset;
       measurePosition(view, inset);
       const ratio = image.naturalWidth / image.naturalHeight || 1;
       const smallWindow = element.closest('[data-dwe-file-preview-float]:not([data-dwe-float-maximized])');
@@ -166,6 +172,7 @@ export function useMediaViewport(viewport) {
     }
 
     function wheel(event) {
+      measurePosition();
       if (!event.deltaY) return;
       event.preventDefault();
       event.stopPropagation();

@@ -1,54 +1,54 @@
-export function createDropOverlay(element, content = element) {
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  let visible = false;
-  let fade;
-
-  function setVisible(show, container = document.body) {
-    if (show && element.parentNode !== container && element.isConnected) container.append(element);
-    if (visible === show && (!show || element.isConnected)) return;
-    visible = show;
-    const opacity = element.isConnected ? getComputedStyle(content).opacity : 0;
-    fade?.cancel();
-    if (motion.matches) {
-      if (show) container.append(element);
-      else element.remove();
-      return;
-    }
-    if (show && !element.isConnected) container.append(element);
-    fade = content.animate([{ opacity }, { opacity: show ? 1 : 0 }], { duration: 140, easing: 'ease-out', fill: 'both' });
-    const animation = fade;
-    animation.onfinish = () => {
-      if (fade !== animation) return;
-      if (!visible) element.remove();
-      fade = undefined;
-      animation.cancel();
-    };
+// Keep the hit rectangle stationary. Only the inner card scales on entry.
+export function createDropHint(frame) {
+  const area = document.createElement('div');
+  area.className = 'dwe-drop-area';
+  const card = document.createElement('div');
+  card.className = 'dwe-drop-card';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 16 16');
+  for (const [x, y, width, height, radius, fill] of [
+    [0.75, 1.25, 14.5, 13.5, 3.25, 'none'],
+    [3, 3.5, 10, 9, 1.6, 'currentColor'],
+  ]) {
+    const box = document.createElementNS(icon.namespaceURI, 'rect');
+    for (const [name, value] of Object.entries({ x, y, width, height, rx: radius, fill })) box.setAttribute(name, value);
+    if (fill === 'none') box.setAttribute('stroke', 'currentColor');
+    icon.append(box);
   }
-
+  const caption = document.createElement('span');
+  card.append(icon, caption);
+  area.append(card);
+  frame.append(area);
+  frame.setAttribute('aria-hidden', 'true');
+  function hide() { frame.remove(); }
   return {
-    show: container => setVisible(true, container),
-    hide: () => setVisible(false),
-    dispose() {
-      fade?.cancel();
-      fade = undefined;
-      visible = false;
-      element.remove();
+    show(label, active, container = document.body, covered = false) {
+      if (caption.textContent !== label) caption.textContent = label;
+      if (area.hidden !== covered) area.hidden = covered;
+      area.toggleAttribute('data-dwe-drop-active', !covered && active);
+      if (frame.parentNode !== container) container.append(frame);
     },
+    hide,
+    dispose: hide,
   };
 }
+
+const labels = {
+  conversation: '引用到会话',
+  tabs: '在新标签中打开文件夹',
+  shortcut: '在此窗格打开',
+};
 
 export function createDropFrame(kind) {
   const frame = document.createElement('div');
   frame.className = 'dwe-path-drop-frame';
   frame.dataset.dropFrame = kind;
-  frame.setAttribute('aria-hidden', 'true');
-  const overlay = createDropOverlay(frame);
+  const overlay = createDropHint(frame);
 
   return {
     show({ left, top, right, bottom }, active) {
       frame.style.inset = [top, innerWidth - right, innerHeight - bottom, left].map(edge => Math.max(0, edge) + 'px').join(' ');
-      frame.toggleAttribute('data-active', active);
-      overlay.show();
+      overlay.show(labels[kind], active);
     },
     hide: overlay.hide,
     dispose: overlay.dispose,
@@ -58,11 +58,7 @@ export function createDropFrame(kind) {
 export function createSidebarDropOverlay() {
   const frame = document.createElement('div');
   frame.className = 'dwe-conversation-drop';
-  frame.setAttribute('aria-hidden', 'true');
-  const area = document.createElement('div');
-  area.className = 'dwe-conversation-drop-area';
-  frame.append(area);
-  const visibility = createDropOverlay(frame, area);
+  const visibility = createDropHint(frame);
   let bounds;
 
   function contains(x, y) {
@@ -83,11 +79,10 @@ export function createSidebarDropOverlay() {
       bounds = undefined;
     },
     show(x, y, { label = '拖到此处打开文件', covered = false } = {}) {
-      if (area.textContent !== label) area.textContent = label;
-      area.hidden = covered;
-      visibility.show();
+      // The sidebar can be closed, so measure the original frame after attaching it.
+      if (!frame.isConnected) document.body.append(frame);
       const active = !covered && contains(x, y);
-      frame.toggleAttribute('data-dwe-drop-active', active);
+      visibility.show(label, active, document.body, covered);
       return active;
     },
     contains,

@@ -1,0 +1,138 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createDropFrame, createSidebarDropOverlay } from '../src/ui/drop-overlay.js';
+import { createPreviewPageOverlay, installDesktopPreviewDrop } from '../src/client/preview-drop.js';
+
+class Node extends EventTarget {
+  children = [];
+  attrs = new Map();
+  style = {};
+  dataset = {};
+  get isConnected() { return this === document.body || Boolean(this.parentNode?.isConnected); }
+  setAttribute(name, val) { this.attrs.set(name, String(val)); }
+  removeAttribute(name) { this.attrs.delete(name); }
+  toggleAttribute(name, on) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name); }
+  append(...children) {
+    for (const child of children) { child.remove(); this.children.push(child); child.parentNode = this; }
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+  getBoundingClientRect() {
+    return this.bounds ?? { left: parseFloat(this.style.left), top: parseFloat(this.style.top), right: innerWidth, bottom: innerHeight };
+  }
+}
+function setup() {
+  globalThis.innerWidth = 1280;
+  globalThis.innerHeight = 800;
+  globalThis.document = Object.assign(new EventTarget(), {
+    body: new Node(), documentElement: new Node(), createElement: () => new Node(),
+    createElementNS: (namespaceURI) => Object.assign(new Node(), { namespaceURI }),
+    querySelector: () => null, querySelectorAll: () => [],
+  });
+  globalThis.window = Object.assign(new EventTarget(), { __DSH_HOST_PATHS__: { pathFor: () => '' } });
+  return document.body;
+}
+const active = frame => frame.children[0].attrs.has('data-dwe-drop-active');
+const caption = frame => frame.children[0].children[0].children[1].textContent;
+
+test('conversation, tab and shortcut hints keep the given edges and reuse the card across hover changes', () => {
+  const body = setup();
+  for (const kind of ['conversation', 'tabs', 'shortcut']) {
+    const overlay = createDropFrame(kind);
+    const rect = { left: 10, right: 1135, top: 32, bottom: 76 };
+    overlay.show(rect, false);
+    const [frame] = body.children;
+    const card = frame.children[0].children[0];
+    assert.equal(frame.style.inset, '32px 145px 724px 10px');
+    assert.equal(active(frame), false);
+    for (const value of [true, true, false, true]) {
+      overlay.show(rect, value);
+      assert.equal(active(frame), value);
+      assert.equal(body.children.length, 1);
+      assert.equal(body.children[0].children[0].children[0], card);
+    }
+    overlay.hide();
+    assert.equal(body.children.length, 0);
+    overlay.show(rect, true);
+    overlay.dispose();
+    assert.equal(body.children.length, 0);
+  }
+});
+
+test('sidebar keeps its edge-inclusive left/top, exclusive right/bottom and yields to a covering preview', () => {
+  const body = setup();
+  const sidebar = createSidebarDropOverlay();
+  const center = { getBoundingClientRect: () => ({ left: 200, top: 24 }) };
+  sidebar.layout(center);
+  assert.equal(sidebar.show(739, 24), false);
+  assert.equal(sidebar.show(740, 24), true);
+  assert.equal(sidebar.contains(1280, 30), false);
+  assert.equal(sidebar.contains(900, 800), false);
+  assert.equal(sidebar.show(800, 400, { covered: true }), false);
+  assert.equal(body.children[0].children[0].hidden, true);
+  assert.equal(sidebar.show(800, 400, { label: '审阅' }), true);
+  assert.equal(caption(body.children[0]), '审阅');
+  sidebar.hide();
+  assert.equal(sidebar.contains(800, 400), false);
+  document.querySelector = () => ({ previousElementSibling: center, getBoundingClientRect: () => ({ left: 900, width: 380 }) });
+  sidebar.layout(center);
+  assert.equal(sidebar.show(899, 24), false);
+  assert.equal(sidebar.show(900, 24), true);
+  sidebar.dispose();
+});
+
+test('preview follows page and float bounds, updates its label and clears on cancellation', () => {
+  const body = setup();
+  const overlay = createPreviewPageOverlay();
+  const page = new Node();
+  page.bounds = { left: 600, right: 920, top: 150, bottom: 480 };
+  page.closest = () => null;
+  overlay.show(page, false);
+  const [frame] = body.children;
+  assert.equal(frame.style.inset, '150px 360px 320px 600px');
+  const float = new Node();
+  float.bounds = { left: 588, right: 933, top: 110, bottom: 496 };
+  float.matches = () => true;
+  page.closest = () => float;
+  overlay.show(page, true, '拖到此处预览文件');
+  assert.equal(body.children.length, 0);
+  assert.equal(float.children[0], frame);
+  assert.equal(frame.style.inset, '40px 13px 16px 12px');
+  assert.equal(active(frame), true);
+  assert.match(caption(frame), /替换/);
+  overlay.show(null, false);
+  assert.equal(float.children.length, 0);
+});
+
+test('desktop feedback clears even if the conversation consumes the drop at document capture', () => {
+  const body = setup();
+  const page = new Node();
+  page.bounds = { left: 600, right: 920, top: 150, bottom: 480 };
+  page.dataset.dwePreviewSession = 'one';
+  page.getClientRects = () => [page.bounds];
+  page.closest = selector => selector === '[data-dwe-preview-page]' ? page : null;
+  document.querySelectorAll = () => [page];
+  const stop = installDesktopPreviewDrop({ getSnapshot: () => 'one', subscribe: () => () => {} }, assert.fail);
+  const hover = target => {
+    const e = new Event('dragover');
+    Object.defineProperties(e, { isTrusted: { value: true }, target: { value: target },
+      dataTransfer: { value: { types: ['Files'] } } });
+    window.dispatchEvent(e);
+  };
+  hover(page);
+  assert.equal(active(body.children[0]), true);
+  hover({ closest: () => null });
+  assert.equal(active(body.children[0]), false);
+  window.dispatchEvent(new Event('drop'));
+  assert.equal(body.children.length, 0);
+  assert.equal(document.documentElement.attrs.size, 0);
+  hover(page);
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(body.children.length, 0);
+  stop();
+  hover(page);
+  assert.equal(body.children.length, 0);
+});

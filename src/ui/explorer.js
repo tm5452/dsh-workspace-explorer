@@ -1,10 +1,13 @@
+import { emptySelection, selectOne, selectEntries, pruneSelection, pasteDestination, affectedSearch, openSystemFile } from './file-commands.js';
 import { usePreviewFileMenu } from './preview-file-menu.js';
-import { isWindowsBatch, joinPath, localPath, move, parentOf, pathKey, pathName, renamePath, resourceAddress, samePath, underPath, visit } from './navigation.js';
+import { joinPath, localPath, move, parentOf, pathKey, pathName, renamePath, resourceAddress, samePath, underPath, visit } from './navigation.js';
 import { fileManagerLabel, isMac, localHomeLabel, pathPlaceholder, selectionModifier, trashLabel } from './platform.js';
+import { attachReader } from './reading-state.js';
 import { isPlaybackFile, movePreview, openNativePreview } from './preview-surface.js';
 import { formatSize } from './file-size.js';
 import { disks } from './workspace.js';
 import { useComposerDrop } from './composer-drop.js';
+import { beginMarquee } from './marquee.js';
 import { Thumbnail } from './thumbnail.js';
 import { DeleteDialog, FileMenu, RenameDialog } from './file-menu.js';
 import { Favorites, toggleFavorite, useFavorites } from './favorites.js';
@@ -21,8 +24,8 @@ import { extensionAreas } from '../extensions/registry.js';
 const { createElement: h, useEffect, useLayoutEffect, useRef, useState, useCallback, useSyncExternalStore } = react;
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
-function tool(name, label, onClick, disabled = false, pressed) {
-  return h(IconButton, { name: name === 'star' && pressed ? 'star-on' : name === 'preview' ? 'preview-pane' : name, label, onClick, disabled, pressed, toolId: name });
+function tool(name, label, onClick, disabled = false, pressed, expanded) {
+  return h(IconButton, { name: name === 'star' && pressed ? 'star-on' : name === 'preview' ? 'preview-pane' : name, label, onClick, disabled, pressed, expanded, toolId: name });
 }
 
 function compareEntries(a, b) {
@@ -39,26 +42,6 @@ function canModify(entry) {
   return entry?.type === 'file' || entry?.type === 'directory';
 }
 
-const emptySelection = { names: new Set(), anchor: null };
-const singleSelection = name => ({ names: new Set([name]), anchor: name });
-
-function selectNames(current, name, entries, shift, ctrl) {
-  if (shift) {
-    const anchor = entries.findIndex(entry => entry.name === current.anchor);
-    const target = entries.findIndex(entry => entry.name === name);
-    if (anchor < 0 || target < 0) return singleSelection(name);
-    const names = new Set(ctrl ? current.names : []);
-    for (const entry of entries.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
-      if (entry.type !== 'other') names.add(entry.name);
-    }
-    return { names, anchor: current.anchor };
-  }
-  if (!ctrl) return singleSelection(name);
-  const names = new Set(current.names);
-  if (!names.delete(name)) names.add(name);
-  return { names, anchor: name };
-}
-
 function entryType(entry) {
   if (entry.type === 'drive') return '磁盘';
   if (entry.type === 'directory') return '文件夹';
@@ -69,6 +52,7 @@ function entryType(entry) {
 
 function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, root }) {
   const ref = useRef(null);
+  const [expandedPath, expand] = useState(null);
   useLayoutEffect(() => {
     const node = ref.current;
     const end = () => Math.max(0, node.scrollWidth - node.clientWidth);
@@ -84,6 +68,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
   }, [path, root]);
   const crumbs = [];
   for (let item = path; item && !samePath(item, root); item = parentOf(item)) crumbs.unshift(item);
+  const folded = crumbs.length > 3 && expandedPath !== path;
   const baseLabel = root ? pathName(root) : workspaceMode ? '工作区不可用' : localHomeLabel;
   return h('nav', {
     ref, className: 'dwe-path', 'aria-label': '当前文件夹路径', title: path ?? baseLabel,
@@ -94,7 +79,9 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     onContextMenu: root ? event => showPathMenu(event, root) : undefined,
     draggable: Boolean(root), onDragStart: root ? event => dragFolder(event, root) : undefined,
   }, root ? fileIcon('', 'directory') : icon('drive'), baseLabel),
-  ...crumbs.map(destination => h('span', { key: destination, className: 'dwe-crumb' },
+  folded && h('button', { type: 'button', 'aria-label': '展开中间路径', title: crumbs.slice(0, -2).join('\n'),
+    onClick: () => { expand(path); requestAnimationFrame(() => ref.current?.querySelector('.dwe-crumb button')?.focus()); } }, '…'),
+  ...(folded ? crumbs.slice(-2) : crumbs).map(destination => h('span', { key: destination, className: 'dwe-crumb' },
     icon('chevron', 16),
     h('button', {
       type: 'button', onClick: () => navigate(destination), title: destination,
@@ -171,12 +158,27 @@ function saveSplitRatio() {
 
 function PreviewDivider({ root, ratio, setRatio }) {
   const endDrag = useRef(null);
-  useEffect(() => () => endDrag.current?.(), []);
+  const hoverTimer = useRef(null);
+  const [hovered, setHovered] = useState(false);
+  useEffect(() => () => {
+    clearTimeout(hoverTimer.current);
+    endDrag.current?.();
+  }, []);
   return h('div', {
     className: 'dwe-divider', role: 'separator', tabIndex: 0,
     'aria-label': '调整文件预览分栏高度', 'aria-orientation': 'horizontal',
     'aria-valuemin': splitMin * 100, 'aria-valuemax': splitMax * 100,
     'aria-valuenow': Math.round(ratio * 100),
+    'data-dwe-resize-ready': hovered || undefined,
+    onPointerEnter: event => {
+      if (event.pointerType === 'touch') return;
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = setTimeout(() => setHovered(true), 50);
+    },
+    onPointerLeave: () => {
+      clearTimeout(hoverTimer.current);
+      setHovered(false);
+    },
     onPointerDown: event => {
       if (event.button !== 0 || endDrag.current) return;
       event.preventDefault();
@@ -217,13 +219,15 @@ function PreviewDivider({ root, ratio, setRatio }) {
 }
 
 export function Explorer({
-  cwd, sessionId, followWorkspace, saved, initialPath, initialWorkspaceRoot, initialPreviewOpen, favoritesDisplay,
+  cwd, sessionId, reading = Boolean(sessionId), followWorkspace, saved, initialPath, initialWorkspaceRoot, favoritesDisplay,
   workspaceButtonDisplay, bindFileActions, getTarget, onPath, openLocal,
-  openDocument, openFolderTab,
+  openDocument, openFolderTab, openFileTab,
   openPreviewFiles, refreshDirectories, updateRenamedPath, getInput,
-  preferences, previewPane, promotePreview, floatPreview, fullscreenPreview, saveLayout,
+  preferences, previewPane, promotePreview, floatPreview, fullscreenPreview, onDoubleClickPreview, saveLayout,
   surfaceFor, parkSurface, bindInlinePreview, openInlinePreviewAs, subscribePreviewShortcuts, previewShortcutStatus, claimInlineMedia,
 }) {
+  const showComputer = useSyncExternalStore(preferences.subscribe, () => preferences.get().showComputerButton);
+  const showWorkspace = useSyncExternalStore(preferences.subscribe, () => preferences.get().showWorkspaceButton);
   const workspace = localPath(cwd);
   const [localHistory, setLocalHistory] = useState(() => saved.state?.localHistory
     ?? firstPath(initialPath === undefined ? workspace : initialPath));
@@ -240,15 +244,47 @@ export function Explorer({
   }, [workspaceMode]);
   const [revision, setRevision] = useState(0);
   const [listing, setListing] = useState(null);
-  const [selection, setSelection] = useState(() => saved.state?.selection ?? emptySelection);
+  const [directorySelection, setDirectorySelection] = useState(() => saved.state?.directorySelection ?? emptySelection);
+  const [resultSelection, setResultSelection] = useState(emptySelection);
+  const [newFolder, setNewFolder] = useState(null);
+  const [failure, setFailure] = useState(null);
+  const [limit, setLimit] = useState(saved.limit ?? 2000);
+  const [returnPoint, setReturnPoint] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [scopeChoice, setScopeChoice] = useState('workspace');
+  const [pageSize, setPageSize] = useState(8);
+  const [pageAnchor, setPageAnchor] = useState(0);
+  const searchCursor = useRef(null);
+  const [descending, setDescending] = useState(null);
+  const searchField = useRef(null);
+  const priorScroll = useRef(0);
+  const [search, setSearch] = useState('');
+  const term = searchOpen ? search.trim() : '';
+  const selection = term ? resultSelection : directorySelection;
+  const pendingScroll = useRef(null);
+
   const [previewStack, setPreviewStack] = useState(() => saved.state?.previewStack ?? emptyPreviewStack);
-  const [previewOpen, setPreviewOpen] = useState(() => saved.state?.previewOpen ?? initialPreviewOpen);
+  const paneMode = useSyncExternalStore(preferences.subscribe, () => preferences.get().bottomPreviewMode);
+  const [pane, setPane] = useState(() => saved.state?.pane ?? { mode: paneMode, open: paneMode === 'open' });
+  // A manual hide lasts until the next selection, including a new selection
+  // of the same row. Loading a directory must not consume a pending reveal.
+  const followedSelection = useRef(null);
+  const lostSelection = pane.key != null && !selection.keys.has(pane.key);
+  const previewOpen = pane.mode !== paneMode ? paneMode === 'open' : pane.open && !lostSelection;
+  useLayoutEffect(() => {
+    if (pane.mode !== paneMode || lostSelection) setPane({ mode: paneMode, open: paneMode === 'open' });
+  }, [pane.mode, paneMode, lostSelection]);
   const dockedPreview = previewOpen;
+  // Keep a connected mount until the existing reader has been parked.
+  // Removing its ancestor first would unload an iframe shared with a pin.
+  const heldPreview = previewStack.tabs[0];
+  const keepMounted = previewOpen || Boolean(heldPreview?.surface && !isPlaybackFile(heldPreview.file.name) &&
+    previewInScope(heldPreview, root));
   const previewMount = useRef(null);
   const [previewAnchor, setPreviewAnchor] = useState(null);
   useLayoutEffect(() => {
-    if (dockedPreview && previewMount.current) movePreview(previewPane, previewMount.current);
-    if (!previewOpen) previewPane.remove();
+    if (keepMounted && previewMount.current) movePreview(previewPane, previewMount.current);
+    if (!keepMounted) previewPane.remove();
   });
   useLayoutEffect(() => () => previewPane.remove(), [previewPane]);
   const splitRatio = useSyncExternalStore(subscribeSplit, getSplitRatio);
@@ -256,8 +292,21 @@ export function Explorer({
   const [pathError, setPathError] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
+  const [cutCount, setCutCount] = useState(0);
+  useEffect(() => {
+    if (!cutCount) return;
+    const reset = () => setCutCount(0);
+    const events = ['blur', 'copy', 'cut', 'paste', 'dwe-clipboard-change'];
+    for (const event of events) window.addEventListener(event, reset, true);
+    return () => { for (const event of events) window.removeEventListener(event, reset, true); };
+  }, [cutCount]);
   const [working, setWorking] = useState(false);
   const [menu, setMenu] = useState(null);
+  // Keep only the outgoing toolbar popup mounted while its opacity transitions.
+  const [leavingMore, setLeavingMore] = useState(null);
+  useLayoutEffect(() => {
+    if (menu || !sessionId) setLeavingMore(null);
+  }, [menu, sessionId]);
   const [renaming, setRenaming] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
@@ -265,7 +314,7 @@ export function Explorer({
   const favoritesButton = useRef(null);
   const closeFavorites = useCallback(() => setFavoritesOpen(false), []);
   const { startDrag, startPreviewDrag, send: sendToComposer } = useComposerDrop(
-    sessionId, openFolderTab, openPreviewFiles, setActionError, root, getInput,
+    sessionId, openFolderTab, openPreviewFiles, setActionError, root, getInput, setActionNotice,
   );
   const dragFolder = (event, path) => startDrag(event, [{ path, folder: true }], { folder: path });
   const [locating, setLocating] = useState(false);
@@ -276,10 +325,30 @@ export function Explorer({
   const pathField = useRef(null);
   const pathRequest = useRef(null);
   const resultToReveal = useRef(null);
-  const [search, setSearch] = useState(() => saved.state?.search ?? '');
   const [searchResult, setSearchResult] = useState(null);
-  const term = root ? search.trim() : '';
   const path = history.paths[history.index];
+  const workspaceRoot = root ?? workspace;
+  const scope = (scopeChoice === 'workspace' && !workspaceRoot || scopeChoice === 'tree' && !path)
+    ? 'local' : scopeChoice;
+  const scopeOptions = [
+    ...(workspaceRoot ? [{ id: 'workspace', label: '工作区 · ' + pathName(workspaceRoot) }] : []),
+    { id: 'local', label: '仅当前页面内文件' },
+    { id: 'tree', label: '当前目录内全部文件', disabled: !path },
+  ];
+  const scopeLabel = scopeOptions.find(item => item.id === scope).label;
+  const scopeOpen = menu?.source === 'search-scope';
+  const localFilter = scope === 'local';
+  const searchRoot = scope === 'workspace' ? workspaceRoot : path;
+  const pageOffset = Math.floor(pageAnchor / pageSize) * pageSize;
+  const recursive = Boolean(term && !localFilter);
+  const setSelection = term ? setResultSelection : setDirectorySelection;
+  const queryIdentity = recursive ? searchRoot : path;
+  useEffect(() => {
+    if (!working && actionNotice && !actionNotice.startsWith('正在')) {
+      const timer = setTimeout(() => setActionNotice(''), 3500);
+      return () => clearTimeout(timer);
+    }
+  }, [working, actionNotice]);
   const folderLocation = useRef(null);
   useLayoutEffect(() => {
     folderLocation.current = { path, root };
@@ -288,43 +357,117 @@ export function Explorer({
   const favorited = Boolean(path && favorites.some(folder => samePath(folder, path)));
   const viewKey = 'dsh-workspace-explorer.view:' + (path ?? 'home');
   const savedMode = react.useMemo(() => readViewMode(viewKey), [viewKey]);
-  const grid = (viewModes.get(viewKey) ?? savedMode) === 'grid';
-  const sortKey = path ? 'dsh-workspace-explorer.sort:' + pathKey(path) : null;
+  const grid = !term && (viewModes.get(viewKey) ?? savedMode) === 'grid';
+  const sortKey = queryIdentity ? 'dsh-workspace-explorer.sort:' + pathKey(queryIdentity) : null;
   const sortByModified = useSyncExternalStore(subscribeSortMode, () => readSortMode(sortKey));
   const ready = listing?.path === path && listing.root === root && listing.revision === revision ? listing : null;
-  const entries = react.useMemo(() => [...(ready?.entries ?? [])].sort((a, b) =>
-    (sortByModified ? compareModified(a, b) : 0) || compareEntries(a, b)), [ready, sortByModified]);
-  const searchReady = searchResult?.root === root && searchResult.term === term && searchResult.revision === revision
+  const reversed = descending?.key === sortKey && descending.modified === sortByModified
+    ? descending.value : sortByModified;
+  const sortRows = useCallback((a, b) => {
+    const byType = Number(b.type === 'directory') - Number(a.type === 'directory');
+    const byName = collator.compare(a.name, b.name) || collator.compare(a.path, b.path);
+    return byType || (sortByModified ? (reversed ? 1 : -1) * compareModified(a, b) || byName
+      : (reversed ? -1 : 1) * byName);
+  }, [sortByModified, reversed]);
+  const entries = react.useMemo(() => (ready?.entries ?? []).map(entry => ({
+    ...entry, path: entry.path ?? joinPath(path, entry.name),
+  })).sort(sortRows), [ready, path, sortRows]);
+  const searchReady = searchResult?.root === searchRoot && searchResult.term === term && searchResult.revision === revision
+    && searchResult.scope === scope && searchResult.pageSize === pageSize && searchResult.offset === pageOffset
     ? searchResult : null;
-  const found = react.useMemo(() => searchReady?.matches ? {
-    ...searchReady,
-    matches: [...searchReady.matches].sort((a, b) =>
-      (sortByModified ? compareModified(a, b) : 0) || collator.compare(a.name, b.name) || collator.compare(a.relative, b.relative)),
-  } : searchReady, [searchReady, sortByModified]);
-  const selectedPreview = previewStack.tabs.find(tab => previewInScope(tab, root));
+  const found = react.useMemo(() => {
+    if (!term) return null;
+    if (localFilter) {
+      if (!ready || ready.error) return ready;
+      const needle = term.toLowerCase();
+      const hits = entries.filter(entry => entry.name.toLowerCase().includes(needle));
+      const offset = Math.min(pageOffset, Math.max(0, Math.ceil(hits.length / pageSize) - 1) * pageSize);
+      return { matches: hits.slice(offset, offset + pageSize), total: hits.length, offset,
+        hasMore: offset + pageSize < hits.length };
+    }
+    if (!searchReady?.matches) return searchReady;
+    return { ...searchReady, matches: searchReady.matches.filter(row => underPath(row.path, searchRoot))
+      .map(row => ({ ...row, type: row.type ?? 'file' })).sort(sortRows) };
+  }, [term, localFilter, ready, entries, searchReady, searchRoot, sortRows, pageOffset, pageSize]);
+  const offset = found?.offset ?? pageOffset;
+  const pageNumber = 1 + Math.floor(offset / pageSize);
+  const pageCount = found?.total == null ? null : Math.max(1, Math.ceil(found.total / pageSize));
+  function turnPage(delta) {
+    if (!found || (delta > 0 ? !found.hasMore : !offset)) return;
+    setMenu(null);
+    setResultSelection(emptySelection);
+    setActionNotice('');
+    setActionError('');
+    setPageAnchor(Math.max(0, offset + delta * pageSize));
+  }
+  const rows = term ? found?.matches ?? [] : entries;
+  const listingState = term ? found : ready;
+  const marquee = useRef(null);
+  useLayoutEffect(() => () => marquee.current?.cancel(), [rows, grid, path, term, reading]);
+  function startMarquee(event) {
+    if (!reading || !rows.length || moreOpen || working || marquee.current) return;
+    marquee.current = beginMarquee(event, rows, selection, next => {
+      setActionError('');
+      setActionNotice('');
+      dismissEmptySearch();
+      setSelection(next);
+    }, () => { marquee.current = null; });
+  }
+  useLayoutEffect(() => {
+    if (ready?.entries) {
+      const reveal = resultToReveal.current;
+      const pending = !term && reveal && samePath(reveal.folder, path) &&
+        !entries.some(entry => samePath(entry.path, joinPath(path, reveal.name)));
+      if (pending && ready.truncated && limit < 10000) {
+        // A direct path may point beyond the first page. Keep its selection for the larger listing.
+        setLimit(10000);
+        setRevision(value => value + 1);
+        return;
+      }
+      if (pending && ready.truncated) {
+        resultToReveal.current = null;
+        setActionError('此项目未列入前 10,000 项，可在系统文件管理器中定位');
+      } else if (pending) resultToReveal.current = null;
+      setDirectorySelection(current => pruneSelection(current, entries));
+    }
+    if (localFilter && found?.matches && offset !== pageOffset) setPageAnchor(offset);
+    if (found?.matches) setResultSelection(current => pruneSelection(current, found.matches));
+  }, [ready, entries, found, path, term, limit, localFilter, offset, pageOffset]);
+  const activePreview = previewStack.tabs.find(tab => previewInScope(tab, root));
   const shortcutStatus = useSyncExternalStore(subscribePreviewShortcuts,
-    () => sessionId && selectedPreview ? previewShortcutStatus(selectedPreview.file) : undefined);
+    () => sessionId && activePreview ? previewShortcutStatus(activePreview.file) : undefined);
   const shortcutAdded = shortcutStatus === 'pinned';
-  const activePreview = shortcutStatus && !selectedPreview.surface && isPlaybackFile(selectedPreview.file.name) ? undefined : selectedPreview;
+  const shortcutLabel = shortcutAdded ? '取消固定' : '固定到侧列';
+  // Hidden tabs temporarily lose their session (and thus shortcutStatus).
+  // Never allocate a background player for an unbound media placeholder.
+  const mediaElsewhere = activePreview && !activePreview.surface && isPlaybackFile(activePreview.file.name)
+    && (!reading || shortcutStatus);
   const shownPreview = activePreview?.file;
   const shownRoot = underPath(shownPreview?.absolute, root) ? root : null;
   const canPreview = shownPreview && sessionId;
-  const preferredPreviewMode = useSyncExternalStore(preferences.subscribe, () => preferences.get().inlinePreviewAction);
-  const inlineSurface = previewOpen && activePreview ? surfaceFor(activePreview) : null;
+  const inlineSurface = keepMounted && activePreview && !mediaElsewhere
+    ? surfaceFor(activePreview) : activePreview?.surface;
+  const inlineVisible = reading && previewOpen;
   const previewLabel = useRef(null);
   useLayoutEffect(() => {
-    if (!inlineSurface || !previewAnchor) return;
-    movePreview(inlineSurface.host, previewAnchor);
-    return () => { if (inlineSurface.host.parentNode === previewAnchor) parkSurface(inlineSurface); };
-  }, [inlineSurface, previewAnchor, parkSurface]);
+    if (!inlineSurface || !previewAnchor || !inlineVisible) return;
+    return attachReader(inlineSurface, previewAnchor, false, parkSurface);
+  }, [inlineSurface, previewAnchor, inlineVisible, parkSurface]);
   useLayoutEffect(() => {
     if (!inlineSurface) return;
     return bindInlinePreview({ item: activePreview, root: shownRoot,
       onConfirm: () => setPreviewStack(stack => confirmStackPreview(stack, activePreview.id, shownPreview)),
     });
   }, [inlineSurface, activePreview, shownPreview, shownRoot, bindInlinePreview]);
-  const clearPreviewFile = useCallback(absolute => {
-    setPreviewStack(stack => removeStackPreviews(stack, item => samePath(item.file.absolute, absolute), root));
+  const clearPreviewFile = useCallback((absolute, toShortcut = false) => {
+    setPreviewStack(stack => {
+      const item = stack.tabs[0];
+      if (toShortcut && item && samePath(item.file.absolute, absolute)) {
+        // Drop ownership of the media element, but keep the highlighted file.
+        return { ...stack, tabs: [{ ...item, surface: undefined }] };
+      }
+      return removeStackPreviews(stack, item => samePath(item.file.absolute, absolute), root);
+    });
   }, [root]);
   function closePreview() {
     clearPreviewFile(activePreview.file.absolute);
@@ -333,15 +476,37 @@ export function Explorer({
     openInlinePreviewAs(activePreview.file, shownRoot, mode, mode === 'minimized' ? previewLabel.current : undefined);
   }
   const mediaPreview = shownPreview && (audioType(shownPreview.name) || thumbnailType(shownPreview.name)?.startsWith('video/'));
-  const selectedEntries = term ? [] : entries.filter(entry => selection.names.has(entry.name));
+  const selectedEntries = react.useMemo(() => rows.filter(entry => selection.keys.has(pathKey(entry.path))),
+    [rows, selection]);
+  const canWriteHere = Boolean(path && !term && !working && ready?.entries);
+  const selectedFileKey = shownPreview && pathKey(shownPreview.absolute);
+  const selectedFile = selectedFileKey && selection.keys.has(selectedFileKey);
+  const previewToggle = () => {
+    if (!previewOpen && activePreview && !activePreview.surface) {
+      const { absolute, name, size, line } = activePreview.file;
+      openPreview(absolute, name, size, line);
+    }
+    setPane({ mode: paneMode, open: !previewOpen,
+      key: paneMode === 'click' && !previewOpen ? selectedFileKey : undefined });
+  };
   const composerItems = entries => entries.map(entry => ({
     name: entry.name, path: entry.path ?? joinPath(path, entry.name), folder: entry.type !== 'file', size: entry.size,
   }));
   function dragEntries(entry) {
-    return !term && selection.names.has(entry.name) ? selectedEntries : [entry];
+    return selection.keys.has(pathKey(entry.path)) ? selectedEntries : [entry];
   }
   const modifySelected = selectedEntries.length > 0 && selectedEntries.every(canModify) && !working;
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const refresh = useCallback(() => {
+    if (scroll.current) pendingScroll.current = scroll.current.scrollTop;
+    setRevision(value => value + 1);
+    setMenu(null);
+  }, []);
+  const invalidate = useCallback((changed, moved) => {
+    if (moved.length) setPreviewStack(stack => removeStackPreviews(stack,
+      tab => moved.some(source => underPath(tab.file.absolute, source)), root));
+    if (affectedSearch(searchRoot, changed, moved) && recursive ||
+        (path && (changed.some(folder => samePath(folder, path)) || moved.some(source => underPath(path, source))))) refresh();
+  }, [searchRoot, recursive, path, root, refresh]);
   const rename = useCallback((from, to) => {
     const rebase = value => {
       const paths = value.paths.map(path => renamePath(path, from, to));
@@ -359,6 +524,7 @@ export function Explorer({
   }, []);
   const closeMenu = useCallback((restore = false) => {
     if (restore === true) menu?.focus?.focus({ preventScroll: true });
+    if (menu?.source === 'more') setLeavingMore(menu);
     setMenu(null);
   }, [menu]);
 
@@ -378,26 +544,89 @@ export function Explorer({
     setPathError('');
   }, []);
 
+  const exitSearch = useCallback((restore = true) => {
+    if (restore) {
+      if (term) pendingScroll.current = priorScroll.current;
+      scroll.current?.focus({ preventScroll: true });
+    }
+    setActionError('');
+    setMenu(null);
+    setSearch('');
+    setPageAnchor(0);
+    setSearchOpen(false);
+    setResultSelection(emptySelection);
+    setSearchResult(null);
+    if (term) setPane({ mode: paneMode, open: paneMode === 'open' });
+  }, [term, paneMode]);
+  // Dismiss the empty bar on actions, never on blur or wheel. A query
+  // (including pending or empty results) keeps the original search workflow.
+  function dismissEmptySearch() {
+    if (searchOpen && !term) exitSearch(false);
+  }
+  function dismissSearch(event) {
+    const target = event.target;
+    if (!searchOpen || term || !layout.current?.contains(target) ||
+        target.closest('.dwe-search-bar, .dwe-search-pages, [role="menu"], dialog')) return;
+    // A marquee consumes its trailing click at the list, after React capture.
+    if (event.type === 'click' && target.closest('.dwe-list') && !target.closest('button')) return;
+    dismissEmptySearch();
+  }
+  function editSearch(value) {
+    if (!term && value.trim()) priorScroll.current = scroll.current?.scrollTop ?? 0;
+    if (term && !value.trim()) pendingScroll.current = priorScroll.current;
+    setNewFolder(null);
+    setFailure(null);
+    if (value.trim() !== term) {
+      setSearchResult(null);
+      setPageAnchor(0);
+    }
+    setSearch(value);
+    setMenu(null);
+    setActionNotice('');
+    setActionError('');
+    setResultSelection(emptySelection);
+  }
+  function startSearch() {
+    setNewFolder(null);
+    priorScroll.current = scroll.current?.scrollTop ?? 0;
+    setSearchOpen(true);
+    setReturnPoint(null);
+    requestAnimationFrame(() => { searchField.current?.focus(); searchField.current?.select(); });
+  }
+  useLayoutEffect(() => {
+    if (searchOpen) searchField.current?.focus();
+  }, [searchOpen]);
+  useEffect(() => {
+    setReturnPoint(null);
+    setResultSelection(emptySelection);
+    setMenu(null);
+  }, [workspaceRoot]);
   const resetNavigation = useCallback(() => {
     closeEditor();
     resultToReveal.current = null;
-    setSelection(emptySelection);
+    pendingScroll.current = null;
+    setLimit(2000);
+    setDirectorySelection(emptySelection);
     setActionError('');
     setActionNotice('');
+    setFailure(null);
+    setNewFolder(null);
     setMenu(null);
-    setSearch('');
-  }, [closeEditor]);
+    setReturnPoint(null);
+    exitSearch(false);
+    setPane({ mode: paneMode, open: paneMode === 'open' });
+  }, [closeEditor, exitSearch, paneMode]);
 
   const navigate = useCallback(destination => {
     if (workspaceMode && !underPath(destination, root)) return;
     if (samePath(destination, path)) {
       closeEditor();
-      setSearch('');
+      if (searchOpen) exitSearch(false);
       return;
     }
     resetNavigation();
     changeHistory(value => visit(value, destination));
-  }, [workspaceMode, root, closeEditor, path, resetNavigation, changeHistory]);
+  }, [workspaceMode, root, closeEditor, path, resetNavigation, changeHistory, searchOpen, exitSearch]);
 
   function toggleWorkspaceMode() {
     if (!workspaceMode && !workspace) return;
@@ -413,15 +642,16 @@ export function Explorer({
 
   useLayoutEffect(() => { onPath(path, root); }, [onPath, path, root]);
   useLayoutEffect(() => {
-    saved.state = { localHistory, scoped, selection, previewStack, previewOpen, search };
+    saved.limit = limit;
+    saved.state = { localHistory, scoped, directorySelection, previewStack, previewOpen, pane };
     saveLayout();
-  }, [saved, localHistory, scoped, selection, previewStack, previewOpen, search, saveLayout]);
+  }, [saved, localHistory, scoped, directorySelection, previewStack, previewOpen, pane, saveLayout, limit]);
 
   useEffect(() => {
     if (workspaceMode && !root) return;
     const controller = new AbortController();
     const signal = controller.signal;
-    disks.list(path, signal, root).then(({ entries, truncated }) => {
+    disks.list(path, signal, root, limit).then(({ entries, truncated }) => {
       if (!signal.aborted) {
         saved.checkPath = false;
         setListing({ path, root, revision, entries, truncated });
@@ -437,24 +667,59 @@ export function Explorer({
       } else setListing({ path, root, revision, error: error.message });
     });
     return () => controller.abort();
-  }, [path, root, revision, workspaceMode]);
+  }, [path, root, revision, workspaceMode, limit]);
+
+  useLayoutEffect(() => {
+    if (!searchOpen || !scroll.current) return;
+    const list = scroll.current;
+    const measure = () => {
+      if (!list.clientHeight) return;
+      const row = parseFloat(getComputedStyle(list).getPropertyValue('--dwe-hit-height')) || 42;
+      setPageSize(Math.max(1, Math.min(256, Math.floor((list.clientHeight - 6) / row))));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [searchOpen]);
 
   useEffect(() => {
-    if (!term) return;
+    if (!recursive) return;
+    searchCursor.current = null;
+    return () => {
+      if (searchCursor.current) void disks.releaseSearch(searchCursor.current);
+      searchCursor.current = null;
+    };
+  }, [recursive, scope, searchRoot, term, revision, root]);
+  useEffect(() => {
+    if (!recursive) return;
     const controller = new AbortController();
     const signal = controller.signal;
+    const identity = { root: searchRoot, term, revision, scope, pageSize, offset: pageOffset };
     const timer = setTimeout(() => {
-      disks.search(root, term, signal).then(result => {
-        if (!signal.aborted) setSearchResult({ ...result, root, term, revision });
+      const cursor = searchCursor.current;
+      disks.search(searchRoot, term, signal, root, { cursor, offset: pageOffset, limit: pageSize }).then(result => {
+        if (signal.aborted) {
+          if (result.cursor && result.cursor !== cursor) void disks.releaseSearch(result.cursor);
+          return;
+        }
+        searchCursor.current = result.cursor;
+        if (result.offset != null && result.offset !== pageOffset) setPageAnchor(result.offset);
+        setSearchResult({ ...identity, ...result });
       }).catch(error => {
-        if (!signal.aborted) setSearchResult({ root, term, revision, error: error.message });
+        if (!signal.aborted) setSearchResult({ ...identity, error: error.message });
       });
-    }, 220);
+    }, searchCursor.current ? 0 : 220);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [root, term, revision]);
+  }, [recursive, scope, searchRoot, term, revision, root, pageOffset, pageSize]);
 
   useEffect(() => () => pathRequest.current?.abort(), []);
-  useLayoutEffect(() => { scroll.current.scrollTop = 0; }, [path, term]);
+  useLayoutEffect(() => { scroll.current.scrollTop = 0; }, [path, term, queryIdentity, pageOffset, scope]);
+  useLayoutEffect(() => {
+    if (pendingScroll.current === null || !listingState) return;
+    scroll.current.scrollTop = pendingScroll.current;
+    pendingScroll.current = null;
+  }, [listingState, term, searchOpen]);
   useLayoutEffect(() => {
     const position = saved.scroll;
     if (!position) return;
@@ -463,22 +728,25 @@ export function Explorer({
       return;
     }
     const list = scroll.current;
-    if (!list.querySelector('.dwe-entries')) return;
+    if (!reading || !list.clientHeight || !list.querySelector('.dwe-entries')) return;
     list.scrollTop = position.top;
     list.scrollLeft = position.left;
     delete saved.scroll;
-  }, [saved, path, ready, found]);
+  }, [saved, path, ready, found, reading]);
   useLayoutEffect(() => {
     const result = resultToReveal.current;
-    if (!result || term || !ready || !samePath(result.folder, path) || !selection.names.has(result.name)) return;
-    resultToReveal.current = null;
+    if (!result || term || !ready || !samePath(result.folder, path) || !selection.keys.has(pathKey(joinPath(path, result.name)))) return;
+    // Position against the resized list, after automatic preview has opened.
+    if (paneMode === 'click' && !previewOpen && entries.some(entry => entry.type === 'file'
+        && selection.keys.has(pathKey(entry.path)))) return;
     const list = scroll.current;
     const row = list.querySelector('.dwe-row[aria-pressed="true"]');
     if (!row) return;
+    resultToReveal.current = null;
     row.scrollIntoView({ block: 'nearest' });
     const header = list.querySelector('.dwe-head');
     if (header) list.scrollTop -= Math.max(0, header.getBoundingClientRect().bottom - row.getBoundingClientRect().top);
-  }, [path, term, ready, selection]);
+  }, [path, term, ready, selection, paneMode, previewOpen, entries]);
 
   const editing = editor !== null;
   useLayoutEffect(() => {
@@ -502,74 +770,129 @@ export function Explorer({
   }
 
   const historyStep = useCallback(delta => {
+    if (delta === -1 && searchOpen) { exitSearch(); return; }
+    if (delta === -1 && returnPoint) {
+      const point = returnPoint;
+      resetNavigation();
+      changeHistory(() => point.history);
+      setSearchOpen(true);
+      setSearch(point.search);
+      setScopeChoice(point.scope);
+      setPageAnchor(point.anchor);
+      setResultSelection(point.results);
+      setDirectorySelection(point.directory);
+      setLimit(point.limit);
+      pendingScroll.current = point.top;
+      return;
+    }
     if (move(history, delta) === history) return;
     resetNavigation();
     changeHistory(value => move(value, delta));
-  }, [history, resetNavigation, changeHistory]);
+  }, [history, resetNavigation, changeHistory, searchOpen, exitSearch, returnPoint]);
 
   const goUp = useCallback(() => {
     if (path && path !== root) navigate(parentOf(path));
   }, [path, root, navigate]);
 
-  const openPreview = useCallback((absolute, name, size, line, surface, previewRoot = root) => {
+  const openPreview = useCallback((absolute, name, size, line, surface, defer = false) => {
     const targetLine = Number.isSafeInteger(line) && line > 0 ? line : undefined;
     const file = { name, absolute, size, line: targetLine, address: resourceAddress(absolute) };
-    const player = surface ?? (isPlaybackFile(name) ? claimInlineMedia(file) : undefined);
-    if (player === false) return;
-    setPreviewStack(stack => openInlinePreview(stack, file, underPath(absolute, previewRoot) ? previewRoot : null, player));
+    const previewRoot = underPath(absolute, root) ? root : null;
+    // Remember a hidden selection without starting a reader or taking playback
+    // away from another pane. Claim it when the footer opens the pane.
+    const player = surface ?? (defer ? undefined : claimInlineMedia(file, previewRoot));
+    setPreviewStack(stack => {
+      const next = openInlinePreview(stack, file, previewRoot, player || undefined);
+      // A shortcut can already own a player, including a suspended one.
+      if (player === false) next.tabs[0].surface = undefined;
+      return next;
+    });
   }, [root, claimInlineMedia]);
+
+  useLayoutEffect(function followHighlightedFile() {
+    if (paneMode !== 'click') { followedSelection.current = null; return; }
+    if (followedSelection.current === selection) return;
+    if (!selectedEntries.length && selection.keys.size) return;
+    followedSelection.current = selection;
+    const focus = selection.focus ?? selection.anchor;
+    const target = selectedEntries.find(row => row.type === 'file' && pathKey(row.path) === focus)
+      ?? selectedEntries.findLast(row => row.type === 'file');
+    if (!target) return;
+    const key = pathKey(target.path);
+    // An explicit reveal may already have supplied a line number or a
+    // returning player. Keep that reader and its position.
+    if (selectedFileKey !== key || (!activePreview.surface && !mediaElsewhere)) {
+      openPreview(target.path, target.name, target.size);
+    }
+    if (!previewOpen || pane.key !== key) setPane({ mode: paneMode, open: true, key });
+  }, [paneMode, selection, selectedEntries, selectedFileKey, activePreview, mediaElsewhere, openPreview, previewOpen, pane.key]);
+
+  const searchPoint = useCallback(() => term && {
+    history, search, scope, anchor: pageAnchor, results: resultSelection, directory: directorySelection,
+    top: scroll.current?.scrollTop ?? 0, limit,
+  }, [term, history, search, scope, pageAnchor, resultSelection, directorySelection, limit]);
 
   const locateFile = useCallback((absolute, name) => {
     const folder = parentOf(absolute);
+    const point = searchPoint();
     if (workspaceMode && !underPath(folder, root)) {
       resetNavigation();
       setScoped(null);
       setLocalHistory(history => visit(history, folder));
     } else {
       navigate(folder);
+      if (point) setReturnPoint(point);
       if (samePath(folder, path) && ready && !ready.entries?.some(entry => entry.name === name)) refresh();
     }
     resultToReveal.current = { folder, name };
-    setSelection(singleSelection(name));
-  }, [workspaceMode, root, path, ready, resetNavigation, navigate, refresh]);
+    setDirectorySelection(selectOne(absolute));
+  }, [workspaceMode, root, path, ready, resetNavigation, navigate, refresh, searchPoint]);
 
+  const resumeFile = useCallback((absolute, name, size, line, surface) => {
+    openPreview(absolute, name, size, line, surface, paneMode === 'closed' && !previewOpen);
+    if (paneMode !== 'closed') setPane({ mode: paneMode, open: true,
+      key: paneMode === 'click' ? pathKey(absolute) : undefined });
+  }, [openPreview, paneMode, previewOpen]);
   const revealFile = useCallback((absolute, name, size, line, surface) => {
     locateFile(absolute, name);
-    openPreview(absolute, name, size, line, surface);
-    setPreviewOpen(true);
-  }, [locateFile, openPreview]);
+    resumeFile(absolute, name, size, line, surface);
+  }, [locateFile, resumeFile]);
 
-  useLayoutEffect(() => bindFileActions({ refresh, rename, reveal: revealFile, historyStep, goUp, clearPreviewFile }),
-    [bindFileActions, refresh, rename, revealFile, historyStep, goUp, clearPreviewFile]);
-
-  function openSearchHit(match) {
-    if (underPath(match.path, root)) revealFile(match.path, match.name);
-  }
+  useLayoutEffect(() => bindFileActions({ setActionNotice, setActionError, refresh, invalidate, rename, locate: locateFile, reveal: revealFile, resume: resumeFile, historyStep, goUp, clearPreviewFile }),
+    [bindFileActions, refresh, invalidate, rename, locateFile, revealFile, resumeFile, historyStep, goUp, clearPreviewFile]);
 
   function select(event, entry) {
-    const { shiftKey } = event;
     const additive = selectionModifier(event);
-    setSelection(current => selectNames(current, entry.name, entries, shiftKey, additive));
+    if (term && !additive && !event.shiftKey) {
+      // Opening the bottom preview can shrink this page. Keep the clicked item visible.
+      const index = (localFilter ? rows : searchReady?.matches)?.findIndex(row => row.path === entry.path);
+      if (index >= 0) setPageAnchor(offset + index);
+    }
+    setSelection(current => selectEntries(current, entry, rows, event.shiftKey, additive));
     setActionError('');
     setActionNotice('');
-    if (!shiftKey && !additive && entry.type === 'file') openPreview(joinPath(path, entry.name), entry.name, entry.size);
+    if (paneMode !== 'click' && !event.shiftKey && !additive && entry.type === 'file') {
+      openPreview(entry.path, entry.name, entry.size, undefined, undefined, !previewOpen);
+    }
   }
 
   async function openWithSystem(path) {
     try {
-      const file = await disks.locate(path, undefined, root);
-      if (file.type !== 'file') throw new Error('请选择普通文件');
-      if (isWindowsBatch(file.nativePath)) await disks.openBatch(path, root);
-      else await openLocal(file.nativePath);
+      await openSystemFile(path, root, openLocal);
     } catch (error) {
       setActionError('无法使用本机程序打开文件 · ' + (error?.message || String(error)));
     }
   }
 
-  function activate(entry, source, action = preferences.get().fileDoubleClick) {
+  function activate(entry, source, doubleClick = false) {
+    const action = preferences.get().fileDoubleClick;
     const destination = entry.path ?? joinPath(path, entry.name);
-    if (entry.type === 'directory' || entry.type === 'drive') navigate(destination);
-    else if (entry.type === 'file') {
+    if (entry.type === 'directory' || entry.type === 'drive') {
+      const point = searchPoint();
+      navigate(destination);
+      if (point) setReturnPoint(point);
+    } else if (entry.type === 'file') {
+      dismissEmptySearch();
       if (action === 'native') void openWithSystem(destination);
       else if (action === 'reveal') void runAction('reveal', [entry]);
       else {
@@ -582,16 +905,18 @@ export function Explorer({
         }
         const open = action === 'sidebar' ? promotePreview : action === 'fullscreen' ? fullscreenPreview : floatPreview;
         if (!open(file, root)) setActionError('无法打开文件预览');
+        else if (doubleClick) onDoubleClickPreview?.(file, action !== 'sidebar');
       }
     }
   }
 
   function showMenu(event, entry) {
+    if (event.target.closest?.('.dwe-new-folder')) return;
     event.preventDefault();
     event.stopPropagation();
     const absolute = entry && (entry.path ?? joinPath(path, entry.name));
-    const keepSelection = entry && !term && selection.names.has(entry.name);
-    if (entry && !keepSelection) setSelection(singleSelection(entry.name));
+    const keepSelection = entry && selection.keys.has(pathKey(absolute));
+    if (entry && !keepSelection) setSelection(selectOne(absolute));
     const allowCreateFolder = !entry && path && !term && !event.target.closest?.('.dwe-head');
     setMenu({ entry, absolute, allowCreateFolder, entries: keepSelection ? selectedEntries : entry ? [entry] : [], x: event.clientX, y: event.clientY,
       focus: event.target.closest?.('.dwe-row') ?? scroll.current });
@@ -609,36 +934,56 @@ export function Explorer({
       x: event.clientX, y: event.clientY, focus: event.currentTarget });
   }
 
-  const folderTarget = menu?.entry?.type === 'directory' || menu?.entry?.type === 'drive';
-  const pasteTarget = folderTarget ? menu.absolute : path;
-  const mutable = menu?.entries.length > 0 && menu.entries.every(canModify);
-  const oneEntry = menu?.entries.length === 1;
+  const pasteTarget = pasteDestination(path, menu?.entry, term);
+  const pasteLabel = '粘贴到当前文件夹';
+  const mutable = menu?.entries?.length > 0 && menu.entries.every(canModify);
+  const oneEntry = menu?.entries?.length === 1;
   const conversationActions = menu?.entry ? [
-    { id: 'composer-path', label: '引用路径文本到对话框', icon: icon('path'), disabled: !menu.absolute },
-    { id: 'composer-attach', label: '复制文件到对话框', icon: icon('copy'),
-      disabled: !menu.entries.length || !menu.entries.every(entry => entry.type === 'file') },
+    { id: 'composer-path', label: '引用到会话', icon: icon('path') },
+    { id: 'composer-attach', label: '添加为附件', icon: icon('copy'),
+      disabled: !menu.entries.every(entry => entry.type === 'file') },
   ] : [];
-  const openActions = menu?.entry?.type === 'file' ? [
-    { id: 'preview-file', label: '文件预览中打开', icon: icon('preview-open-sidebar') },
-    { id: 'run-native', label: '使用本机程序运行', icon: icon('external') },
+  const openActions = oneEntry ? [
+    ...(term && menu.entry.type !== 'drive' ? [{ id: 'locate', label: '打开所在文件夹', icon: icon('file-folder') }] : []),
+    ...(menu.entry.type === 'file' ? [
+      { id: 'preview-file', label: '在侧栏预览', icon: icon('preview-open-sidebar') },
+      { id: 'run-native', label: '用默认应用打开', icon: icon('external') },
+    ] : []),
   ] : [];
+  const pasteItem = { id: 'paste', label: menu?.entry && ['directory', 'drive'].includes(menu.entry.type)
+    ? '粘贴到此文件夹' : pasteLabel, icon: icon('paste'), disabled: !pasteTarget || working };
   const actions = menu?.entry ? [
     { id: 'copy', label: '复制', icon: icon('copy'), disabled: !mutable || working },
     { id: 'cut', label: '剪切', icon: icon('cut'), disabled: !mutable || working },
-    { id: 'paste', label: '粘贴', icon: icon('paste'), disabled: !pasteTarget || working },
-    { id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal'), disabled: !oneEntry || !menu.absolute },
-    { id: 'path', label: '复制文件路径', icon: icon('path'), disabled: !menu.absolute },
-    { id: 'rename', label: '重命名', icon: icon('edit'), disabled: !oneEntry || !mutable || working },
+    ...(!term && oneEntry ? [pasteItem] : []),
+    ...(oneEntry ? [{ id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal') }] : []),
+    { id: 'path', label: '复制路径', icon: icon('path') },
+    ...(oneEntry ? [{ id: 'rename', label: '重命名', icon: icon('edit'), disabled: !mutable || working }] : []),
     { id: 'delete', label: '删除', icon: icon('delete'), disabled: !mutable || working },
   ] : [
-    ...(menu?.allowCreateFolder ? [{ id: 'create-folder', label: '创建文件夹', icon: icon('file-folder'), disabled: working }] : []),
-    { id: 'paste', label: '粘贴', icon: icon('paste'), disabled: !pasteTarget || working },
+    ...(menu?.allowCreateFolder ? [{ id: 'create-folder', label: '新建文件夹', icon: icon('folder-add'), disabled: !canWriteHere }] : []),
+    ...(term ? [{ id: 'exit-search', label: '退出搜索', icon: icon('close') }] : [pasteItem]),
   ];
 
   function runMenuAction(action) {
-    if (action === 'composer-path' || action === 'composer-attach') {
+    if (menu.source === 'search-scope') {
+      if (scope !== action) {
+        setScopeChoice(action);
+        setSearchResult(null);
+        setPageAnchor(0);
+        setResultSelection(emptySelection);
+        setActionError('');
+      }
       closeMenu();
-      void sendToComposer(composerItems(menu.entries), action === 'composer-attach' ? 'attachment' : 'text');
+      searchField.current?.focus();
+      return;
+    }
+    if (menu.source === 'more') { closeMenu(true); runMore(action); return; }
+    if (action === 'exit-search') { closeMenu(); exitSearch(); return; }
+    if (action === 'locate') { closeMenu(); locateFile(menu.absolute, menu.entry.name); return; }
+    if (action === 'composer-path' || action === 'composer-attach' || action === 'composer-text') {
+      closeMenu();
+      void sendToComposer(composerItems(menu.entries), action === 'composer-attach' ? 'attachment' : action === 'composer-text' ? 'text' : 'reference');
       return;
     }
     if (action === 'preview-file' || action === 'run-native') {
@@ -652,7 +997,24 @@ export function Explorer({
     void runAction(action, menu.entries, pasteTarget);
   }
 
-  async function runAction(action, entries = [], destination = path) {
+  async function runAction(action, entries = [], destination = path, retry) {
+    if (working) return;
+    if (action === 'paste' && (term || !destination)) return;
+    if (['copy', 'cut', 'delete'].includes(action) && entries.length > 128) {
+      setActionError('已选 ' + entries.length + ' 项，单次最多操作 128 项，请分批选择');
+      return;
+    }
+    if (action === 'create-folder') {
+      if (!canWriteHere || newFolder) return;
+      let name = '新建文件夹', index = 1;
+      const used = new Set(ready.entries.map(row => pathKey(joinPath(path, row.name))));
+      while (used.has(pathKey(joinPath(path, name)))) name = '新建文件夹 (' + (++index) + ')';
+      setNewFolder({ parent: path, root, name });
+      setActionError('');
+      scroll.current.scrollTop = 0;
+      return;
+    }
+    setFailure(null);
     const paths = entries.map(entry => entry.path ?? joinPath(path, entry.name));
     const [absolute] = paths;
     setActionError('');
@@ -665,69 +1027,72 @@ export function Explorer({
       setDeleting(entries.map((entry, index) => ({ name: entry.name, absolute: paths[index] })));
       return;
     }
-    const writes = action === 'copy' || action === 'cut' || action === 'paste' || action === 'create-folder';
+    const writes = action === 'copy' || action === 'cut' || action === 'paste';
     if (writes) setWorking(true);
     try {
       if (action === 'copy' || action === 'cut') {
         await disks.stage(paths, action === 'cut', root);
+        globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
+        setCutCount(action === 'cut' ? paths.length : 0);
         const count = paths.length === 1 ? '' : ' ' + paths.length + ' 项';
         setActionNotice(action === 'cut' ? '已剪切' + count + '，选择目标文件夹后粘贴' : '已复制' + count + '到剪贴板');
       } else if (action === 'path') {
         await navigator.clipboard.writeText(paths.join('\r\n'));
+        globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
         setActionNotice(paths.length === 1 ? '已复制路径' : '已复制 ' + paths.length + ' 个路径');
       } else if (action === 'reveal') {
         const target = await disks.locate(absolute, undefined, root);
         await openLocal(target.path, 'reveal');
-      } else if (action === 'create-folder') {
-        const location = folderLocation.current;
-        const result = await disks.createFolder(destination, root);
-        refreshDirectories(result.changed);
-        if (folderLocation.current === location && layout.current?.isConnected) {
-          resultToReveal.current = { folder: destination, name: result.name };
-          setSelection(singleSelection(result.name));
-          setRenaming({ name: result.name, type: 'directory', absolute: result.path });
-        }
       } else if (action === 'paste') {
         setActionNotice('正在粘贴…');
-        const result = await disks.paste(destination, root);
+        const result = await disks.paste(destination, root, retry);
+        globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
+        setCutCount(0);
         refreshDirectories(result.changed, result.moved);
-        if (result.failed) throw new Error('已处理 ' + result.completed + ' 项，' + result.failed + ' 项未完成，请检查权限或文件占用');
-        setActionNotice((result.cut ? '已移动 ' : '已粘贴 ') + result.completed + ' 项');
+        if (result.failed) {
+          setFailure({ ...result, destination, root });
+          setActionNotice('');
+          return;
+        }
+        setActionNotice((result.cut ? '已移动 ' : '已粘贴 ') + result.completed + ' 项至 ' + destination);
       }
     } catch (error) {
       setActionNotice('');
+      if (retry && failure && error?.status !== 409) setFailure(failure);
       setActionError(error?.message || String(error));
     } finally {
       if (writes) setWorking(false);
     }
   }
 
+  async function commitFolder(name) {
+    const location = folderLocation.current;
+    const result = await disks.createFolder(newFolder.parent, newFolder.root, name);
+    refreshDirectories(result.changed);
+    if (folderLocation.current !== location) return;
+    setNewFolder(null);
+    resultToReveal.current = { folder: path, name: result.name };
+    setDirectorySelection(selectOne(result.path));
+    setActionNotice('已新建 ' + result.name);
+    scroll.current?.focus();
+  }
+
   async function deleteEntry() {
     const result = await disks.recycle(deleting.map(entry => entry.absolute), root);
-    const removed = new Set(result.removed);
-    const names = new Set(deleting.filter(entry => removed.has(entry.absolute)).map(entry => entry.name));
     setDeleting(null);
-    setSelection(current => ({
-      names: new Set([...current.names].filter(name => !names.has(name))),
-      anchor: names.has(current.anchor) ? null : current.anchor,
-    }));
-    setPreviewStack(stack => removeStackPreviews(stack, tab => result.removed.some(path => underPath(tab.file.absolute, path)), root));
+    setSelection(emptySelection);
     refreshDirectories(result.changed, result.removed);
-    if (result.failed) {
-      setActionError('已移入' + trashLabel + ' ' + result.completed + ' 项，' + result.failed + ' 项未完成');
-    } else {
-      setActionNotice('已移入' + trashLabel + (deleting.length === 1 ? '' : ' ' + result.completed + ' 项'));
-    }
-    scroll.current.focus();
+    if (result.failed) setFailure({ ...result, recycle: true, root });
+    else setActionNotice('已移入' + trashLabel + (deleting.length === 1 ? '' : ' ' + result.completed + ' 项'));
+    scroll.current?.focus();
   }
 
   async function renameEntry(name) {
     const { absolute } = renaming;
     const result = await disks.rename(absolute, name, root);
     setRenaming(null);
-    setSelection(singleSelection(name));
+    setSelection(selectOne(result.path));
     updateRenamedPath(absolute, result.path);
-    refreshDirectories(result.changed);
     setActionNotice('已重命名');
     scroll.current.focus();
   }
@@ -747,7 +1112,7 @@ export function Explorer({
       if (target.type === 'directory') navigate(localPath(target.path));
       else {
         closeEditor();
-        openPreview(target.path, target.name, target.size);
+        revealFile(target.path, target.name, target.size);
       }
       scroll.current.focus();
     } catch (error) {
@@ -771,14 +1136,58 @@ export function Explorer({
   });
 
   function keyboard(event) {
-    if (event.defaultPrevented || event.shiftKey || !layout.current?.contains(event.target)) return;
-    if (selectionModifier(event) && !event.altKey && !(isMac ? event.ctrlKey : event.metaKey) && event.key.toLowerCase() === 'l') {
-      setEditor(path ?? '');
-    } else if (!event.ctrlKey && !event.metaKey && event.altKey && event.key === 'ArrowLeft') historyStep(-1);
-    else if (!event.ctrlKey && !event.metaKey && event.altKey && event.key === 'ArrowRight') historyStep(1);
-    else if (!event.ctrlKey && !event.metaKey && event.altKey && event.key === 'ArrowUp' && path && path !== root) goUp();
-    else if (editing && event.key === 'Escape') closeEditor();
-    else return;
+    if (event.defaultPrevented || event.nativeEvent?.isComposing || !layout.current?.contains(event.target) ||
+        !event.target.closest?.('.dwe-folder') || event.target.closest('dialog, [role="menu"], .dwe-favorites')) return;
+    const mod = selectionModifier(event) && !event.altKey && !(isMac ? event.ctrlKey : event.metaKey);
+    const key = event.key.toLowerCase();
+    const editable = event.target.closest('input, textarea, select, [contenteditable=true]');
+    if (editing && key === 'escape') { closeEditor(); scroll.current?.focus(); }
+    else if (editable || newFolder) return;
+    else if (mod && !event.shiftKey && key === 'l') { dismissEmptySearch(); setEditor(path ?? ''); }
+    else if (mod && !event.shiftKey && key === 'f') startSearch();
+    else if (mod && event.shiftKey && key === 'n' && canWriteHere) { dismissEmptySearch(); void runAction('create-folder'); }
+    else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowleft') historyStep(-1);
+    else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowright') historyStep(1);
+    else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowup') goUp();
+    else if (key === 'escape' && searchOpen) exitSearch();
+    else if (!scroll.current?.contains(event.target) || event.altKey) return;
+    else if (term && (key === 'pageup' || key === 'pagedown')) {
+      scroll.current.focus();
+      turnPage(key === 'pageup' ? -1 : 1);
+    }
+    else if (mod && !event.shiftKey && key === 'a') {
+      const keys = new Set(rows.filter(row => row.type !== 'other').map(row => pathKey(row.path)));
+      setSelection({ keys, anchor: keys.values().next().value ?? null });
+      setActionNotice('');
+    } else if (mod && !event.shiftKey && ['c', 'x'].includes(key) && modifySelected) {
+      dismissEmptySearch();
+      void runAction(key === 'c' ? 'copy' : 'cut', selectedEntries);
+    } else if (mod && !event.shiftKey && key === 'v') {
+      if (canWriteHere) { dismissEmptySearch(); void runAction('paste'); }
+      else if (term) setActionError('搜索结果没有粘贴目标，请先打开所在文件夹');
+    } else if (event.ctrlKey || event.metaKey) return;
+    else if (key === 'escape') { setSelection(emptySelection); setActionError(''); }
+    else if (key === 'f2' && modifySelected && selectedEntries.length === 1) { dismissEmptySearch(); void runAction('rename', selectedEntries); }
+    else if (key === 'delete' && !event.shiftKey && modifySelected) { dismissEmptySearch(); void runAction('delete', selectedEntries); }
+    else if (key === 'f5') { dismissEmptySearch(); refresh(); }
+    else if (key === 'enter' && !event.shiftKey && !event.target.closest('button') && selectedEntries.length === 1) {
+      if (!event.repeat) activate(selectedEntries[0]);
+    } else if (['arrowup', 'arrowdown', 'home', 'end'].includes(key) || grid && ['arrowleft', 'arrowright'].includes(key)) {
+      const buttons = Array.from(scroll.current.querySelectorAll('.dwe-row'));
+      if (!buttons.length) return;
+      const current = buttons.indexOf(event.target.closest('.dwe-row'));
+      const start = current < 0 ? buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true') : current;
+      const columns = grid ? Math.max(1, buttons.filter(b => b.offsetTop === buttons[0].offsetTop).length) : 1;
+      const delta = { arrowup: -columns, arrowdown: columns, arrowleft: -1, arrowright: 1 }[key];
+      let next = key === 'home' ? 0 : key === 'end' ? buttons.length - 1 :
+        start < 0 ? 0 : Math.max(0, Math.min(buttons.length - 1, start + delta));
+      while (buttons[next]?.disabled) next += delta < 0 || key === 'end' ? -1 : 1;
+      if (buttons[next]) {
+        buttons[next].focus({ preventScroll: true });
+        buttons[next].scrollIntoView({ block: 'nearest' });
+        select(event, rows[next]);
+      }
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   }
@@ -798,23 +1207,84 @@ export function Explorer({
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      activate(entry, undefined, 'native');
+      if (!event.repeat && selectedEntries.length <= 1) activate(entry, event.currentTarget);
+      else if (selectedEntries.length > 1) setActionNotice('请选择一个项目打开');
     }
   }
 
+  const moreOpen = menu?.source === 'more';
+  const visibleMenu = menu ?? leavingMore;
+  function moreMenu(event) {
+    if (moreOpen) { closeMenu(true); return; }
+    const trigger = event.currentTarget;
+    const bounds = trigger.getBoundingClientRect();
+    setMenu({ source: 'more', trigger, focus: trigger, x: bounds.right, y: bounds.bottom });
+  }
+
+  function moreGroups() {
+    const choice = (id, label, checked, disabled, glyph, divider = false) => ({
+      id, label, checked, disabled, divider, icon: glyph && icon(glyph),
+    });
+    return [
+      { label: '查找和位置', items: [
+        { id: 'search', label: searchOpen ? '关闭搜索' : '搜索或筛选', icon: icon('search') },
+        { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
+        { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
+        ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
+      ] },
+      { label: '文件管理', items: [
+        { id: 'create-folder', label: '新建文件夹', icon: icon('folder-add'), disabled: !canWriteHere || !!newFolder },
+        { id: 'copy', icon: icon('copy'), label: '复制', disabled: !modifySelected },
+        { id: 'cut', icon: icon('cut'), label: '剪切', disabled: !modifySelected },
+        ...(!term ? [{ id: 'paste', label: pasteLabel, icon: icon('paste'), disabled: !canWriteHere }] : []),
+        { id: 'rename', icon: icon('edit'), label: '重命名', disabled: !modifySelected || selectedEntries.length !== 1 },
+        { id: 'delete', icon: icon('delete'), label: '删除', disabled: !modifySelected },
+      ] },
+      { label: recursive ? '本页排序与视图' : '排序与视图', column: true, items: [
+        choice('name', '按名称排序', !sortByModified, !sortKey),
+        choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
+        choice('asc', '升序', !reversed, !sortKey, null, true),
+        choice('desc', '降序', reversed, !sortKey),
+        choice('list', '列表', !grid, !!term, 'list', true),
+        choice('grid', '大图标', grid, !!term, 'grid'),
+      ] },
+    ];
+  }
+
+  function runMore(id) {
+    if (id === 'search') searchOpen ? exitSearch() : startSearch();
+    else if (id === 'home') navigate(root);
+    else if (id === 'workspace') navigate(workspace);
+    else if (id === 'composer-text') void sendToComposer(composerItems(selectedEntries), 'text');
+    else if (id === 'time' || id === 'name') {
+      if (sortKey && sortByModified !== (id === 'time')) {
+        changeSortMode(sortKey, id === 'time');
+        setDescending(null);
+      }
+    } else if (id === 'asc' || id === 'desc') {
+      if (sortKey) setDescending({ key: sortKey, modified: sortByModified, value: id === 'desc' });
+    } else if (id === 'list' || id === 'grid') {
+      if (!term) changeView(id);
+    } else void runAction(id, selectedEntries);
+  }
+  const summary = !listingState || listingState.error ? '' : !term ? rows.length + ' 个项目'
+    : found.total != null ? found.total + ' 个结果' : rows.length ? '第 ' + (offset + 1) + '–' + (offset + rows.length) + ' 项' : '';
+  const status = actionNotice || (selectedEntries.length ? '已选 ' + selectedEntries.length + ' 项'
+    : cutCount && !term ? '已剪切 ' + cutCount + ' 项 · 等待粘贴' : summary);
   const folderContext = preferences?.registry.features.length && folderExtensionContext({
     sessionId, path, root, selection: selectedEntries, refresh,
   });
   return h('div', {
+    onClickCapture: dismissSearch, onContextMenuCapture: dismissSearch, onDragEndCapture: dismissSearch,
     className: 'dwe', onKeyDown: keyboard, ref: layout, 'data-preview-open': dockedPreview || undefined,
-    'data-workspace-mode': workspaceMode || undefined,
+    'data-workspace-mode': workspaceMode || undefined, 'data-search-open': searchOpen || undefined,
     style: { '--dwe-upper': splitRatio + 'fr', '--dwe-lower': (1 - splitRatio) + 'fr' },
   },
     h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表', onAuxClickCapture: sideButtonHistory },
       h('div', { className: 'dwe-address-bar' },
         h('div', {
           ref: pathField, className: 'dwe-path-field', 'data-editing': editing || undefined,
-          onDoubleClick: event => {
+          onClick: event => {
             if (!editing && !event.target.closest('button')) setEditor(path ?? '');
           },
         },
@@ -831,129 +1301,190 @@ export function Explorer({
           'data-dwe-label-display': favoritesDisplay,
           ref: favoritesButton, 'aria-expanded': favoritesOpen, onClick: () => setFavoritesOpen(open => !open),
         }, h('span', { className: 'dwe-expanding-icon' }, icon('favorites')),
-        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '收藏夹')))),
+        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '收藏夹'))),
+        h('button', {
+          type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-scope-tool', 'aria-label': '仅浏览工作区', 'data-dwe-tool': 'scope',
+          title: workspaceMode ? '退出工作区限制' : '仅浏览工作区', 'data-dwe-label-display': workspaceButtonDisplay,
+          'aria-pressed': workspaceMode, disabled: !workspace && !workspaceMode, onClick: toggleWorkspaceMode,
+        }, h('span', { className: 'dwe-expanding-icon' }, icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope')),
+        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '仅浏览工作区')))),
       h('div', { className: 'dwe-toolbar', onContextMenu: showBarMenu },
         h('div', { className: 'dwe-nav dwe-toolbar-navigation' },
-          tool('back', '后退 (Alt+←)', () => historyStep(-1), history.index === 0),
+          tool('back', returnPoint ? '返回搜索结果 (Alt+←)' : '后退 (Alt+←)', () => historyStep(-1), !searchOpen && !returnPoint && history.index === 0),
           tool('forward', '前进 (Alt+→)', () => historyStep(1), history.index === history.paths.length - 1),
           tool('up', '上一级 (Alt+↑)', goUp, !path || path === root),
           tool('refresh', '刷新文件夹', refresh),
-          tool('home', workspaceMode ? '返回工作区根目录' : '返回' + localHomeLabel, () => navigate(root), path === root),
-          tool('workspace', '跳转至工作区', () => navigate(workspace), !workspace || path === workspace || workspaceMode)),
-        h('div', { className: 'dwe-nav' },
-          h('span', { className: 'dwe-v-divider', 'aria-hidden': true }),
+          showComputer && tool('home', workspaceMode ? '仅浏览工作区时无法回到' + localHomeLabel : '回到' + localHomeLabel,
+            () => navigate(null), workspaceMode || (!path && !searchOpen)),
+          showWorkspace && tool('workspace', '回到工作区', () => navigate(workspaceRoot),
+            !workspaceRoot || (!searchOpen && samePath(path, workspaceRoot)))),
+        h('div', { className: 'dwe-nav dwe-commands' },
           tool('copy', '复制', () => runAction('copy', selectedEntries), !modifySelected),
           tool('cut', '剪切', () => runAction('cut', selectedEntries), !modifySelected),
-          tool('paste', '粘贴', () => runAction('paste'), !path || working),
+          !term && tool('paste', pasteLabel, () => runAction('paste'), !canWriteHere),
           tool('delete', '删除', () => runAction('delete', selectedEntries), !modifySelected),
-          h('span', { className: 'dwe-v-divider', 'aria-hidden': true }),
-          h('button', {
-            type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-scope-tool', 'aria-label': '工作区内浏览',
-            'data-dwe-label-display': workspaceButtonDisplay,
-            'aria-pressed': workspaceMode, disabled: !workspace && !workspaceMode,
-            onClick: toggleWorkspaceMode,
-          }, h('span', { className: 'dwe-expanding-icon' }, icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope')),
-          h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '工作区内浏览'))),
-          h(ExtensionButtons, { preferences, area: extensionAreas.fileToolbar, context: folderContext, onError: setActionError }))),
+          h(ExtensionButtons, { preferences, area: extensionAreas.fileToolbar, context: folderContext, onError: setActionError }),
+          tool('more', '更多操作', moreMenu, false, undefined, moreOpen))),
       sessionId && favoritesOpen && h(Favorites, {
         anchor: favoritesButton, close: closeFavorites, folders: favorites, currentPath: path, workspaceMode, root,
         navigate: destination => { navigate(destination); closeFavorites(); },
+        openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); closeFavorites(); },
         removeIcon: icon('close', 18),
       }),
-      workspaceMode && h('div', { className: 'dwe-search' }, icon('search'),
-        h('input', {
-          type: 'search', 'aria-label': '搜索工作区文件', placeholder: '搜索工作区文件名',
-          value: root ? search : '', disabled: !root, maxLength: 256, spellCheck: false,
-          onChange: event => setSearch(event.target.value),
-          onKeyDown: event => {
-            if (event.key !== 'Escape' || !search) return;
-            event.preventDefault();
-            event.stopPropagation();
-            setSearch('');
+      h('div', { className: 'dwe-folder-content', 'data-dwe-more-open': moreOpen || undefined },
+        searchOpen && h('div', { className: 'dwe-search-bar' },
+          h('div', { className: 'dwe-search' }, icon('search', 16),
+          h('button', {
+            type: 'button', className: 'dwe-search-scope', 'aria-label': '搜索范围 · ' + scopeLabel,
+            'aria-haspopup': 'menu', 'aria-expanded': scopeOpen, title: scope === 'workspace' ? workspaceRoot : scopeLabel,
+            onClick: event => {
+              if (scopeOpen) { closeMenu(true); return; }
+              const trigger = event.currentTarget;
+              setMenu({ source: 'search-scope', trigger, focus: trigger });
+            },
+            onKeyDown: event => {
+              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (!scopeOpen) event.currentTarget.click();
+            },
+          }, h('span', null, scopeLabel), icon('chevron', 12)),
+          h('input', { type: 'search', ref: searchField, 'aria-label': '搜索文件或文件夹',
+            placeholder: '搜索名称', maxLength: 256, spellCheck: false, value: search,
+            onChange: event => editSearch(event.target.value),
+            onKeyDown: event => {
+              if (event.nativeEvent?.isComposing) return;
+              if (event.key === 'Escape') exitSearch();
+              else if (event.key === 'ArrowDown' || event.key === 'Enter') {
+                const first = scroll.current.querySelector('.dwe-row:not(:disabled)');
+                if (first) { first.focus(); first.click(); }
+              } else return;
+              event.preventDefault();
+              event.stopPropagation();
+            } }),
+          search && h(IconButton, { name: 'close', toolId: 'clear-search', label: '清除输入',
+            onClick: () => { editSearch(''); searchField.current?.focus(); } })),
+          h('button', { type: 'button', className: 'dwe-exit-search', title: '退出搜索 (Esc)',
+            'aria-label': '退出搜索', onClick: () => exitSearch() }, '退出搜索')),
+        (pathError || actionError) && h('div', { className: 'dwe-feedback dwe-error', role: 'alert' },
+          h('span', null, pathError || actionError), tool('close', '关闭提示', () => { setActionError(''); setPathError(''); })),
+        failure && h('div', { className: 'dwe-feedback', role: 'alert' },
+          h('details', null, h('summary', null, '完成 ' + failure.completed + ' 项，未完成 ' + failure.failed + ' 项'),
+            h('p', null, failure.message || '系统未提供具体原因，请检查文件权限、占用或重名情况。'),
+            failure.failures?.map(file => h('div', { key: file }, file, failure.reasons?.[file] ? ' · ' + failure.reasons[file] : ''))),
+          failure.failures?.length > 0 && failure.root === root &&
+            (failure.recycle || (!term && failure.retry)) && h('button', { type: 'button', disabled: working,
+              title: failure.recycle ? '重新确认移入回收站' : '粘贴到 ' + failure.destination,
+              onClick: () => failure.recycle
+                ? runAction('delete', failure.failures.map(path => ({ path, name: pathName(path) })))
+                : runAction('paste', [], failure.destination, failure.retry) }, '重试失败项'),
+          tool('close', '关闭提示', () => setFailure(null))),
+        h('div', { className: 'dwe-list', ref: scroll, onPointerDown: startMarquee, tabIndex: -1, 'aria-busy': term ? !found : Boolean(!ready && (!workspaceMode || root)),
+          onClick: event => {
+            if (!selectionModifier(event) && !event.shiftKey && !event.target.closest?.('.dwe-row, .dwe-new-folder, button')) {
+              dismissEmptySearch();
+              setSelection(emptySelection);
+            }
           },
-        })),
-      (pathError || actionError) && h('p', { className: 'dwe-message dwe-error', role: 'alert' }, pathError || actionError),
-      h('div', { className: 'dwe-list', ref: scroll, tabIndex: -1, 'aria-busy': term ? !found : Boolean(!ready && (!workspaceMode || root)),
-        onClick: event => {
-          if (!selectionModifier(event) && !event.shiftKey && !event.target.closest?.('.dwe-row')) setSelection(emptySelection);
-        },
-        onContextMenu: event => showMenu(event) },
-        !term && !grid && h('div', { className: 'dwe-columns dwe-head', 'aria-hidden': true },
-          headerBackdrop(), h('span', null, '名称'), h('span', { className: 'dwe-type-column' }, '类型'), h('span', null, '大小')),
-        term ? h(SearchResults, { found, select: openSearchHit, canDrag: Boolean(sessionId),
-          contextMenu: (event, match) => showMenu(event, { ...match, type: 'file' }),
-          activate,
-          drag: (event, match) => startDrag(event, [match], { preview: { absolute: match.path, name: match.name } }),
-        })
-          : workspaceMode && !root ? h('p', { className: 'dwe-message' }, '当前会话没有可浏览的本机工作区。')
-          : !ready ? h('p', { className: 'dwe-message', role: 'status' }, '正在读取…')
-          : ready.error ? h('p', { className: 'dwe-message dwe-error', role: 'alert' }, ready.error)
-          : ready.entries.length === 0 ? h('p', { className: 'dwe-message' }, path ? '此文件夹为空' : '没有可用的本机磁盘')
-          : h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries' },
-              entries.map(entry => h('li', { key: entry.name, onContextMenu: event => showMenu(event, entry) },
+          onContextMenu: event => showMenu(event) },
+          newFolder && h(NewFolderRow, { draft: newFolder, create: commitFolder,
+            cancel: () => { setNewFolder(null); scroll.current?.focus(); } }),
+          !term && !grid && h('div', { className: 'dwe-columns dwe-head' }, headerBackdrop(),
+            h('span', null, '名称'), h('span', { className: 'dwe-type-column' }, '类型'),
+            h('span', { className: 'dwe-time-column' }, '修改时间'), h('span', null, '大小')),
+          workspaceMode && !root ? h('p', { className: 'dwe-message' }, '当前会话没有可浏览的本机工作区。')
+            : !listingState ? h('p', { className: 'dwe-message', role: 'status' }, term ? '正在搜索…' : '正在读取…')
+            : listingState.error ? h('div', { className: 'dwe-message dwe-error', role: 'alert' }, listingState.error,
+                h('button', { type: 'button', onClick: refresh }, '重试'))
+            : !rows.length ? h('p', { className: 'dwe-message' }, term ? '没有匹配的项目' : path ? '此文件夹为空' : '没有可用的本机磁盘')
+            : h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries', 'data-dwe-search-results': term ? 'true' : undefined, 'aria-label': term ? '搜索结果' : '文件和文件夹' },
+              rows.map(entry => h('li', { key: entry.path, onContextMenu: event => showMenu(event, entry) },
                 h('button', {
-                  type: 'button', className: grid ? 'dwe-row dwe-tile' : 'dwe-columns dwe-row', title: entry.name,
-                  'aria-pressed': selection.names.has(entry.name),
-                  disabled: entry.type === 'other',
-                  draggable: entry.type !== 'other' && Boolean(sessionId),
+                  type: 'button', className: term ? 'dwe-row dwe-search-hit' : grid ? 'dwe-row dwe-tile' : 'dwe-columns dwe-row',
+                  title: term ? entry.path : entry.name, 'aria-pressed': selection.keys.has(pathKey(entry.path)),
+                  disabled: entry.type === 'other', draggable: entry.type !== 'other' && Boolean(sessionId),
                   onDragStart: event => {
-                    const absolute = entry.path ?? joinPath(path, entry.name);
-                    const tab = entry.type === 'file'
-                      ? { preview: { absolute, name: entry.name, size: entry.size } }
-                      : { folder: absolute };
+                    const tab = entry.type === 'file' ? { preview: { absolute: entry.path, name: entry.name, size: entry.size } }
+                      : { folder: entry.path };
                     startDrag(event, composerItems(dragEntries(entry)), tab);
                   },
                   onClick: event => select(event, entry),
-                   onDoubleClick: event => { if (!selectionModifier(event) && !event.shiftKey) activate(entry, event.currentTarget); },
+                  onDoubleClick: event => { if (!selectionModifier(event) && !event.shiftKey) activate(entry, event.currentTarget, true); },
                   onKeyDown: event => rowKeyboard(event, entry),
                 },
-                 h('span', { className: 'dwe-name' },
-                  grid ? h(Thumbnail, {
-                    path: entry.type === 'file' ? joinPath(path, entry.name) : null,
-                    active: Boolean(sessionId), root,
-                    fallback: fileIcon(entry.name, entry.type, 44),
-                  }) : fileIcon(entry.name, entry.type, 16),
-                   h('span', { 'data-dwe-shortcut-file-name': '' }, entry.name)),
-                !grid && h('span', { className: 'dwe-meta dwe-type-column' }, entryType(entry)),
-                !grid && h('span', { className: 'dwe-meta' }, formatSize(entry.size))))))),
+                term ? fileIcon(entry.name, entry.type) : null,
+                term ? h('span', null, h('span', { 'data-dwe-shortcut-file-name': '' }, entry.name),
+                  h('small', null, localFilter ? entryType(entry) : entry.relative.slice(0, -(entry.name.length + 1)) || (scope === 'tree' ? '当前目录' : '工作区根目录')))
+                  : h('span', { className: 'dwe-name' },
+                    grid ? h(Thumbnail, { path: entry.type === 'file' ? entry.path : null, active: Boolean(sessionId), root,
+                        fallback: fileIcon(entry.name, entry.type, 44) }) : fileIcon(entry.name, entry.type, 16),
+                    h('span', { 'data-dwe-shortcut-file-name': '' }, entry.name)),
+                !term && !grid && h('span', { className: 'dwe-meta dwe-type-column' }, entryType(entry)),
+                !term && !grid && h('span', { className: 'dwe-meta dwe-time-column' }, entry.modifiedAt
+                  ? new Date(entry.modifiedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) : '—'),
+                !term && !grid && h('span', { className: 'dwe-meta' }, formatSize(entry.size)))))),
+          !term && listingState?.truncated && h('div', { className: 'dwe-message dwe-limit', role: 'status' },
+            '仅加载前 ' + limit + ' 项',
+            limit < 10000 && h('button', { type: 'button', onClick: () => {
+              pendingScroll.current = scroll.current.scrollTop;
+              setLimit(value => value + 2000);
+              refresh();
+            } }, '继续加载'),
+            limit >= 10000 && '，请使用工作区搜索或系统文件管理器'))),
       h('footer', { className: 'dwe-status-bar', onContextMenu: showBarMenu },
-        h('span', { className: 'dwe-status', role: 'status', title: actionNotice },
-          term ? found?.matches ? found.matches.length + ' 个结果' + (found.truncated ? ' · 请缩小关键词' : '') : ' '
-            : actionNotice || (selectedEntries.length > 1 ? '已选择 ' + selectedEntries.length + ' 项'
-              : ready?.entries ? ready.entries.length + ' 个项目' + (ready.truncated ? ' · 列表已截断' : '') : ' ')),
-        h('div', { className: 'dwe-nav dwe-status-actions', role: 'group', 'aria-label': '排序和文件视图' },
-          tool('recent', '按修改时间排序', () => changeSortMode(sortKey, !readSortMode(sortKey)), !path, sortByModified),
-          tool('list', '列表', () => changeView('list'), false, !grid),
-          tool('grid', '大图标', () => changeView('grid'), false, grid)),
+        h('span', { className: 'dwe-status', role: 'status', title: status + (found?.skipped ? ' · 已跳过 ' + found.skipped + ' 个无法读取的子目录' : '') },
+          status, found?.skipped > 0 && ' · 跳过 ' + found.skipped),
+        term && h('nav', { className: 'dwe-search-pages', 'aria-label': '搜索结果分页' },
+          h(IconButton, { name: 'back', toolId: 'page-prev', label: '上一页', onClick: () => turnPage(-1), disabled: !found || !offset }),
+          h('span', { 'aria-live': 'polite' }, pageCount == null ? '第 ' + pageNumber + ' 页' : pageNumber + ' / ' + pageCount),
+          h(IconButton, { name: 'forward', toolId: 'page-next', label: '下一页', onClick: () => turnPage(1), disabled: !found?.hasMore })),
         h(ExtensionButtons, { preferences, area: extensionAreas.fileFooter, context: folderContext, onError: setActionError }),
-        h('span', { className: 'dwe-v-divider', 'aria-hidden': true }),
-        tool('preview', '预览窗格', () => setPreviewOpen(open => !open), false, previewOpen))),
+        tool('preview', previewOpen ? '隐藏预览窗格' : '显示预览窗格', previewToggle,
+          paneMode === 'click' && !previewOpen && !selectedFile, previewOpen))),
     dockedPreview && h(PreviewDivider, { root: layout, ratio: splitRatio, setRatio: setSplitRatio }),
-    previewOpen && h('div', { className: 'dwe-preview-mount', ref: previewMount }),
-    previewOpen && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
+    keepMounted && h('div', { className: 'dwe-preview-mount', hidden: !previewOpen, ref: previewMount }),
+    keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
       h('header', { className: 'dwe-preview-bar', 'data-dwe-media-header': Boolean(mediaPreview) || undefined },
         headerBackdrop(),
-        activePreview && h(PreviewFileLabel, {
-          key: activePreview.id, item: activePreview, canDragOut: Boolean(sessionId),
-          labelRef: previewLabel, startPreviewDrag,
-          onLocate: file => locateFile(file.absolute, file.name),
-          contextMenu: (event, tab) => previewMenu.show(event, { ...tab, root: shownRoot }),
-        }),
+        activePreview && h('div', { className: 'dwe-inline-file' },
+          h(PreviewFileLabel, {
+            key: activePreview.id, item: activePreview, canDragOut: Boolean(sessionId),
+            labelRef: previewLabel, startPreviewDrag,
+            onLocate: file => locateFile(file.absolute, file.name),
+            onOpen: sessionId ? (file, source, doubleClick) => activate({ ...file, type: 'file', path: file.absolute }, source, doubleClick) : undefined,
+            contextMenu: (event, tab) => previewMenu.show(event, { ...tab, root: shownRoot }),
+          }),
+          canPreview && h('div', { className: 'dwe-preview-float-controls' },
+            h('button', {
+              type: 'button', title: shortcutLabel, 'aria-label': shortcutLabel, 'aria-pressed': shortcutAdded,
+              'data-dwe-float-action': 'preview-add-shortcut', onClick: () => openPreviewAs('minimized'),
+            }, icon(shortcutAdded ? 'preview-shortcut-added' : 'preview-add-shortcut', 16)))),
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
           h(PreviewWindowButtons, {
-            addShortcut: () => openPreviewAs('minimized'), shortcutAdded, preferredPreviewMode,
+            closeLabel: '关闭当前预览',
+            locateNew: () => openFileTab(shownPreview), openSystem: () => openWithSystem(shownPreview.absolute),
             dockFile: () => openPreviewAs('sidebar'), openFloat: () => openPreviewAs('window'),
             maximize: () => openPreviewAs('maximized'), close: closePreview,
           }))),
       h('div', { className: 'dwe-preview-body' },
         h('div', { ref: setPreviewAnchor, className: 'dwe-preview-anchor' }),
+        shownPreview && h('p', { className: 'dwe-preview-hint dwe-reader-elsewhere' },
+          mediaElsewhere ? '文件已打开' : '已在独立预览中打开'),
         previewMenu.render,
-        canPreview && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' }),
-        !shownPreview && h('p', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '单击一个文件进行预览'))), previewPane),
-    sessionId && menu && h(FileMenu, { menu, close: closeMenu, invoke: runMenuAction, groups: [
+        canPreview && !mediaElsewhere && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' }),
+        !shownPreview && h('div', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '单击文件预览'))), previewPane),
+    sessionId && visibleMenu && h(FileMenu, {
+      key: visibleMenu.source === 'more' ? 'toolbar' : 'context',
+      menu: visibleMenu, close: closeMenu, invoke: runMenuAction,
+      closing: !menu, onExited: setLeavingMore,
+      label: scopeOpen ? '搜索范围' : visibleMenu.source === 'more' ? '更多操作' : menu.entries?.length > 1 ? '已选 ' + menu.entries.length + ' 项' : '文件操作',
+      caption: menu?.entries?.length > 1 ? '已选 ' + menu.entries.length + ' 项' : undefined,
+      groups: scopeOpen ? [{ label: '搜索范围', items: scopeOptions.map(item => ({
+        ...item, checked: item.id === scope,
+      })) }] : visibleMenu.source === 'more' ? moreGroups() : [
       { label: '对话框操作', items: menu.source === 'breadcrumb'
         ? conversationActions.filter(({ id }) => id === 'composer-path') : conversationActions },
-      { label: '打开方式', items: openActions },
+      { label: '打开方式', items: menu.source === 'breadcrumb' ? [] : openActions },
       { label: '文件管理', items: menu.source === 'breadcrumb'
         ? actions.filter(({ id }) => id === 'reveal' || id === 'path') : actions },
     ] }),
@@ -962,28 +1493,48 @@ export function Explorer({
   );
 }
 
-function SearchResults({ found, select, activate, canDrag, contextMenu, drag }) {
-  if (!found) return h('p', { className: 'dwe-message', role: 'status' }, '正在搜索工作区…');
-  if (found.error) return h('p', { className: 'dwe-message dwe-error', role: 'alert' }, found.error);
-  return h(react.Fragment, null,
-    found.skipped > 0 && h('p', { className: 'dwe-message', role: 'status' }, '已跳过无法读取的子文件夹。'),
-    found.matches.length === 0 ? h('p', { className: 'dwe-message' }, '未找到匹配的文件。')
-      : h('ul', { className: 'dwe-entries', 'aria-label': '工作区搜索结果' },
-        ...found.matches.map(match => h('li', { key: match.path, onContextMenu: event => contextMenu(event, { ...match, type: 'file' }) },
-          h('button', {
-            type: 'button', className: 'dwe-row dwe-search-hit', title: match.path, onClick: () => select(match),
-            onDoubleClick: event => {
-              if (!selectionModifier(event) && !event.shiftKey) activate({ ...match, type: 'file' }, event.currentTarget);
-            },
-            draggable: canDrag, onDragStart: event => drag(event, match),
-          }, fileIcon(match.name, 'file'),
-           h('span', null, h('span', { 'data-dwe-shortcut-file-name': '' }, match.name),
-            h('small', null, match.relative.slice(0, -(match.name.length + 1)) || '工作区根目录')))))));
+function NewFolderRow({ draft, create, cancel }) {
+  const [name, setName] = useState(draft.name);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef(null);
+  useLayoutEffect(() => { input.current.focus(); input.current.select(); }, []);
+  return h('form', { className: 'dwe-new-folder', onKeyDown: event => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); cancel(); }
+    event.stopPropagation();
+  }, onSubmit: async event => {
+    event.preventDefault();
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    try { await create(name); }
+    catch (e) { setBusy(false); setError(e.message); input.current?.focus(); }
+  } }, icon('file-folder', 18), h('input', { ref: input, value: name, 'aria-label': '新建文件夹名称', readOnly: busy,
+    onChange: event => { setName(event.target.value); setError(''); } }),
+    h('button', { type: 'submit', disabled: busy || !name.trim() }, busy ? '创建中…' : '创建'),
+    h('button', { type: 'button', disabled: busy, onClick: cancel }, '取消'),
+    error && h('span', { className: 'dwe-error', role: 'alert' }, error));
 }
 
-export function ExplorerTitle({ path, workspaceMode, autoCollapse }) {
-  const name = path === null ? localHomeLabel : pathName(path);
-  return h('span', { 'data-dwe-tab-title': '', 'data-dwe-workspace-tab': workspaceMode || undefined,
+export function ExplorerTitle({ path, workspaceMode, autoCollapse, label, tabAction }) {
+  const [menu, setMenu] = useState(null);
+  useEffect(() => setMenu(null), [path]);
+  const showMenu = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const focus = event.currentTarget.closest('[data-dockkit-tab]');
+    setMenu({ path, x: event.clientX, y: event.clientY, focus });
+  };
+  function close(restore) {
+    if (restore === true) menu?.focus?.focus({ preventScroll: true });
+    setMenu(null);
+  }
+  const name = label || (path === null ? localHomeLabel : pathName(path));
+  return h(react.Fragment, null, h('span', { 'data-dwe-tab-title': '', onContextMenu: path && tabAction ? showMenu : undefined, 'data-dwe-workspace-tab': workspaceMode || undefined,
     'data-dwe-workspace-fold': workspaceMode && autoCollapse || undefined, title: path ?? name },
-    workspaceMode ? icon('file-folder-workspace', 16) : fileIcon('', 'directory'), h('span', null, name));
+    workspaceMode ? icon('file-folder-workspace', 16) : fileIcon('', 'directory'), h('span', null, name)),
+    menu && menu.path === path && h(FileMenu, { menu, close, label: '文件夹标签', caption: name,
+      groups: [{ label: '文件夹', items: [
+        { id: 'path', icon: icon('path'), label: '复制文件夹路径' },
+        { id: 'reveal', icon: icon('reveal'), label: '在' + fileManagerLabel + '中显示' },
+      ] }], invoke: id => { close(true); void tabAction(id); } }));
 }

@@ -15,7 +15,6 @@ const filledArtwork = {
 
 const outlines = {
   pause: ['19 136.5 14 14', 'M23 139.5V147.5M29 139.5V147.5', 3],
-  capsulePause: ['51.5 44 48 48', 'M70.5 62.5V74.5M80.5 62.5V74.5', 5],
   musicPause: ['61 54 29 29', 'M70.5 62.5V74.5M80.5 62.5V74.5', 5],
 };
 

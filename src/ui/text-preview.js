@@ -179,9 +179,9 @@ export function TextFilePreview({ file, root, standalone, onQuote, beforePresent
     const controller = new AbortController();
     const { signal } = controller;
     void disks.readTextWindow(file.absolute, signal, root, cursor, cursor ? undefined : file.line)
-      .catch(() => null).then(async data => {
+      .then(page => ({ page }), error => ({ error })).then(async data => {
         await beforePresent?.();
-        if (!signal.aborted) setResult({ cursor, page: data });
+        if (!signal.aborted) setResult({ cursor, ...data });
       });
     return () => controller.abort();
   }, [file.absolute, file.line, root, cursor, beforePresent]);
@@ -204,7 +204,7 @@ export function TextFilePreview({ file, root, standalone, onQuote, beforePresent
     page ? h(TextPreview, {
       key: index, text: page.text, eof: page.eof ?? true, file: page.legacy ? file : {},
       firstLine: page.firstLine ?? 1, firstColumn: page.firstColumn ?? 1, onReachEnd: next, surface, onQuote,
-    }) : failed ? h(PreviewUnavailable, { standalone })
+    }) : failed ? h(PreviewUnavailable, { standalone, error: result.error })
       : h('p', { className: 'dwe-preview-hint', role: 'status' }, '正在读取文本…'),
     (index > 0 || page?.next) && h('div', { className: 'dwe-text-pages', 'aria-label': '文本分段' },
       h('button', { type: 'button', disabled: !index, onClick: () => setIndex(index - 1) }, '上一段'),

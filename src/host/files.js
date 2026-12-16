@@ -18,7 +18,7 @@ const execute = promisify(execFile);
 const endpoint = '/api/dsh.workspaceExplorer';
 const thumbnailEndpoint = endpoint + '/thumbnail';
 const maxEntries = 2000;
-const maxMatches = 300;
+const maxSearchPage = 256;
 const maxText = 2 * 1024 * 1024;
 const textWindowBytes = 128 * 1024;
 const maxBytes = 32 * 1024 * 1024;
@@ -190,7 +190,7 @@ function createDiskAccess() {
   let cachedDrives;
   let expires = 0;
   let scanning;
-  let cutProgress;
+  let cutProgress, retryTransfer;
   let macClipboard;
   async function drives(force = false) {
     if (!force && cachedDrives && Date.now() < expires) return cachedDrives;
@@ -254,13 +254,15 @@ function createDiskAccess() {
     return native;
   }
 
-  async function scope(input, signal) {
+  async function scope(input, signal, boundary) {
     const root = normalizeLocalPath(input);
-    const nativeRoot = normalizeLocalPath(await realpath(await resolve(root, signal)));
+    const nativeRoot = normalizeLocalPath(await realpath(await resolve(root, signal, boundary)));
+    if (boundary) requireNativeWithin(nativeRoot, boundary.nativeRoot);
     return { root: windows && root.length > 3 ? root.replace(/\\+$/, '') : root, nativeRoot };
   }
 
-  async function list(input, signal, workspace) {
+  async function list(input, signal, workspace, limit) {
+    const count = Number.isSafeInteger(limit) ? Math.min(10000, Math.max(maxEntries, limit)) : maxEntries;
     if (input === null) {
       if (workspace) throw new BrowseError('此位置不在当前会话的工作区内', 403);
       if (linux) return { entries: await scanLinuxRoots(), truncated: false };
@@ -283,7 +285,7 @@ function createDiskAccess() {
     let truncated = false;
     for await (const item of directory) {
       signal.throwIfAborted();
-      if (entries.length === maxEntries) { truncated = true; break; }
+      if (entries.length === count) { truncated = true; break; }
       const type = item.isDirectory() ? 'directory' : item.isFile() ? 'file' : item.isSymbolicLink() ? 'link' : 'other';
       const row = { name: item.name, type };
       entries.push(row);
@@ -309,54 +311,107 @@ function createDiskAccess() {
     return { entries: workspace ? entries.filter(row => row.type !== 'other') : entries, truncated };
   }
 
-  async function search(workspace, query, signal) {
-    const needle = typeof query === 'string' && query.trim().toLowerCase();
-    if (!needle || needle.length > 256) throw new BrowseError('请输入 1 到 256 个字符的文件名关键词');
-    const matches = [];
+  // Pause after one look-ahead match. Keep only visited paths and one active
+  // directory per search. A cursor can be reused after changing the page size.
+  const scans = new Map();
+  function releaseSearch(id) {
+    const scan = scans.get(id);
+    if (!scan) return;
+    scans.delete(id);
+    clearTimeout(scan.timer);
+    scan.cancelled = true;
+    void scan.iterator.return().catch(() => {});
+  }
+  async function* walkMatches(scan) {
+    const { workspace, needle } = scan;
     const folders = [''];
-    let skipped = 0;
-    while (folders.length) {
-      signal.throwIfAborted();
+    while (folders.length && !scan.cancelled) {
       const relative = folders.pop();
+      const expected = path.join(workspace.nativeRoot, relative);
       try {
-        const expected = path.join(workspace.nativeRoot, relative);
         const folder = normalizeLocalPath(await realpath(expected));
-        if (folder !== expected) continue; // A directory may have been replaced with a link during the scan.
+        if (folder !== expected) continue;
         for await (const entry of await opendir(folder)) {
-          signal.throwIfAborted();
+          if (scan.cancelled) return;
+          scan.signal.throwIfAborted();
           const child = path.join(relative, entry.name);
-          if (entry.isDirectory()) { folders.push(child); continue; }
+          if (entry.isDirectory()) folders.push(child);
           if (!entry.name.toLowerCase().includes(needle)) continue;
-          const absolute = path.join(workspace.root, child);
-          let modifiedAt;
-          if (entry.isSymbolicLink()) {
+          if (entry.isDirectory() || entry.isFile()) {
+            yield child;
+          } else if (entry.isSymbolicLink()) {
+            // Never descend into links or disclose targets outside the selected tree.
             try {
-              const target = await resolve(absolute, signal, workspace);
-              const info = await stat(target);
-              if (!info.isFile()) continue;
-              modifiedAt = info.mtimeMs;
-            } catch {
-              signal.throwIfAborted();
-              continue;
-            }
-          } else if (!entry.isFile()) {
-            continue;
-          } else {
-            try {
-              const info = await lstat(path.join(folder, entry.name));
-              if (info.isFile()) modifiedAt = info.mtimeMs;
-            } catch { signal.throwIfAborted(); }
+              const target = await resolve(path.join(workspace.root, child), scan.signal, workspace);
+              if ((await stat(target)).isFile()) yield child;
+            } catch { scan.signal.throwIfAborted(); }
           }
-          if (matches.length === maxMatches) return { matches, truncated: true, skipped };
-          matches.push({ name: entry.name, path: absolute, relative: child, modifiedAt });
         }
       } catch (error) {
-        signal.throwIfAborted();
+        scan.signal.throwIfAborted();
         if (!relative) throw error;
-        skipped++;
+        scan.skipped++;
       }
     }
-    return { matches, truncated: false, skipped };
+  }
+  async function search(workspace, query, signal, { cursor, offset = 0, limit = 64 } = {}) {
+    const needle = typeof query === 'string' && query.trim().toLowerCase();
+    if (!needle || needle.length > 256) throw new BrowseError('请输入 1 到 256 个字符的文件名关键词');
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > maxSearchPage)
+      throw new BrowseError('搜索页码或每页数量无效');
+    let scan = scans.get(cursor);
+    if (scan && (scan.needle !== needle || scan.workspace.root !== workspace.root ||
+        scan.workspace.nativeRoot !== workspace.nativeRoot)) throw new BrowseError('搜索范围已变化，请重新搜索');
+    if (!scan || scan.busy) {
+      if (scans.size >= 8) releaseSearch(scans.keys().next().value);
+      cursor = randomUUID();
+      scan = { workspace, needle, paths: [], skipped: 0 };
+      scan.iterator = walkMatches(scan);
+    }
+    scans.delete(cursor);
+    scans.set(cursor, scan);
+    clearTimeout(scan.timer);
+    scan.busy = true;
+    scan.signal = signal;
+    try {
+      while (!scan.done && scan.paths.length <= offset + limit) {
+        signal.throwIfAborted();
+        const item = await scan.iterator.next();
+        if (item.done) scan.done = true;
+        else scan.paths.push(item.value);
+      }
+      signal.throwIfAborted();
+      const total = scan.done ? scan.paths.length : undefined;
+      if (scan.done && offset >= total) offset = Math.max(0, Math.ceil(total / limit) - 1) * limit;
+      const page = scan.paths.slice(offset, offset + limit);
+      const matches = [];
+      for (let i = 0; i < page.length; i += 16) {
+        signal.throwIfAborted();
+        const rows = await Promise.all(page.slice(i, i + 16).map(async relative => {
+          const absolute = path.join(workspace.root, relative);
+          try {
+            const target = await resolve(absolute, signal, workspace);
+            const info = await stat(target);
+            if (!info.isDirectory() && !info.isFile()) return;
+            return { name: path.basename(relative), path: absolute, relative,
+              type: info.isDirectory() ? 'directory' : 'file', modifiedAt: info.mtimeMs,
+              size: info.isFile() ? info.size : undefined };
+          } catch { signal.throwIfAborted(); }
+        }));
+        matches.push(...rows.filter(Boolean));
+      }
+      return { matches, skipped: scan.skipped, cursor, offset, total, hasMore: scan.paths.length > offset + limit };
+    } catch (error) {
+      releaseSearch(cursor);
+      throw error;
+    } finally {
+      scan.busy = false;
+      scan.signal = undefined;
+      if (!scan.cancelled) {
+        scan.timer = setTimeout(() => releaseSearch(cursor), 120000);
+        scan.timer.unref?.();
+      }
+    }
   }
 
   async function read(input, limit, signal, workspace, { sniffText } = {}) {
@@ -443,17 +498,23 @@ function createDiskAccess() {
     throw new BrowseError('该路径不指向普通文件或文件夹');
   }
 
-  async function createFolder(input, signal, workspace) {
+  async function createFolder(input, signal, workspace, requestedName) {
+    if (requestedName !== undefined && (
+      typeof requestedName !== 'string' || !requestedName.trim() || requestedName.length > 255 ||
+      requestedName === '.' || requestedName === '..' || /[\\/\0]/.test(requestedName) ||
+      (windows && invalidComponent.test(requestedName)) || (mac && requestedName.includes(':'))
+    )) throw new BrowseError('请输入有效的文件夹名称');
     const directory = await locate(input, signal, workspace);
     if (directory.type !== 'directory') throw new BrowseError('该路径不是文件夹');
     for (let number = 1; ; number++) {
-      const name = number === 1 ? '新建文件夹' : `新建文件夹 (${number})`;
+      const name = requestedName ?? (number === 1 ? '新建文件夹' : '新建文件夹 (' + number + ')');
       signal.throwIfAborted();
       try {
         await mkdir(path.join(directory.nativePath, name));
         return { name, path: path.join(directory.path, name), changed: [directory.path, directory.nativePath] };
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
+        if (requestedName !== undefined) throw new BrowseError('已有同名文件或文件夹，请换个名称', 409);
       }
     }
   }
@@ -542,6 +603,7 @@ function createDiskAccess() {
     }
     return {
       completed: recycled.length, failed: items.length - recycled.length,
+      failures: items.filter(item => !recycled.includes(item)).map(item => item.absolute),
       changed: recycled.flatMap(item => [path.dirname(item.absolute), item.folder]),
       removed: recycled.flatMap(item => [item.absolute, item.source]),
     };
@@ -564,7 +626,7 @@ function createDiskAccess() {
     }
   }
 
-  async function paste(input, signal, workspace) {
+  async function paste(input, signal, workspace, retry) {
     const absolute = normalizeLocalPath(input);
     let destination;
     let destinationInfo;
@@ -597,7 +659,16 @@ function createDiskAccess() {
     if (mac && clipboard.paths.some(value => value === null)) {
       throw new BrowseError('剪贴板中的源文件已找不到，请在 Finder 中重新复制', 404);
     }
-    const paths = operationPaths(clipboard.paths);
+    let paths = operationPaths(clipboard.paths);
+    // Only retry the failed subset, bound to the original clipboard and destination.
+    if (retry !== undefined) {
+      if (!retryTransfer || retryTransfer.id !== retry || retryTransfer.destination !== destination ||
+          retryTransfer.sequence !== clipboard.sequence || retryTransfer.cut !== clipboard.cut ||
+          retryTransfer.workspace !== workspace?.root || !retryTransfer.paths.every(path => paths.includes(path))) {
+        throw new BrowseError('剪贴板或目标已变化，请重新选择未完成的项目', 409);
+      }
+      paths = retryTransfer.paths;
+    }
     const macCut = macClipboard?.cut ? macClipboard : undefined;
     const alreadyMoved = clipboard.cut && cutProgress?.sequence === clipboard.sequence ? cutProgress.paths : new Set();
     const sources = [];
@@ -653,6 +724,7 @@ function createDiskAccess() {
       }
     }
     signal.throwIfAborted();
+    retryTransfer = undefined;
     const { results } = await shellFileOperation({
       action: 'transfer', sources: sources.map(item => item.source), destination, cut: clipboard.cut,
     });
@@ -666,7 +738,12 @@ function createDiskAccess() {
         await windowsFileOperation({ action: 'clearCut', sequence: clipboard.sequence }).catch(() => {});
       }
     }
+    const failures = sources.filter((_, index) => !results[index]).map(item => item.absolute);
+    if (failures.length) retryTransfer = {
+      id: randomUUID(), destination, paths: failures, cut: clipboard.cut, sequence: clipboard.sequence, workspace: workspace?.root,
+    };
     return {
+      failures, retry: retryTransfer?.id,
       completed, failed: sources.length - completed, cut: clipboard.cut,
       changed: [absolute, destination, ...(clipboard.cut
         ? sources.flatMap(item => [item.folder, path.dirname(item.absolute)]) : [])],
@@ -712,7 +789,8 @@ function createDiskAccess() {
   }
 
   return {
-    list, read, readTextWindow, locate, thumbnail, stage, createFolder, rename, paste, recycle, scope, search,
+    list, read, readTextWindow, locate, thumbnail, stage, createFolder, rename, paste, recycle, scope, search, releaseSearch,
+    clearSearches() { for (const key of scans.keys()) releaseSearch(key); },
     ...(linux ? createLinuxFileOperations({ BrowseError, mutableEntry, normalizeLocalPath, resolve }) : {}),
   };
 }
@@ -809,6 +887,7 @@ export function registerDesktopFiles(ctx) {
   const disks = createDiskAccess();
   registerPdfAssets(ctx);
   registerOfficeAssets(ctx);
+  ctx.effect?.(() => disks.clearSearches);
   let writes = Promise.resolve();
   if (disks.clearStaged && typeof ctx.effect === 'function') {
     ctx.effect(() => () => { void writes.then(disks.clearStaged); });
@@ -880,17 +959,25 @@ export function registerDesktopFiles(ctx) {
       try {
         const body = await request.text();
         if (body.length > 65536) throw new BrowseError('路径过长', 413);
-        const { operation, path: input, name, query, workspace: root, cursor, line } = JSON.parse(body) ?? {};
+        const { operation, path: input, name, query, workspace: root, cursor, offset, line, limit, retry } = JSON.parse(body) ?? {};
         const signal = request.signal;
         if (operation === 'release-preview') {
           previewTickets.delete(input);
           return json({ ok: true });
         }
-        if (operation === 'search') return json(await disks.search(await disks.scope(input, signal), query, signal));
+        if (operation === 'release-search') {
+          disks.releaseSearch(cursor);
+          return json({ ok: true });
+        }
+        if (operation === 'search') {
+          const boundary = root == null ? undefined : await disks.scope(root, signal);
+          const directory = await disks.scope(input, signal, boundary);
+          return json(await disks.search(directory, query, signal, { cursor, offset, limit }));
+        }
         // Thumbnail tickets recheck the workspace when the file is streamed.
         const usesTicket = operation === 'thumbnail' || operation === 'playback';
         const workspace = root === undefined || usesTicket ? undefined : await disks.scope(root, signal);
-        if (operation === 'list') return json(await disks.list(input, signal, workspace));
+        if (operation === 'list') return json(await disks.list(input, signal, workspace, limit));
         if (operation === 'locate') return json(await disks.locate(input, signal, workspace));
         if (operation === 'open-batch') {
           if (!windows) throw new BrowseError('仅 Windows 支持启动批处理文件', 400);
@@ -919,7 +1006,7 @@ export function registerDesktopFiles(ctx) {
           return json(registerPreview({ path: filePath, type, size: file.size, version: file.version, workspace: workspace?.root }));
         }
         if (operation === 'create-folder') {
-          return json(await write(() => disks.createFolder(input, signal, workspace)), 201);
+          return json(await write(() => disks.createFolder(input, signal, workspace, name)), 201);
         }
         const modify = (action, inputs = [input]) => write(async () => {
           if (workspace && !(posixPlatform && operation === 'paste')) {
@@ -938,7 +1025,7 @@ export function registerDesktopFiles(ctx) {
           return json(await modify(() => disks.stage(inputs, operation === 'cut', signal), inputs));
         }
         if (operation === 'rename') return json(await modify(() => disks.rename(input, name, signal)));
-        if (operation === 'paste') return json(await modify(() => disks.paste(input, signal, workspace)));
+        if (operation === 'paste') return json(await modify(() => disks.paste(input, signal, workspace, retry)));
         if (operation === 'recycle') {
           const inputs = operationPaths(input);
           return json(await modify(() => disks.recycle(inputs, signal), inputs));

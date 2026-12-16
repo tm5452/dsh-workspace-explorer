@@ -1,4 +1,4 @@
-import { createDropOverlay } from '../ui/drop-overlay.js';
+import { createDropHint } from '../ui/drop-overlay.js';
 import { localPath } from '../ui/navigation.js';
 import { disks } from '../ui/workspace.js';
 
@@ -22,15 +22,8 @@ export function visiblePreviewPage(sessionId) {
 export function createPreviewPageOverlay() {
   const frame = document.createElement('div');
   frame.className = 'dwe-conversation-drop dwe-preview-page-drop';
-  frame.setAttribute('aria-hidden', 'true');
-  const area = document.createElement('div');
-  area.className = 'dwe-conversation-drop-area';
-  frame.append(area);
-  const visibility = createDropOverlay(frame, area);
-  function hide() {
-    frame.removeAttribute('data-dwe-drop-active');
-    visibility.hide();
-  }
+  const visibility = createDropHint(frame);
+  const hide = visibility.hide;
   return {
     show(page, active, label = '拖到此处打开文件') {
       if (!page) { hide(); return; }
@@ -40,11 +33,9 @@ export function createPreviewPageOverlay() {
       frame.toggleAttribute('data-dwe-floating-drop', Boolean(floating));
       frame.style.inset = [top - bounds.top, bounds.right - right, bounds.bottom - bottom, left - bounds.left]
         .map(value => Math.max(0, value) + 'px').join(' ');
-      frame.toggleAttribute('data-dwe-drop-active', active);
       const hint = floating?.matches('[data-dwe-file-preview-float]:not([data-dwe-float-maximized])')
         && label === '拖到此处预览文件' ? '拖到此处替换预览文件' : label;
-      if (area.textContent !== hint) area.textContent = hint;
-      visibility.show(floating ?? document.body);
+      visibility.show(hint, active, floating ?? document.body);
     },
     hide,
     dispose: visibility.dispose,
@@ -73,21 +64,23 @@ export function installDesktopPreviewDrop(mounted, openFiles) {
     overlay.hide();
   }
 
-  function hover(event) {
+  // Observe before document capture. A conversation drop can stop propagation there.
+  function feedback(event) {
     if (!isDesktopFileDrag(event)) return;
     const sessionId = mounted.getSnapshot();
     const page = previewPageAt(event.target, sessionId);
     const visible = page ?? visiblePreviewPage(sessionId);
     document.documentElement.toggleAttribute('data-dwe-desktop-preview-drag', Boolean(visible));
     overlay.show(visible, Boolean(page));
-    if (!page) return;
+  }
+  function hover(event) {
+    if (!isDesktopFileDrag(event) || !previewPageAt(event.target, mounted.getSnapshot())) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     event.dataTransfer.dropEffect = 'copy';
   }
 
   async function drop(event) {
-    hide();
     if (!isDesktopFileDrag(event)) return;
     const sessionId = mounted.getSnapshot();
     const page = previewPageAt(event.target, sessionId);
@@ -111,6 +104,9 @@ export function installDesktopPreviewDrop(mounted, openFiles) {
   }
 
   const stop = mounted.subscribe(() => { cancelPending(); hide(); });
+  window.addEventListener('dragenter', feedback, capture);
+  window.addEventListener('dragover', feedback, capture);
+  window.addEventListener('drop', hide, capture);
   document.addEventListener('dragenter', hover, capture);
   document.addEventListener('dragover', hover, capture);
   document.addEventListener('drop', drop, capture);

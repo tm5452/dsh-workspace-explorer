@@ -4,6 +4,28 @@ export function ordinaryTabs(layout, pane) {
   return (pane?.tabs ?? []).filter(id => layout.tabs[id] && !isPreviewTab(layout.tabs[id]));
 }
 
+// A split can temporarily contain just a private reader. If the shell defers
+// opening the guide, repeated layout notifications must not request it again.
+export function createPreviewGuideGuard(sidebar) {
+  const pending = new WeakMap();
+  return (entry, layout, pane) => {
+    if (ordinaryTabs(layout, pane).length) {
+      pending.delete(entry);
+      return false;
+    }
+    const prior = pending.get(entry);
+    if (prior?.sessionId === entry.sessionId && prior?.tabId === entry.tabId && prior?.paneId === pane.id) return false;
+    pending.set(entry, { sessionId: entry.sessionId, tabId: entry.tabId, paneId: pane.id });
+    try {
+      sidebar.openTab('guide', { paneId: pane.id });
+      return true;
+    } catch (error) {
+      pending.delete(entry);
+      throw error;
+    }
+  };
+}
+
 export function protectedGuides(layout) {
   if (!layout) return [];
   return Object.values(layout.nodes).flatMap(pane => {
@@ -38,7 +60,7 @@ export function installSidebarClose(sidebar, isProjecting) {
       if (pane && tab && !isPreviewTab(tab) && ordinaryTabs(layout, pane).length === 1) {
         if (tab.kind === 'guide') return;
         if (layout.expanded) {
-          // A preview uses a private host tab only while displayed. It never replaces a normal tab.
+          // Private preview tabs, including a retained reader, never replace normal tabs.
           return this.openTab('guide', { paneId: pane.id, replaceTab: tabId });
         }
       }

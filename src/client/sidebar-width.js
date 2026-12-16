@@ -39,5 +39,15 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     });
   }, options);
   window.addEventListener('pointercancel', () => { resize = undefined; }, options);
-  return { initialize, dispose() { cancelAnimationFrame(frameRequest); controller.abort(); } };
+  function applyCurrent() {
+    const group = getGroup();
+    const root = frame();
+    if (!group || !root?.clientWidth || root.hasAttribute('data-rightbar-fullscreen') || !layout?.panels?.setRightbar) return false;
+    const ratio = preferences.get().initialSidebarPercent / 100;
+    layout.panels.setRightbar(Math.round(root.clientWidth * ratio));
+    try { localStorage.setItem(prefix + group, String(ratio)); } catch { /* current session only */ }
+    applied = group;
+    return true;
+  }
+  return { initialize, applyCurrent, dispose() { cancelAnimationFrame(frameRequest); controller.abort(); } };
 }

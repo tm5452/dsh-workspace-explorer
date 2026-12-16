@@ -263,11 +263,13 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const panel = session && document.querySelector(
       panelSelector + '[data-sidebar-right-session="' + CSS.escape(session) + '"]',
     );
+    if (activePanel !== panel) activePanel?.removeAttribute('data-dwe-preview-split');
     activePanel = panel;
     const expanded = sidebarIsVisible();
     const panes = expanded && splitDockPair(sidebar.mountedSurface?.()?.layout);
     const actions = panes && sidebar.actionsFor?.(session);
     const split = Boolean(actions?.placeTab && actions.closeTab);
+    panel?.toggleAttribute('data-dwe-preview-split', Boolean(panes));
     const splitIcon = split && (proxies[1].querySelector('svg') ?? panel.querySelector(splitSelector + ' svg'));
     paneControls.sync(panel, session, split ? panes.map(pane => pane.id) : [], splitIcon);
     updateRailSplit(split, session, expanded);
@@ -342,7 +344,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       if (strip) resize.observe(strip);
       observedStrip = strip;
     }
-    const blockedByWidth = wideStrip && !hasSplitRoom(wideStrip);
+    const blockedByWidth = !split && wideStrip && !hasSplitRoom(wideStrip);
     const menuIcon = header?.querySelector('button[class*="headerMenuButton"] svg');
     const iconSize = menuIcon?.getBoundingClientRect().width;
     const size = iconSize > 0 ? iconSize + 'px' : '';
@@ -384,6 +386,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
   const resize = new ResizeObserver(schedule);
   const observer = new MutationObserver(records => {
     if (records.some(({ target, attributeName, addedNodes, removedNodes }) => target instanceof Element && !group.contains(target) &&
+      !target.closest('.dwe-host, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces') &&
       (attributeName === 'data-ds-dark-theme' || target.closest(watched) || [...addedNodes, ...removedNodes].some(node =>
         node instanceof Element && (node.matches(watched) || node.querySelector(watched)))))) schedule();
   });
@@ -408,6 +411,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     stopMotionPreference?.();
     stopRailMotion();
     extensionRoot?.unmount();
+    activePanel?.removeAttribute('data-dwe-preview-split');
     paneControls.sync();
     updateRailSplit(false, undefined, false);
     clear();

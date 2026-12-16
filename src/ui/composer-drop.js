@@ -161,6 +161,7 @@ export function installConversationPathDrop(mounted, getInput) {
   }, capture);
   document.addEventListener('drop', drop, capture);
   window.addEventListener('dragend', reset, capture);
+  window.addEventListener('blur', reset, capture);
   return () => {
     lifetime.abort();
     stop();
@@ -168,7 +169,7 @@ export function installConversationPathDrop(mounted, getInput) {
   };
 }
 
-export async function sendComposerFiles(sessionId, getInput, items, mode, root, signal, target) {
+export async function sendComposerFiles(sessionId, getInput, items, mode, root, signal, target, progress) {
   if (!sessionId || signal?.aborted) return;
   function targetCard(target) {
     return composerCard(target, sessionId);
@@ -194,9 +195,16 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
     editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
     return;
   }
+  const large = items.find(file => file.size > 32 * 1024 * 1024);
+  if (large) throw new Error(large.name + ' 超过插件单文件 32 MB 读取上限，可改用引用');
+  let index = 0;
   for (const file of items) {
-    const bytes = await disks.readBytes(file.path, signal, root);
-    if (signal?.aborted || !card.isConnected || targetCard(card) !== card) return;
+    progress?.('正在读取附件 ' + (++index) + '/' + items.length + ' · ' + file.name);
+    const bytes = await disks.readBytes(file.path, signal, root).catch(error => {
+      throw new Error(file.name + ' · ' + error.message);
+    });
+    if (signal?.aborted) return;
+    if (!card.isConnected || targetCard(card) !== card) throw new Error('会话已切换，请在原会话重新添加附件');
     const extension = file.name.split('.').at(-1)?.toLowerCase();
     data.items.add(new File([bytes], file.name, {
       type: imageTypes.get(extension) ?? 'application/octet-stream',
@@ -206,7 +214,7 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
   card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
 }
 
-export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, reportError, root, getInput) {
+export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, reportError, root, getInput, progress) {
   const nativeDrag = useRef(null);
   const sendToComposer = useRef(null);
 
@@ -218,10 +226,19 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
     const stripFrame = createDropFrame('tabs');
     const previewFrame = createPreviewPageOverlay();
 
+    let reading = false;
     async function insert(items, mode, card) {
+      if (mode === 'attachment' && reading) return;
+      if (mode === 'attachment') reading = true;
       reportError('');
-      try { await sendComposerFiles(sessionId, getInput, items, mode, root, signal, card); }
-      catch (error) { if (!signal.aborted) reportError('无法添加到对话框 · ' + (error?.message || String(error))); }
+      try {
+        await sendComposerFiles(sessionId, getInput, items, mode, root, signal, card, progress);
+        if (!signal.aborted && mode === 'attachment') progress?.('已提交给会话，请在草稿中检查附件');
+      } catch (error) {
+        if (!signal.aborted) { progress?.(''); reportError('无法添加到会话 · ' + (error?.message || String(error))); }
+      } finally {
+        if (mode === 'attachment') reading = false;
+      }
     }
     sendToComposer.current = insert;
 
@@ -304,6 +321,7 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
     window.addEventListener('blur', resetNative, { signal });
     return () => {
       lifetime.abort();
+      if (reading) progress?.('');
       sendToComposer.current = null;
       resetNative();
       stripFrame.dispose();

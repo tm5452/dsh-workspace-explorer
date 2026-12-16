@@ -8,8 +8,9 @@ const progressListeners = new Set();
 const bufferedAudioLimit = 32 * 1024 ** 2;
 export const emptyMusicProgress = { current: 0, duration: 0 };
 let audio;
-let restorePreview;
-let snapshot = { track: null, capsule: false, playing: false, failed: false };
+const shortcuts = new Map();
+let pending;
+let snapshot = { track: null, playing: false, failed: false, ended: false, loadingKey: null, errorKey: null };
 let progress = emptyMusicProgress;
 let lastProgressAt = -Infinity;
 
@@ -76,6 +77,13 @@ export function retainTrack(file, root, mime) {
   const controller = new AbortController();
   const track = { key, file, controller, refs: 1, root, mime };
   tracks.set(key, track);
+  loadTrack(track);
+  return track;
+}
+
+function loadTrack(track) {
+  const { file, root, mime, controller } = track;
+  track.failed = false;
   track.load = openAudioSource(file, mime, controller.signal, root).then(async source => {
     const tags = await readAudioTags(source, mime, controller.signal).catch(() => ({}));
     if (controller.signal.aborted) { releaseMediaSource(source); return; }
@@ -87,7 +95,6 @@ export function retainTrack(file, root, mime) {
       url: source.url,
     });
   }).catch(() => { if (!controller.signal.aborted) track.failed = true; });
-  return track;
 }
 
 export function releaseTrack(track) {
@@ -108,7 +115,7 @@ function syncProgress(force) {
 
 function syncPlayback() {
   if (!snapshot.track) return;
-  publish({ playing: !audio.paused && !audio.ended, failed: Boolean(snapshot.track.failed) });
+  publish({ playing: !audio.paused && !audio.ended, ended: audio.ended, failed: Boolean(snapshot.track.failed) });
   syncProgress(true);
 }
 
@@ -151,19 +158,28 @@ function player() {
       if (track.playRequested) void audio.play().catch(() => {});
       syncPlayback();
     });
-    for (const event of ['durationchange', 'seeked']) audio.addEventListener(event, () => syncProgress(true));
+    audio.addEventListener('durationchange', () => syncProgress(true));
+    audio.addEventListener('seeked', syncPlayback);
     audio.addEventListener('error', recoverPlayback);
     audio.addEventListener('ended', () => { if (snapshot.track) snapshot.track.playRequested = false; });
   }
   return audio;
 }
 
+function cancelPending() {
+  if (!pending) return;
+  const { track } = pending;
+  pending = undefined;
+  releaseTrack(track);
+  publish({ loadingKey: null });
+}
+
 export function stopMusic() {
+  cancelPending();
   const { track } = snapshot;
-  if (!track) return;
+  if (!track) { publish({ errorKey: null }); return; }
   track.playRequested = false;
-  restorePreview = undefined;
-  publish({ track: null, capsule: false, playing: false, failed: false });
+  publish({ track: null, playing: false, failed: false, ended: false, errorKey: null });
   publishProgress(0, 0);
   lastProgressAt = -Infinity;
   audio.pause();
@@ -181,15 +197,23 @@ function selectTrack(track) {
 }
 
 export function primeMusic(track) {
-  if (!snapshot.track && track.url && !track.failed) selectTrack(track);
+  if (!pending && !snapshot.track && track.url && !track.failed) selectTrack(track);
 }
 
 export function toggleMusic(track) {
   if (!track?.url || track.failed) return;
+  cancelPending();
   selectTrack(track);
   track.playRequested = track.recovering ? !track.playRequested : audio.paused;
-  if (track.playRequested) void audio.play().catch(() => {});
-  else audio.pause();
+  if (track.playRequested) {
+    publish({ errorKey: null });
+    void audio.play().catch(error => {
+      if (snapshot.track === track && error?.name !== 'AbortError') {
+        track.playRequested = false;
+        publish({ playing: false, errorKey: track.key });
+      }
+    });
+  } else audio.pause();
 }
 
 export function seekMusic(track, time) {
@@ -207,24 +231,60 @@ export function seekMusic(track, time) {
   syncProgress(true);
 }
 
-export function minimizeMusic(track, restore) {
-  if (!track?.url || track.failed) return false;
-  selectTrack(track);
-  restorePreview = restore;
-  publish({ capsule: true });
-  return true;
+// A shortcut owns no media until it is used. Keep the current track alive
+// while the last reader is parked, including after its idle timeout.
+export function watchMusicShortcut(key) {
+  shortcuts.set(key, (shortcuts.get(key) ?? 0) + 1);
+  return () => {
+    const remaining = shortcuts.get(key) - 1;
+    if (remaining) { shortcuts.set(key, remaining); return; }
+    shortcuts.delete(key);
+    queueMicrotask(() => {
+      if (shortcuts.has(key)) return;
+      if (pending?.track.key === key) cancelPending();
+      if (snapshot.errorKey === key) publish({ errorKey: null });
+      if (snapshot.track?.key === key && snapshot.track.refs === 1) stopMusic();
+    });
+  };
 }
 
-export function restoreMusic() {
-  if (snapshot.capsule && restorePreview?.()) {
-    restorePreview = undefined;
-    publish({ capsule: false });
+export async function toggleShortcutMusic(file, root, mime) {
+  const key = trackKey(file);
+  const cancel = pending?.track.key === key;
+  cancelPending();
+  if (cancel) return;
+  const track = retainTrack(file, root, mime);
+  // A failed read may still be retained by a preview. Retry in place
+  // so the reader and the shortcut keep the same track and reference count.
+  if (track.failed && !track.url) loadTrack(track);
+  if (track.failed && track.url) {
+    track.failed = false;
+    if (snapshot.track === track) {
+      audio.src = track.url;
+      publish({ failed: false });
+    }
+  }
+  const request = { track };
+  pending = request;
+  if (!track.url) {
+    publish({ loadingKey: key, errorKey: null });
+    await track.load;
+    // Another play, a second click or closing the shortcut supersedes this read.
+    if (pending !== request) return;
+  }
+  pending = undefined;
+  publish({ loadingKey: null });
+  try {
+    if (track.failed || !track.url) publish({ errorKey: key });
+    else toggleMusic(track);
+  } finally {
+    releaseTrack(track);
   }
 }
 
 export function leaveMusicPreview(track) {
   // React may replace a view with another view of the same file in the same commit.
   queueMicrotask(() => {
-    if (snapshot.track === track && !snapshot.capsule && track.refs === 1) stopMusic();
+    if (snapshot.track === track && !shortcuts.has(track.key) && track.refs === 1) stopMusic();
   });
 }

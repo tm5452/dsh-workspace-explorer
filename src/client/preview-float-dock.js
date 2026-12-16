@@ -1,3 +1,4 @@
+import { animatePreviewBounds } from '../ui/preview-shortcut-release.js';
 import { createPreviewShortcutMotion } from './preview-shortcut-motion.js';
 import { installPreviewFloatBackdrop } from './preview-float-backdrop.js';
 import { translatePreviewFloat } from './preview-float-size.js';
@@ -6,25 +7,77 @@ const motionAttribute = 'data-dwe-float-motion';
 const sidebarMotionAttribute = 'data-dwe-float-sidebar-moving';
 const collapsingAttribute = 'data-dwe-float-collapsing';
 
-export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled }) {
+export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled, showFolder, parking }) {
   const windows = new Map();
   const slots = new WeakMap();
+  const fileOpenings = new Map();
   const listeners = new Set();
   let releaseShortcut;
   let scheduleBackdrop;
   let resumeBackdrop;
   let forceBackdrop;
   let setBackdropSidebar;
-  let revision = 0;
+  let windowRevision = 0;
   let order = Date.now();
   const playFullMotion = () => motionEnabled() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const dockedLabel = entry => entry.host?.querySelector('[data-dwe-docked-preview] .dwe-preview-drag');
+  const dockedPage = entry => entry.host?.querySelector('[data-dwe-docked-preview]');
   const shortcutMotion = createPreviewShortcutMotion((entry, destination) => destination === 'shortcut'
-    ? slots.get(entry)?.querySelector('.dwe-float-dock-button') : dockedLabel(entry), publish, playFullMotion);
+    ? slots.get(entry)?.querySelector('.dwe-float-dock-button') : dockedPage(entry), publishMotion, playFullMotion, showFolder, parking);
 
+  // Motion updates the rail and the active reader, not every mounted folder.
   function publish() {
-    revision++;
+    windowRevision++;
+    publishMotion();
+  }
+
+  function publishMotion() {
     for (const listener of listeners) listener();
+  }
+
+  function cancelFileOpen(entry) {
+    const opening = fileOpenings.get(entry);
+    if (!opening) return;
+    fileOpenings.delete(entry);
+    clearTimeout(opening.timeout);
+    opening.animation?.cancel();
+  }
+
+  // A double-click can activate a cached tab synchronously or create a new
+  // DockKit host later. Start once, as soon as that host is available.
+  function fileOpenMounted(entry) {
+    const opening = fileOpenings.get(entry);
+    if (!opening || opening.animation || entry.target?.floating !== opening.floating) return;
+    const window = opening.floating && windows.get(entry);
+    const element = opening.floating ? window?.element : entry.host;
+    if (!element?.isConnected || !element.animate) return;
+    if (!playFullMotion() || shortcutMotion.readerState(entry)) return cancelFileOpen(entry);
+    // Restoring an existing float may have scheduled a rail flight. Replace
+    // that transform before first paint, leaving its final position intact.
+    if (window) cancelMotion(window);
+    clearTimeout(opening.timeout);
+    opening.element = element;
+    const frames = opening.floating
+      ? [{ opacity: 0, scale: '.92' }, { opacity: 1, scale: '1' }]
+      : [{ opacity: 0 }, { opacity: 1 }];
+    const animation = opening.animation = element.animate(frames, {
+      duration: opening.floating ? 200 : 160, easing: 'cubic-bezier(.18, .75, .28, 1)', fill: 'backwards',
+    });
+    animation.onfinish = animation.oncancel = () => {
+      if (fileOpenings.get(entry) === opening) fileOpenings.delete(entry);
+    };
+  }
+
+  function animateFileOpen(entry, floating) {
+    if (!entry) return;
+    cancelFileOpen(entry);
+    if (!playFullMotion()) return;
+    const opening = { floating };
+    fileOpenings.set(entry, opening);
+    // Failed or superseded native tab creations must not animate a later open.
+    opening.timeout = setTimeout(() => {
+      if (fileOpenings.get(entry) === opening) cancelFileOpen(entry);
+    }, 1500);
+    fileOpenMounted(entry);
   }
 
   function cancelShortcutRelease() {
@@ -70,12 +123,8 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     }
     const { element } = window;
     const base = element.getBoundingClientRect();
-    const animation = element.animate([source, destination].map(rect => ({
-      transformOrigin: '0 0',
-      transform: `translate(${rect.left - base.left}px, ${rect.top - base.top}px) scale(${rect.width / base.width}, ${rect.height / base.height})`,
-    })), {
-      duration: 260, easing: 'cubic-bezier(.18, .75, .28, 1)', fill: 'both',
-    });
+    if (!base.width || !base.height) return cancelMotion(window);
+    const animation = animatePreviewBounds(element, source, destination, base);
     window.animation = animation;
     animation.onfinish = () => {
       if (window.animation !== animation) return;
@@ -97,6 +146,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
 
   function minimize(window) {
     const { element, entry } = window;
+    cancelFileOpen(entry);
     const source = playFullMotion() ? element.getBoundingClientRect() : undefined;
     if (entry.unpinned) pin(entry);
     onMinimize?.(entry);
@@ -178,12 +228,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   }
 
   return {
-    motionEnabled,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    getSnapshot: () => revision,
+    getWindowSnapshot: () => windowRevision,
     installBackdrop(readSurface) {
       const backdrop = installPreviewFloatBackdrop(windows, readSurface);
       scheduleBackdrop = backdrop.schedule;
@@ -229,6 +278,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (moved) scheduleBackdrop?.();
       return moved;
     },
+    animateFileOpen,
+    fileOpenMounted,
+    fileOpenUnmounted(entry, element) {
+      if (fileOpenings.get(entry)?.element === element) cancelFileOpen(entry);
+    },
     showBackdrop(entry) { forceBackdrop?.(entry); },
     startShortcutRelease(start) {
       cancelShortcutRelease();
@@ -240,25 +294,41 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     },
     cancelShortcutRelease,
     flyShortcut: shortcutMotion.start,
+    expandSidebarShortcut: shortcutMotion.expandSidebar,
+    dropSidebarShortcut: shortcutMotion.dropSidebar,
+    sidebarReaderMounted: shortcutMotion.sidebarMounted,
     retractShortcutToInline(entry, label, finish) {
       const button = slots.get(entry)?.querySelector('.dwe-float-dock-button');
       if (!shortcutMotion.returnToInline(entry, button, label, finish)) finish();
     },
-    retractPreviewToShortcut(entry) {
-      const label = dockedLabel(entry);
+    toggleSidebarReader: shortcutMotion.toggleReader,
+    sidebarReaderState: shortcutMotion.readerState,
+    retractPreviewToShortcut(entry, park) {
+      cancelFileOpen(entry);
+      if (shortcutMotion.state(entry) === 'retracting' || shortcutMotion.retractOpening(entry, park)) return;
+      const page = dockedPage(entry);
       shortcutMotion.cancel(entry);
-      shortcutMotion.start(entry, label, 'shortcut', { holdSource: true });
+      shortcutMotion.retractSidebar(entry, page, park);
     },
     shortcutFlightState: shortcutMotion.state,
     cancelShortcutFlight: shortcutMotion.cancel,
     clearShortcutFlights() {
+      for (const entry of fileOpenings.keys()) cancelFileOpen(entry);
       cancelShortcutRelease();
       shortcutMotion.clear();
     },
     stopMotion() {
-      cancelShortcutRelease();
-      shortcutMotion.clear();
+      for (const entry of fileOpenings.keys()) cancelFileOpen(entry);
+      // Drag releases have their own lifetime, independent of the preference for click animations.
+      shortcutMotion.clear(true);
       for (const window of windows.values()) cancelMotion(window);
+    },
+    canMinimizeAll() { return [...windows.values()].some(canMinimize); },
+    minimizeAll() {
+      const opened = [...windows.values()].filter(canMinimize);
+      for (const window of opened) minimize(window);
+      if (opened.length) publish();
+      return opened.length;
     },
     installQuickMinimize(getMode) {
       const lifetime = new AbortController();
@@ -273,7 +343,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         if (event.detail < 2 || !outside(event)) return;
         const mode = getMode();
         const trigger = mode === 'anywhere' && event.detail === 3
-          || mode === 'composer' && event.detail === 2 && event.target.closest('[data-composer-card]');
+          || mode === 'composer' && event.detail === 2 && event.target.closest('[data-composer-card]')
+          || mode === 'blank' && event.detail === 2 && event.target.closest('[data-composer-card]') &&
+            !event.target.closest('button, a, input, textarea, select, [contenteditable], [role="textbox"], [role="button"]') &&
+            !Array.from(event.target.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) &&
+            !window.getSelection()?.toString().trim();
         if (!trigger) return;
         const opened = [...windows.values()].filter(canMinimize);
         if (!opened.length) return;

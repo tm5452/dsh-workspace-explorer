@@ -15,6 +15,8 @@ export function saveSidebarLayout(group, { viewList, activeView, sidebarPlacemen
   if (!group || !sidebarPlacement) return;
   const views = viewList.map(view => ({
     address: view.address, path: view.path, root: view.workspaceRoot,
+    scroll: view.saved.folderScroll?.path === view.path ? view.saved.folderScroll : undefined,
+    limit: view.saved.limit,
     previewOpen: view.saved.state?.previewOpen ?? view.initialPreviewOpen,
     preview: view.saved.state?.previewStack && {
       active: view.saved.state.previewStack.active,
@@ -41,5 +43,9 @@ export function savedBrowserState(spec) {
   const preview = active ? {
     tabs: [active], nextId: (Number(active.id) || 0) + 1, active: active.id,
   } : emptyPreviewStack;
-  return { path, root: underPath(path, root) ? root : null, preview };
+  const pos = spec.scroll;
+  const scroll = pos && pos.path === path && Number.isFinite(pos.top) && Number.isFinite(pos.left)
+    ? { path, top: Math.max(0, pos.top), left: pos.left } : undefined;
+  const limit = Number.isInteger(spec.limit) ? Math.min(10000, Math.max(2000, spec.limit)) : 2000;
+  return { path, root: underPath(path, root) ? root : null, preview, scroll, limit };
 }

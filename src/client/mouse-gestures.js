@@ -1,7 +1,7 @@
 import { mountIcon } from '../ui/interface-icon.js';
 import { gestureActions } from './preferences.js';
 
-const dragDistance = 6;
+const dragDistance = 12;
 const sampleDistance = 2;
 const minimumStraightness = 0.75;
 const curveTolerance = 10;
@@ -144,7 +144,8 @@ export function installMouseGestures(resolveAction, getBadgeBounds, getAction) {
     feedback.hide();
     root.removeAttribute(trackingAttribute);
     const target = event.target;
-    if (!(target instanceof Element) || !target.closest('[data-rightbar-col] .dwe > .dwe-folder')) return;
+    if (!(target instanceof Element) || target.closest('input, textarea, select, [contenteditable], dialog') ||
+        !target.closest('[data-rightbar-col] .dwe > .dwe-folder')) return;
     const origin = { x: event.clientX, y: event.clientY, remainder: 0 };
     gesture = {
       id: pointer ? event.pointerId : undefined,

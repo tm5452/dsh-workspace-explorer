@@ -1,37 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { previewFloatSize } from '../src/client/preview-float-size.js';
-
-const viewport = { width: 1200, height: 800, top: 0 };
-const area = ({ width, height }) => width * height;
-const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, actual + ' ≠ ' + expected);
-
-test('regular previews occupy their selected area up to the full available window', () => {
-  for (const percent of [10, 30, 70, 100]) {
-    near(area(previewFloatSize(viewport, percent)), area(viewport) * percent / 100);
+import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, placePreviewFloat } from '../src/client/preview-float-size.js';
+const viewport = { width: 1400, height: 900, top: 44 };
+test('side-button baseline keeps 40% and accounts for the 44px media header', () => {
+  assert.equal(previewFloatBlurPercent, 40);
+  for (const aspect of [16/9, 9/16, 1/50, 50]) {
+    const { width, height } = previewFloatSize(viewport, 40, aspect);
+    assert.ok(width <= viewport.width && height <= viewport.height - viewport.top);
+    assert.ok(Math.abs(width / (height - 44) - aspect) < 1e-8);
+    assert.ok(width * height <= viewport.width * viewport.height * 0.4 + 0.001);
   }
-  assert.deepEqual(previewFloatSize({ ...viewport, top: 56 }, 100), { width: 1200, height: 744 });
 });
-
-test('portrait previews scale by selected area until their height reaches the window edge', () => {
-  const aspect = 0.625;
-  const small = previewFloatSize(viewport, 20, aspect);
-  near(area(small), area(viewport) * 0.2);
-  near(small.width / (small.height - 44), aspect);
-  const maximum = previewFloatSize(viewport, 70, aspect);
-  assert.equal(maximum.height, viewport.height);
-  near(maximum.width / (maximum.height - 44), aspect);
-  assert.deepEqual(previewFloatSize(viewport, 100, aspect), maximum);
-  assert.ok(area(small) < area(maximum));
-});
-
-test('wide previews stop growing at the width edge and account for the header in the selected area', () => {
-  const aspect = 3;
-  const small = previewFloatSize(viewport, 10, aspect);
-  near(area(small), area(viewport) * 0.1);
-  near(small.width / (small.height - 44), aspect);
-  const maximum = previewFloatSize(viewport, 70, aspect);
-  near(maximum.width, viewport.width);
-  near(maximum.width / (maximum.height - 44), aspect);
-  assert.deepEqual(previewFloatSize(viewport, 100, aspect), maximum);
+test('non-media float fits viewport and centers in remaining area', () => {
+  assert.deepEqual(previewFloatCenter(viewport, 400), { x: 500, y: 450 });
+  const size = previewFloatSize(viewport, 40);
+  assert.ok(Math.abs(size.width * size.height - 504000) < 1e-6);
+  const position = placePreviewFloat(size, viewport, { x: -10, y: -20 });
+  assert.equal(position.x, 0);
+  assert.equal(position.y, 44);
 });

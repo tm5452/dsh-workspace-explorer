@@ -169,6 +169,10 @@ export const interfaceIconAssets = {
       "clip0_177_5114"
     ]
   },
+  "folder-add": {
+    "viewBox": "-3 -3 30 30",
+    "markup": "<g fill=\"currentColor\"><path d=\"M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Zm6 6.5h6M12 10.5v6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></g>"
+  },
   "forward": {
     "viewBox": "-5.25 -5.25 52.5 52.5",
     "markup": "<g clip-path=\"url(#clip0_176_5061)\">\n<path d=\"M16.3331 37C16.1577 37.0011 15.9837 36.9674 15.8213 36.9011C15.6588 36.8347 15.511 36.737 15.3865 36.6134C15.2615 36.4894 15.1623 36.342 15.0946 36.1795C15.0269 36.017 14.9921 35.8427 14.9921 35.6667C14.9921 35.4907 15.0269 35.3164 15.0946 35.1539C15.1623 34.9915 15.2615 34.844 15.3865 34.72L26.2798 23.8267C27.0289 23.0767 27.4496 22.0601 27.4496 21.0001C27.4496 19.9401 27.0289 18.9234 26.2798 18.1734L15.3865 7.28008C15.1354 7.02901 14.9943 6.68848 14.9943 6.33342C14.9943 5.97835 15.1354 5.63782 15.3865 5.38675C15.6375 5.13568 15.9781 4.99463 16.3331 4.99463C16.6882 4.99463 17.0287 5.13568 17.2798 5.38675L28.1731 16.2801C28.794 16.8993 29.2865 17.635 29.6226 18.445C29.9587 19.2549 30.1317 20.1232 30.1317 21.0001C30.1317 21.877 29.9587 22.7452 29.6226 23.5552C29.2865 24.3651 28.794 25.1008 28.1731 25.7201L17.2798 36.6134C17.1552 36.737 17.0075 36.8347 16.845 36.9011C16.6826 36.9674 16.5086 37.0011 16.3331 37Z\" fill=\"currentColor\"/>\n</g>\n<defs>\n<clipPath id=\"clip0_176_5061\">\n<rect width=\"32\" height=\"32\" fill=\"white\" transform=\"translate(7 5)\"/>\n</clipPath>\n</defs>",
@@ -191,6 +195,10 @@ export const interfaceIconAssets = {
   "list": {
     "viewBox": "-5.125 -5.125 51.25 51.25",
     "markup": "<line x1=\"7\" y1=\"10\" x2=\"34\" y2=\"10\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"17\" x2=\"34\" y2=\"17\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"24\" x2=\"34\" y2=\"24\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"31\" x2=\"34\" y2=\"31\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>"
+  },
+  "more": {
+    "viewBox": "-3 -3 30 30",
+    "markup": "<g fill=\"currentColor\"><circle cx=\"5\" cy=\"12\" r=\"1.7\"/><circle cx=\"12\" cy=\"12\" r=\"1.7\"/><circle cx=\"19\" cy=\"12\" r=\"1.7\"/></g>"
   },
   "music-default-cover": {
     "viewBox": "0 0 85 85",

@@ -1,3 +1,4 @@
+import { randomUUID as retryId } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { cp, lstat, mkdir, open, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -135,18 +136,25 @@ export function createLinuxFileOperations({ BrowseError, mutableEntry, normalize
     return { count: entries.size, cut };
   }
 
-  async function pastePosix(input, signal, workspace) {
+  async function pastePosix(input, signal, workspace, retry) {
     if (!staged?.entries.size) throw new BrowseError('剪贴板中没有可粘贴的文件或文件夹', 409);
     const absolute = normalizeLocalPath(input);
     const destination = await resolve(absolute, signal, workspace);
     if (!(await stat(destination)).isDirectory()) throw new BrowseError('请选择文件夹作为粘贴位置');
     const { entries, cut } = staged;
+    const previous = staged.retry;
+    if (retry !== undefined && (!previous || previous.id !== retry || previous.destination !== destination ||
+        previous.root !== workspace?.root)) throw new BrowseError('剪贴板或目标已变化，请重新选择未完成的项目', 409);
+    staged.retry = undefined;
+    const failures = [];
+    const reasons = Object.create(null);
     const changed = new Set();
     const moved = [];
     let completed = 0;
     let failed = 0;
     let lastError;
     for (const [input, entry] of entries) {
+      if (retry !== undefined && !previous.paths.includes(input)) continue;
       signal.throwIfAborted();
       try {
         const folder = await realpath(path.dirname(input));
@@ -172,12 +180,18 @@ export function createLinuxFileOperations({ BrowseError, mutableEntry, normalize
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
         failed += 1;
+        failures.push(input);
+        reasons[input] = error?.message;
         lastError = error;
       }
     }
     if (cut && !entries.size) staged = undefined;
-    if (!completed) throw lastError ?? new BrowseError('没有可粘贴的项目');
-    return { completed, failed, cut, changed: [...changed], moved, ...(failed ? { message: lastError?.message } : {}) };
+    if (!completed) {
+      if (retry !== undefined) staged.retry = previous;
+      throw lastError ?? new BrowseError('没有可粘贴的项目');
+    }
+    if (failed) staged.retry = { id: retryId(), paths: failures, root: workspace?.root, destination };
+    return { completed, failed, cut, ...(failed ? { failures, reasons, retry: staged.retry.id, message: "以下项目未完成" } : {}), changed: [...changed], moved };
   }
 
   async function renamePosix(input, name, signal) {
@@ -265,6 +279,7 @@ export function createLinuxFileOperations({ BrowseError, mutableEntry, normalize
     }
     return {
       completed: recycled.length, failed: items.length - recycled.length,
+      failures: items.filter(item => !recycled.includes(item)).map(item => item.absolute),
       changed: recycled.flatMap(item => [path.dirname(item.absolute), item.folder]),
       removed: recycled.flatMap(item => [item.absolute, item.source]),
     };

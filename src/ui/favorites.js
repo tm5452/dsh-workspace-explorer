@@ -76,10 +76,11 @@ function moveFavorite(from, to, after) {
   update(next);
 }
 
-export function Favorites({ anchor, close, folders, navigate, currentPath, removeIcon, workspaceMode, root }) {
+export function Favorites({ anchor, close, folders, navigate, currentPath, removeIcon, workspaceMode, root, openLocalTab }) {
   const panel = useRef(null);
   const dragged = useRef(null);
   const dropRow = useRef(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [editing, setEditing] = useState(false);
 
   function clearDropRow() {
@@ -95,6 +96,7 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
   function stopEditing() {
     resetDrag();
     setEditing(false);
+    setConfirmClear(false);
     requestAnimationFrame(() => panel.current?.querySelector('.dwe-favorites-edit')?.focus({ preventScroll: true }));
   }
 
@@ -150,7 +152,11 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
   return h('section', { ref: panel, className: 'dwe-favorites', 'aria-label': '收藏夹', 'data-editing': editing || undefined },
     h('header', null, h('strong', null, '收藏夹'),
       editing && h('button', { type: 'button', className: 'dwe-clear-favorites',
-        disabled: !folders.length, onClick: clearFavorites }, '清空收藏'),
+        disabled: !folders.length, onClick: () => {
+          if (!confirmClear) { setConfirmClear(true); return; }
+          clearFavorites();
+          setConfirmClear(false);
+        } }, confirmClear ? '确认清空 ' + folders.length + ' 项？' : '清空收藏'),
       editing ? h('button', { type: 'button', className: 'dwe-favorites-exit', onClick: stopEditing }, '退出')
         : h('button', { type: 'button', className: 'dwe-tool dwe-favorites-edit', title: '编辑收藏夹',
           'aria-label': '编辑收藏夹', onClick: () => setEditing(true) }, icon('favorites-edit', 18))),
@@ -158,6 +164,7 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
       if (!event.currentTarget.contains(event.relatedTarget)) clearDropRow();
     } }, ...folders.map(path => {
       const name = pathName(path);
+      const outsideRoot = workspaceMode && !underPath(path, root);
       return h('li', {
         key: path, draggable: editing,
         onDragStart: event => {
@@ -185,13 +192,15 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
         onDragEnd: resetDrag,
       },
         h('button', {
-          type: 'button', className: 'dwe-favorite-location', title: path,
+          type: 'button', className: 'dwe-favorite-location', title: outsideRoot ? '工作区外 · ' + path : path,
           'aria-disabled': editing || undefined,
           onClick: editing ? undefined : () => navigate(path),
-          disabled: !editing && workspaceMode && !underPath(path, root),
+          disabled: !editing && outsideRoot,
           'aria-current': pathKey(currentPath) === pathKey(path) ? 'location' : undefined,
         }, fileIcon(name, 'directory'),
         h('span', { className: 'dwe-favorite-text' }, name)),
+        !editing && outsideRoot && h('button', { type: 'button', className: 'dwe-outside',
+          title: '在新本机标签中打开 ' + path, onClick: () => openLocalTab(path) }, '工作区外 · 新标签打开'),
         editing && h('button', {
           type: 'button', className: 'dwe-tool', title: '移除收藏', 'aria-label': '移除收藏 ' + name,
           onClick: () => removeFavorite(path),

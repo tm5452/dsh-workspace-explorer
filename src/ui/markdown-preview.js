@@ -35,9 +35,9 @@ function readMarkdown(file, root, active, beforePresent) {
       if (signal.aborted) return;
       const text = typeof page?.text === 'string' ? page.text : '';
       setState({ status: 'ready', text, eof: page?.eof !== false });
-    }).catch(async () => {
+    }).catch(async error => {
       await beforePresent?.();
-      if (!signal.aborted) setState({ status: 'failed' });
+      if (!signal.aborted) setState({ status: 'failed', error });
     });
     return () => controller.abort();
   }, [active, file.absolute, root, beforePresent]);
@@ -256,7 +256,7 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
       ? h(TextFilePreview, {
         key: 'source', file, root, standalone, onQuote, beforePresent, onReady,
       })
-      : state.status === 'failed' ? h(PreviewUnavailable, { standalone })
+      : state.status === 'failed' ? h(PreviewUnavailable, { standalone, error: state.error })
         : state.status === 'ready' && parsed
           ? h('div', {
             ref: scroll, className: 'dwe-markdown-scroll', tabIndex: 0, 'aria-label': 'Markdown 预览',

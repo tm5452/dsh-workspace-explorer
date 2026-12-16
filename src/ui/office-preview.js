@@ -1,8 +1,9 @@
 import { officeAssetsPath } from '../document-types.js';
+import { previewMovedEvent } from './preview-surface.js';
+import { prepareOfficeFrame } from './office-frame.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
 import { disks } from './workspace.js';
 import { selectionElement, selectionOffset, usePreviewQuote } from './preview-quote.js';
-import { previewTopInset } from './preview-zoom.js';
 
 const { createElement: h, useEffect, useLayoutEffect, useRef, useState } = react;
 const darkTheme = () => document.body.hasAttribute('data-ds-dark-theme');
@@ -106,14 +107,17 @@ function officeAppearance(surface) {
   const body = surface?.closest('.dwe-preview-body');
   const style = body && getComputedStyle(body);
   const start = parseFloat(style?.getPropertyValue('--dwe-preview-action-inset')) || 10;
-  return { dark: darkTheme(), inset: surface ? Math.round(previewTopInset(surface)) : 0, outlineTop: start };
+  // Read the layout overlap, independent of any in-progress window scale.
+  const inset = Math.max(0, -parseFloat(style?.marginBlockStart) || 0);
+  return { dark: darkTheme(), inset, outlineTop: start };
 }
 
 export function OfficePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
   const surface = useRef(null);
   const frame = useRef(null);
-  const [src, setSrc] = useState('');
+  const [src, setSrc] = useState(null);
   const [status, setStatus] = useState('loading');
+  const [failure, setFailure] = useState(null);
   const { absolute, name } = file;
   const quoteButton = usePreviewQuote(surface, status === 'loaded' && onQuote, (selection, event) => {
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
@@ -134,25 +138,42 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let ticket;
+    let ticket, prepared;
+    setSrc(null);
+    setStatus('loading');
+    setFailure(null);
     void disks.officePreview(absolute, signal, root).then(async source => {
       if (signal.aborted) {
         void disks.releasePreview(source.ticket);
         return;
       }
       ticket = source.ticket;
+      if (location.protocol === 'dsh-app:') {
+        // Fetch through the desktop document. Neither a subframe navigation nor a
+        // worker request needs access to the native document route.
+        prepared = await prepareOfficeFrame(source, signal);
+        if (signal.aborted) { prepared.dispose(); return; }
+        void disks.releasePreview(ticket);
+        ticket = undefined;
+        await beforePresent?.();
+        if (!signal.aborted) setSrc(prepared);
+        return;
+      }
       await beforePresent?.();
       if (signal.aborted) return;
       const url = new URL(officeAssetsPath, location.href);
       const { dark, inset, outlineTop } = officeAppearance(surface.current);
       url.search = new URLSearchParams({ file: 'viewer', ticket, name, theme: dark ? 'dark' : 'light', inset, outlineTop }).toString();
-      setSrc(url.href);
-    }).catch(async () => {
+      setSrc({ url: url.href });
+    }).catch(async error => {
+      if (signal.aborted) return;
       await beforePresent?.();
+      if (!signal.aborted) setFailure(error);
       if (!signal.aborted) setStatus('failed');
     });
     return () => {
       controller.abort();
+      prepared?.dispose();
       if (ticket) void disks.releasePreview(ticket);
     };
   }, [absolute, name, root, beforePresent]);
@@ -174,34 +195,49 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
       lastAppearance = appearance;
       frame.current?.contentWindow?.postMessage({ type: 'dwe-office-appearance', ...appearance }, location.origin);
     };
-    const bootTimer = setTimeout(() => setStatus('failed'), 15_000);
+    function fail(message) {
+      setFailure(new Error(message));
+      setStatus('failed');
+    }
+    let bootTimer = setTimeout(() => fail('Office 阅读器启动超时，请重试'), 15_000);
     window.addEventListener('message', event => {
       if (!frame.current || event.source !== frame.current.contentWindow
         || event.origin !== location.origin || event.data?.type !== 'dwe-office-state') return;
       clearTimeout(bootTimer);
-      if (event.data.state === 'ready') {
+      if (event.data.state === 'waiting' && src.document) {
+        // A detached preview can acquire a new frame document when it is restored.
+        ready = false;
+        lastAppearance = undefined;
+        frame.current.contentWindow.postMessage({
+          type: 'dwe-office-open', file: src.file, name, ...officeAppearance(surface.current),
+        }, location.origin);
+        bootTimer = setTimeout(() => fail('Office 阅读器启动超时，请重试'), 15_000);
+      } else if (event.data.state === 'ready') {
         ready = true;
         update();
-      } else if (event.data.state === 'loaded' || event.data.state === 'failed') {
-        setStatus(event.data.state);
-      }
+        bootTimer = setTimeout(() => fail('Office 文档解析超时，请重试'), 90_000);
+      } else if (event.data.state === 'loaded') setStatus('loaded');
+      else if (event.data.state === 'failed') fail(event.data.message || 'Office 文档解析失败，请确认文件格式或加密状态');
+    }, { signal: controller.signal });
+    // A cached iframe can move between the inline and standalone hosts
+    // without resizing. Update the document inset only when its owner moves.
+    document.addEventListener(previewMovedEvent, event => {
+      const reader = surface.current;
+      if (reader && event.target === reader.closest('.dwe-preview-surface') && reader.closest('.dwe-preview-body')) update();
     }, { signal: controller.signal });
     const theme = new MutationObserver(update);
     theme.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
-    const resize = new ResizeObserver(update);
-    resize.observe(surface.current);
     return () => {
       clearTimeout(bootTimer);
       controller.abort();
       theme.disconnect();
-      resize.disconnect();
     };
-  }, [src]);
+  }, [src, name]);
 
-  if (status === 'failed') return h(PreviewUnavailable, { standalone });
+  if (status === 'failed') return h(PreviewUnavailable, { standalone, error: failure });
   return h('div', { ref: surface, className: 'dwe-office-preview', 'data-dwe-outline': /\.docx?$/i.test(name) || undefined },
     src && h('iframe', {
-      ref: frame, src, title: name, className: 'dwe-office-frame',
+      ref: frame, src: src.url, srcDoc: src.document, title: name, className: 'dwe-office-frame',
       sandbox: 'allow-scripts allow-same-origin', referrerPolicy: 'no-referrer',
       'data-loading': status === 'loading' || undefined,
     }),

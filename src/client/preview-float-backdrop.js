@@ -1,4 +1,6 @@
-import { previewFloatBlurPercent } from './preview-float-size.js';
+// The settings and initial window size use the nominal 40%. Allow a
+// one-point margin for fitted bounds, titlebar insets and pixel rounding.
+const coverageThresholdPercent = 39;
 
 const visibleAttribute = 'data-dwe-float-backdrop-visible';
 const fullscreenBlur = 'data-dwe-float-sidebar-backdrop';
@@ -16,8 +18,8 @@ const backgroundEvents = [
 export function exceedsPreviewFloatCoverage({ width, height, top }, rects) {
   if (width <= 0 || top >= height) return false;
 
-  // Area-based sizing can leave a result a few floating-point units above exactly 40%.
-  const threshold = (width * height * previewFloatBlurPercent / 100) * (1 + 8 * Number.EPSILON);
+  // Area-based sizing can leave a result a few floating-point units above the boundary.
+  const threshold = (width * height * coverageThresholdPercent / 100) * (1 + 8 * Number.EPSILON);
   const rectangles = [];
   let total = 0;
   for (const rect of rects) {

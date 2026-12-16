@@ -4,25 +4,13 @@ import { MediaProgress, mediaButton, mediaIcon } from './media-controls.js';
 import { formatSize } from './file-size.js';
 import { bufferMediaSource, mediaCanSeek, openMediaSource, releaseMediaSource } from './media-source.js';
 
-const { createElement: h, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } = react;
+const { createElement: h, useCallback, useEffect, useId, useRef, useState } = react;
 
 function VideoPlaybackBar({ playback, seek, play }) {
-  const dock = useRef(null);
-  useLayoutEffect(() => {
-    if (!playback.ended) dock.current.removeAttribute('data-replay-condensed');
-  }, [playback.ended]);
-
   const toggle = playback.playing ? 'pause' : playback.ended ? 'replay' : 'play';
   const label = { pause: '暂停', replay: '重新播放', play: '播放' }[toggle];
   return h('div', {
-    ref: dock, className: 'dwe-video-dock',
-    'data-autohide': !playback.ended || undefined, 'data-ended': playback.ended || undefined,
-    onTransitionEnd: event => {
-      if (playback.ended && event.propertyName === 'visibility' && event.target.classList.contains('dwe-media-progress')
-          && getComputedStyle(event.target).visibility === 'hidden') {
-        dock.current.setAttribute('data-replay-condensed', '');
-      }
-    },
+    className: 'dwe-video-dock', 'data-autohide': !playback.ended || undefined,
   }, h('div', { className: 'dwe-video-control-row' },
     h('div', { className: 'dwe-video-controls' }, h(MediaProgress, { ...playback, seek })),
     mediaButton(toggle, label, play, 'dwe-video-toggle')));

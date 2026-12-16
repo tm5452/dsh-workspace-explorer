@@ -1,6 +1,7 @@
-import { buttonDisplays, conversationFileViews, fileDoubleClickActions, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
-  inlinePreviewActions, quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
+import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
+  quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
+import { localHomeLabel } from './platform.js';
 import { icon } from './interface-icon.js';
 
 const { createElement: h, useId, useSyncExternalStore } = react;
@@ -40,10 +41,12 @@ function PreferenceRow({ label, illustration, description, value, options, range
 
 export function ExplorerPreferences({ preferences }) {
   const state = useSyncExternalStore(preferences.subscribe, preferences.get);
+  const [widthFeedback, setWidthFeedback] = react.useState('');
   const toolbarHeading = useId();
+  const navigationHeading = useId();
   const presetGroup = useId();
   const currentPreset = matchingFileOpenPreset(state);
-  const { tabScope, gesturesEnabled, gestures, newTabPreviewOpen, workspaceTabsAutoCollapse,
+  const { tabScope, gesturesEnabled, gestures, bottomPreviewMode, workspaceTabsAutoCollapse,
     favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
@@ -55,39 +58,56 @@ export function ExplorerPreferences({ preferences }) {
         h('label', { key: preset.label, className: 'dwe-preference-preset' },
           h('input', { type: 'radio', name: presetGroup, checked: currentPreset === preset,
             onChange: () => preferences.update(preset.settings) }),
-          h('span', null, h('strong', null, preset.label), h('small', null, preset.description)))))),
+          h('span', null, h('strong', null, preset.label), h('small', null, preset.description),
+            h('small', null, '底部预览 · ' + bottomPreviewModes[preset.settings.bottomPreviewMode]))))),
+      h('section', { className: 'dwe-advanced' }, h('h3', null, '自定义打开方式'),
+        h('div', { className: 'dwe-preference-rows' },
+          setting('conversationFileView', '点击会话文件', conversationFileView, conversationFileViews),
+          setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions),
+          setting('bottomPreviewMode', '底部预览窗格设置', bottomPreviewMode, bottomPreviewModes,
+            { description: {
+              open: '新建标签或切换目录时自动展开底部预览。',
+              closed: '点击右下角按钮可临时展开，切换目录、前进、后退或新建标签时收起。',
+              click: '选中或定位文件时展开预览，没有文件选中时收起。',
+            }[bottomPreviewMode] }))),
+      h('div', { className: 'dwe-preference-motion' },
+        h(PreferenceRow, {
+          label: '减少动态效果', description: '右侧栏开关改用淡化，关闭点击飞行动画、鼠标手势轨迹和循环动效。拖放动画保持开启。', value: !motionEnabled,
+          change: disabled => preferences.update({ motionEnabled: !disabled }),
+        }))),
     h('fieldset', null,
       h('legend', null, '通用布局'),
       h('div', { className: 'dwe-preference-rows' },
         setting('initialSidebarPercent', '初始侧栏占窗口宽度', initialSidebarPercent, undefined,
           { range: { min: 15, max: 80 }, description: '首次使用时生效。已调整过的侧栏宽度会随布局保存。' }),
-        setting('newTabPreviewOpen', '新建标签页时开启预览窗格', newTabPreviewOpen, undefined,
-          { description: '仅用于通过顶部「＋」打开开始页后创建的标签。' }),
+        h('div', { className: 'dwe-apply-width' },
+          h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
+            ? '已应用 ' + initialSidebarPercent + '%' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
+          h('span', { role: 'status' }, widthFeedback)),
         setting('workspaceTabsAutoCollapse', '工作区标签页未选中时自动折叠', workspaceTabsAutoCollapse, undefined,
           { illustration: 'file-folder-workspace' }),
         h('div', null,
-          h('div', { id: toolbarHeading, className: 'dwe-preference-row' }, '工具栏'),
+          h('div', { id: toolbarHeading, className: 'dwe-preference-row' }, '地址栏'),
           h('div', { role: 'group', 'aria-labelledby': toolbarHeading, className: 'dwe-preference-subgroup' },
             setting('favoritesDisplay', '收藏夹按钮', favoritesDisplay, buttonDisplays, { illustration: 'favorites' }),
-            setting('workspaceButtonDisplay', '工作区内浏览按钮', workspaceButtonDisplay, buttonDisplays, { illustration: 'workspace-scope' }))),
-        h('div', { className: 'dwe-preference-motion' },
-          h(PreferenceRow, {
-            label: '* 关闭动画效果', description: '右侧栏开关改用淡化，关闭飞行、轨迹和循环动效。', value: !motionEnabled,
-            change: disabled => preferences.update({ motionEnabled: !disabled }),
-          })))),
+            setting('workspaceButtonDisplay', '仅浏览工作区按钮', workspaceButtonDisplay, buttonDisplays, { illustration: 'workspace-scope' }))),
+        h('div', null,
+          h('div', { id: navigationHeading, className: 'dwe-preference-row' }, '工具栏'),
+          h('div', { role: 'group', 'aria-labelledby': navigationHeading, className: 'dwe-preference-subgroup' },
+            setting('showComputerButton', '显示「回到' + localHomeLabel + '」按钮', state.showComputerButton, undefined,
+              { illustration: 'home', description: '开启「仅浏览工作区」时，此按钮不可用。' }),
+            setting('showWorkspaceButton', '显示「回到工作区」按钮', state.showWorkspaceButton, undefined,
+              { illustration: 'workspace' }))))),
     h('fieldset', null,
-      h('legend', null, '右侧栏与会话', h('br'), '交互方式'),
+      h('legend', null, '会话与小窗'),
       h('div', { className: 'dwe-preference-rows' },
         setting('tabScope', '文件浏览标签与会话的关系', tabScope, tabScopes, { description: scopeDescriptions[tabScope] }),
-        setting('fileDoubleClick', '鼠标双击文件时的操作', fileDoubleClick, fileDoubleClickActions),
-        setting('inlinePreviewAction', '底部预览窗的常用打开按钮', state.inlinePreviewAction, inlinePreviewActions),
         setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
-        setting('conversationFileView', '从会话中打开文件的方式', conversationFileView, conversationFileViews),
         setting('previewFloatPercent', '小窗打开大小', state.previewFloatPercent, undefined,
           { range: { min: 10, max: 100 },
             description: '按 DSH 窗口面积计算。可见小窗合计覆盖超过 ' + previewFloatBlurPercent + '% 时，背景会模糊。' }))),
-    h('fieldset', null,
-      h('legend', null, '右键手势'),
+    h('details', { className: 'dwe-advanced' },
+      h('summary', null, '右键手势'),
       h('div', { className: 'dwe-preference-rows' },
         setting('gesturesEnabled', '启用右键手势', gesturesEnabled),
         gesturesEnabled && h('div', { className: 'dwe-preference-subgroup' },
