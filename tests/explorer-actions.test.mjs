@@ -24,6 +24,7 @@ const root='D:\\Project', folder=root+'\\draft', name='report.txt';
 const file={name,type:'file',size:88};
 const hit={name,relative:'draft\\'+name,path:folder+'\\'+name};
 const wait=(ms=5)=>new Promise(resolve=>setTimeout(resolve,ms));
+const primaryModifier=globalThis.navigator?.platform?.startsWith('Mac')?{metaKey:true}:{ctrlKey:true};
 const ev={target:{closest:selector=>selector==='.dwe-folder'?{}:null},preventDefault:noop,stopPropagation:noop};
 function render(){
   index=0;effects=[];layout=[];nodes=[];
@@ -93,7 +94,7 @@ test('click mode follows file highlights and closes on deselection, including se
   row().p.onClick(ev);render();
   row('z.txt').p.onClick(ev);render();
   assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
-  row('z.txt').p.onClick({...ev,ctrlKey:true});render();assert.equal(saved.state.previewOpen,false);
+  row('z.txt').p.onClick({...ev,...primaryModifier});render();assert.equal(saved.state.previewOpen,false);
   row().p.onClick(ev);render();press('Escape');render();assert.equal(saved.state.previewOpen,false);
   row().p.onClick(ev);render();row('draft').p.onClick(ev);render();assert.equal(saved.state.previewOpen,false);
   await find();row(hit.path).p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
@@ -133,7 +134,7 @@ test('exiting search after right-click cannot select a same-named sibling, nor p
   assert.equal(menu().menu.absolute,hit.path);
   assert.ok(!menu().groups.flatMap(g=>g.items).some(i=>i.id==='paste'));
   assert.equal(control('paste'),undefined);
-  menu().close();render();press('v',{ctrlKey:true});render();
+  menu().close();render();press('v',primaryModifier);render();
   assert.deepEqual(requests,[]);
   search().onKeyDown({...ev,key:'Escape'});render();
   assert.equal(control('delete').disabled,true);
@@ -165,13 +166,13 @@ test('all four presets use identical targets for Enter and double-click', async(
   }
 });
 test('address submission makes a hidden preview visible and selects the file', async()=>{
-  await setup();control('preview').onClick();render();press('l',{ctrlKey:true});render();
+  await setup();control('preview').onClick();render();press('l',primaryModifier);render();
   elem(n=>n.p.type==='text').p.onChange({target:{value:hit.path}});render();
   await by('dwe-address').p.onSubmit(ev);await list();
   assert.equal(where(),folder);assert.equal(row().p['aria-pressed'],true);assert.ok(saved.state.previewOpen);
 });
 test('multi-selection keeps batch commands and suppresses single-file commands',async()=>{
-  await setup();row().p.onClick(ev);render();row('z.txt').p.onClick({...ev,ctrlKey:true});render();
+  await setup();row().p.onClick(ev);render();row('z.txt').p.onClick({...ev,...primaryModifier});render();
   rightClick(row('z.txt'));assert.equal(menu().menu.entries.length,2);
   assert.equal(menu().groups[1].items.length,0);
   menu().invoke('copy');await wait();render();
@@ -181,7 +182,7 @@ test('cancel folder creation sends no writes, accepting supplies the requested n
   await setup();moreAction('create-folder');
   const draft=()=>elem(n=>n.t.name==='NewFolderRow').p;
   draft().cancel();render();assert.deepEqual(requests,[]);
-  press('N',{ctrlKey:true,shiftKey:true});render();await draft().create('测试资料');render();
+  press('N',{...primaryModifier,shiftKey:true});render();await draft().create('测试资料');render();
   assert.deepEqual(requests,[['create',root,'测试资料']]);
 });
 test('keyboard commands respect editors and workspace search refreshes for nested mutations',async()=>{
@@ -256,9 +257,9 @@ test('partial paste retries only with original destination and retry token',asyn
 test('batch limit stops file writes before a dialog or clipboard request',async()=>{
   await setup();
   disks.list=async()=>({entries:Array.from({length:129},(_,i)=>({...file,name:i+'.txt'}))});
-  await list();press('a',{ctrlKey:true});render();press('Delete');render();
+  await list();press('a',primaryModifier);render();press('Delete');render();
   assert.ok(!elem(n=>n.t.name==='DeleteDialog'));assert.match(JSON.stringify(by('dwe-feedback').kids),/128/);
-  press('c',{ctrlKey:true});render();assert.deepEqual(requests,[]);
+  press('c',primaryModifier);render();assert.deepEqual(requests,[]);
 });
 
 test('scope stays beside favorites while search and folder creation move into More',async()=>{
@@ -374,7 +375,7 @@ test('automatic preview follows locate, reveal, range selection, keyboard and de
   assert.equal(saved.state.previewStack.tabs[0].file.line,37);
   row('z.txt').p.onClick({...ev,shiftKey:true});render();
   assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
-  row('z.txt').p.onClick({...ev,ctrlKey:true});render();
+  row('z.txt').p.onClick({...ev,...primaryModifier});render();
   assert.ok(saved.state.previewOpen);
   assert.equal(saved.state.previewStack.tabs[0].file.name,name);
   control('preview').onClick();render();render();
@@ -741,7 +742,7 @@ test('empty search dismisses on folder actions while results retain the query an
   capture('.dwe-toolbar');render();
   assert.equal(search(),undefined);
   moreAction('search');
-  press('l',{ctrlKey:true});render();
+  press('l',primaryModifier);render();
   assert.equal(search(),undefined);
   assert.ok(by('dwe-address'));
   await setup();await find();
