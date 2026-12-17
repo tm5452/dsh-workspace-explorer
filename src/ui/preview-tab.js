@@ -1,3 +1,4 @@
+import { isOfficeSheet } from '../document-types.js';
 import { usePreviewFileMenu } from './preview-file-menu.js';
 import { localPath, pathName, underPath } from './navigation.js';
 import { icon } from './interface-icon.js';
@@ -86,7 +87,8 @@ export function FilePreviewTab({
     'data-dwe-reader-ready': ready || undefined,
     'data-dwe-docked-preview': (!floating && visible) || undefined,
   },
-  !floating && h('header', { className: 'dwe-preview-bar', 'data-dwe-media-header': Boolean(media) || undefined },
+  !floating && h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(file?.name) || undefined,
+    'data-dwe-media-header': Boolean(media) || undefined },
     headerBackdrop(),
     item && h(PreviewFileLabel, { key: item.id, item, canDragOut: Boolean(sessionId),
       onOpen: visible && sessionId ? openPreferred : undefined, startPreviewDrag, contextMenu: menu.show }),

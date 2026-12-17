@@ -81,6 +81,18 @@ async function setup(mode='open'){
   if(mode) props.preferences.update({bottomPreviewMode:mode});
   await list();
 }
+test('file gutter tracks slider updates without re-rendering rows and unsubscribes on unmount',async()=>{
+  await setup();
+  const writes=[];
+  by('dwe-list').p.ref.current.style={setProperty:(name,value)=>writes.push([name,value])};
+  const unsubscribe=layout.find(fn=>fn.name==='syncFileGutter')();
+  props.preferences.update({fileGutter:0});
+  props.preferences.update({fileGutter:48});
+  unsubscribe();
+  props.preferences.update({fileGutter:12});
+  assert.deepEqual(writes,['24px','0px','48px'].map(value=>['--dwe-file-gutter',value]));
+});
+
 test('click mode follows file highlights and closes on deselection, including search',async()=>{
   await setup(null);
   assert.equal(props.preferences.get().bottomPreviewMode,'click');
@@ -100,6 +112,19 @@ test('click mode follows file highlights and closes on deselection, including se
   await find();row(hit.path).p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
   search().onKeyDown({...ev,key:'Escape'});render();assert.equal(saved.state.previewOpen,false);
 });
+test('switching highlighted files never renders an intermediate full-height list',async()=>{
+  await setup('click');
+  row().p.onClick(ev);render();
+  row('z.txt').p.onClick(ev);
+  index=0;layout=[];effects=[];
+  const intermediate=Explorer(props);
+  assert.equal(intermediate.p['data-preview-open'],true);
+  render();
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+  row('draft').p.onClick(ev);render();
+  assert.equal(saved.state.previewOpen,false);
+});
+
 test('closed mode only allows the footer to open and resets on navigation, back and forward',async()=>{
   await setup('closed');
   const visible=()=>saved.state.previewOpen;
@@ -161,7 +186,7 @@ test('all four presets use identical targets for Enter and double-click', async(
   for (const [i,preset] of fileOpenPresets.entries()) {
     requests=[];props.preferences.update(preset.settings);render();
     row().p.onDoubleClick(ev);row().p.onKeyDown({...ev,key:'Enter'});await wait();
-    const expected=[['OS','sidebar','float','max'][i],root+'\\'+name];
+    const expected=[['float','OS','sidebar','max'][i],root+'\\'+name];
     assert.deepEqual(requests,[expected,expected]);
   }
 });
@@ -449,6 +474,23 @@ test('rail menu toggles, opens empty windows, minimizes and reuses the shortcut 
   assert.ok(context.groups[1].items.every(i=>i.destructive));
   context.invoke('all');
   assert.deepEqual(calls,['empty','minimize',['all','left','right'],['all','left','right']]);
+});
+
+test('only portals from floating preview controls or titles belong to the float',async t=>{
+  const {FileMenu}=await import('../src/ui/file-menu.js');
+  const {usePreviewFileMenu}=await import('../src/ui/preview-file-menu.js');
+  globalThis.document={body:{}};
+  t.after(()=>{delete globalThis.document;});
+  layout=[];effects=[];slots=[];index=0;
+  const origin={closest:selector=>selector==='[data-dwe-file-preview-float]'?{}:null};
+  const marker=menu=>FileMenu({menu,groups:[],close:noop,invoke:noop}).p['data-dwe-float-menu'];
+  const draw=()=>{index=0;return usePreviewFileMenu('demo',{});};
+  draw().show({...ev,currentTarget:origin},{file});
+  const context=draw().render.kids.find(child=>child?.t===FileMenu);
+  assert.equal(marker(context.p.menu),'');
+  assert.equal(marker({trigger:origin,source:'preview'}),'');
+  assert.equal(marker({trigger:{closest:()=>null},source:'preview'}),undefined);
+  assert.equal(marker({source:'more'}),undefined);
 });
 
 test('menu capture ignores its own trigger, closes outside and restores focus on Escape',async t=>{
@@ -908,4 +950,18 @@ test('only successful double-clicks on files and their bottom labels request ent
   row().p.onDoubleClick(ev);
   row('draft').p.onDoubleClick(ev);
   assert.deepEqual(calls,[]);
+});
+
+test('only Excel workbooks use a solid header in inline and sidebar previews',async()=>{
+  const {FilePreviewTab}=await import('../src/ui/preview-tab.js');
+  for(const [name,sheet] of [['demo.xls',true],['demo.XLSX',true],['demo.XlsM',true],['demo.xlsx.docx',false],['demo.pptx',false],['demo.txt',false]]){
+    await setup('click');
+    disks.list=async()=>({entries:[{...file,name}]});
+    await list();
+    row(name).p.onClick(ev);render();
+    assert.equal(Boolean(by('dwe-preview-bar').p['data-dwe-sheet-header']),sheet);
+    const standalone=FilePreviewTab({...props,stack:saved.state.previewStack,visible:true,floating:false});
+    const header=standalone.kids.find(node=>node?.p?.className==='dwe-preview-bar');
+    assert.equal(Boolean(header.p['data-dwe-sheet-header']),sheet);
+  }
 });

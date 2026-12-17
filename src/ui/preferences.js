@@ -1,4 +1,4 @@
-import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
+import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
   quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
 import { localHomeLabel } from './platform.js';
@@ -20,13 +20,14 @@ function PreferenceLabel({ id, label, illustration, description }) {
 
 function PreferenceRow({ label, illustration, description, value, options, range, change }) {
   const id = useId();
+  const displayValue = range && value + (range.unit ?? '%');
   const control = { id, 'aria-describedby': description ? id + '-description' : undefined };
   return h('div', { className: 'dwe-preference-row' },
     h(PreferenceLabel, { id, label, illustration, description }),
     range ? h('div', { className: 'dwe-preference-range' },
       h('input', { ...control, type: 'range', min: range.min, max: range.max, step: 1, value,
-        'aria-valuetext': value + '%', onChange: event => change(event.target.valueAsNumber) }),
-      h('output', { htmlFor: id }, value + '%'))
+        'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) }),
+      h('output', { htmlFor: id }, displayValue))
       : options ? h('div', { className: 'dwe-preference-select' },
       h('select', { ...control, value, onChange: event => change(event.target.value) },
         Object.entries(options).map(([id, text]) => h('option', { key: id, value: id }, text))),
@@ -84,6 +85,9 @@ export function ExplorerPreferences({ preferences }) {
           h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
             ? '已应用 ' + initialSidebarPercent + '%' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
           h('span', { role: 'status' }, widthFeedback)),
+        setting('fileGutter', '文件浏览两侧安全区', state.fileGutter, undefined,
+          { range: { ...fileGutterRange, unit: ' px' },
+            description: '同步调整文件列表和网格左右两侧的留白，每侧默认 ' + fileGutterRange.defaultValue + ' px。' }),
         setting('workspaceTabsAutoCollapse', '工作区标签页未选中时自动折叠', workspaceTabsAutoCollapse, undefined,
           { illustration: 'file-folder-workspace' }),
         h('div', null,

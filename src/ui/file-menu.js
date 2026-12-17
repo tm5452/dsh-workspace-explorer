@@ -79,6 +79,8 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
           item.checked && h('span', { className: 'dwe-menu-check', 'aria-hidden': true }, '✓'))))));
 
   return reactDom.createPortal(h('div', {
+    // A portal mounted on body still belongs to its originating preview window.
+    'data-dwe-float-menu': (menu.trigger ?? menu.origin)?.closest?.('[data-dwe-file-preview-float]') ? '' : undefined,
     'data-dwe-closing': closing || undefined, 'aria-hidden': closing || undefined, inert: closing || undefined,
     ref: root, className: 'dwe-file-menu', 'data-dwe-menu': menu.source, role: 'menu', 'aria-label': label, tabIndex: -1,
     onContextMenu: event => event.preventDefault(),

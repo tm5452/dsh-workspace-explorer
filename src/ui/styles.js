@@ -70,6 +70,10 @@ body[data-ds-dark-theme] {
   --dwe-preview-loading-surface: #222225;
   --dwe-file-shortcut-border: #39393c;
   --dwe-preview-tool-color: var(--dsw-alias-label-primary, #eee);
+  /* Foreground colors for dark surfaces, independent of the host's accent fills. */
+  --dwe-action-ink: #9cc5ff;
+  --dwe-destructive-ink: #ff9ca5;
+  --dwe-muted-ink: #b6bdc9;
   --dwe-file-menu-surface: #303136;
   --dwe-floating-tool-shadow: 0 1px 2px #00000080, 0 2px 10px #00000073;
   --dwe-path-surface: var(--dsw-alias-interactive-bg-active, #30343b);
@@ -89,6 +93,7 @@ body[data-ds-dark-theme] {
   --dwe-shadow-md: 0 4px 16px rgb(0 0 0 / 50%);
   --dwe-shadow-lg: 0 8px 32px rgb(0 0 0 / 58%);
 }
+body[data-ds-dark-theme] :is(.dwe-path-field, .dwe-file-menu, .dwe-file-dialog) { color-scheme: dark; }
 [data-dwe-sidebar-handoff] {
   grid-template-columns: var(--dwe-handoff-columns) !important;
   transition: none !important;
@@ -361,7 +366,7 @@ body[data-ds-dark-theme] {
 [data-dockkit-strip-tabs] > [data-dockkit-tab]:has([data-dwe-preview-window-title]):first-child + :not([data-dockkit-tab], [data-dockkit-caret]) {
   display: none !important;
 }
-.dwe [data-dwe-tool="delete"]:not(:disabled) { color: var(--dsw-alias-state-error-primary, #b83540); }
+.dwe [data-dwe-tool="delete"]:not(:disabled) { color: var(--dwe-destructive-ink, var(--dsw-alias-state-error-primary, #b83540)); }
 [data-dockkit-strip]:has([data-dockkit-tab][aria-selected="true"] [data-dwe-tab-title]) {
   --dsh-dockkit-strip-inline-start: var(--dwe-panel-inset);
 }
@@ -439,6 +444,9 @@ body[data-ds-dark-theme] {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(min(var(--dwe-folder-min, 123px), 48%), var(--dwe-upper)) 0 minmax(min(72px, 44%), var(--dwe-lower));
 }
+/* Leave at least one complete row below the toolbar and sticky headings. */
+.dwe[data-dwe-auto-row="list"] { --dwe-folder-min: 174px; }
+.dwe[data-dwe-auto-row="grid"] { --dwe-folder-min: 218px; }
 .dwe[data-search-open] { --dwe-folder-min: 190px; }
 .dwe-divider {
   position: relative; z-index: 2; align-self: center; height: 8px; box-sizing: border-box;
@@ -962,7 +970,7 @@ body[data-ds-dark-theme] .dwe-preferences {
   outline: 1px solid currentColor; outline-offset: 3px; border-radius: 4px;
 }
 .dwe-preference-range output {
-  flex: none; min-inline-size: 3ch; font-variant-numeric: tabular-nums; text-align: end;
+  flex: none; min-inline-size: 5ch; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: end;
 }
 body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 @supports (appearance: base-select) and selector(::picker(select)) {
@@ -1101,7 +1109,7 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 .dwe-favorite-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dwe-favorites p { opacity: .72; }
 .dwe-favorites p { margin: 3px 6px 6px; font-size: 12px; }
-.dwe .dwe-clear-favorites { color: var(--dsw-alias-state-error-primary, #d93025); }
+.dwe .dwe-clear-favorites { color: var(--dwe-destructive-ink, var(--dsw-alias-state-error-primary, #d93025)); }
 .dwe-favorites-exit { margin-inline-start: auto; }
 .dwe-clear-favorites, .dwe-favorites-exit { padding: 3px 6px; }
 .dwe-tool.dwe-expanding-tool {
@@ -1241,7 +1249,7 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
   --dwe-file-gutter: 24px;
   flex: 1 1 auto; min-height: 0; overflow: auto;
 }
-.dwe-list > :is(.dwe-head, .dwe-entries, .dwe-new-folder) { padding-inline: var(--dwe-file-gutter); }
+.dwe-list > :is(.dwe-head, .dwe-entries, .dwe-new-folder) { padding-inline: min(var(--dwe-file-gutter), 20%); }
 .dwe-list > .dwe-entries[data-dwe-search-results] { padding-inline: min(calc(2 * var(--dwe-tool-size)), 20%); }
 .dwe-entries > li { min-width: 0; overflow: clip; }
 .dwe-list[data-dwe-selecting] { user-select: none; cursor: default; }
@@ -1313,7 +1321,7 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 }
 .dwe-meta { opacity: .72; font-size: 12px; }
 .dwe-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.dwe-status, .dwe-status-bar .dwe-tool { color: var(--dsw-alias-label-tertiary, #7A7A7A); }
+.dwe-status, .dwe-status-bar .dwe-tool { color: var(--dwe-muted-ink, var(--dsw-alias-label-tertiary, #7A7A7A)); }
 .dwe-status-bar {
   flex: none; display: flex; align-items: center; gap: 4px;
   padding: 2px var(--dwe-panel-inset); border-top: 1px solid transparent; background-position: center top;
@@ -1479,6 +1487,14 @@ body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
 [data-dwe-preview-split] [data-dwe-docked-preview] > .dwe-preview-bar {
   background-color: rgb(var(--dwe-header-rgb) / 82%);
 }
+/* Worksheets start below a solid bar in both inline and docked readers.
+   Keep the separator, but skip all three backdrop samples even in a split. */
+.dwe-preview > .dwe-preview-bar[data-dwe-sheet-header] {
+  background-color: rgb(var(--dwe-header-rgb));
+}
+.dwe-preview-bar[data-dwe-sheet-header]::before,
+.dwe-preview-bar[data-dwe-sheet-header]::after,
+.dwe-preview-bar[data-dwe-sheet-header] > .dwe-header-blur { display: none; }
 .dwe-preview-bar > .dwe-preview-tabs { pointer-events: auto; }
 /* Label and pin share a single hover surface but have independent hit areas. */
 .dwe-preview-bar:has(> .dwe-inline-file) {
@@ -1548,7 +1564,7 @@ body[data-ds-dark-theme] [data-sidebar-right-panel] [data-dockkit-pane] [data-do
 }
 /* Only the inline Office reader scrolls behind its frosted bar. Its frame
    reserves the overlap for controls. A docked Office frame starts below it. */
-.dwe-preview-pane-host .dwe-preview-bar + .dwe-preview-body:has(
+.dwe-preview-pane-host .dwe-preview-bar:not([data-dwe-sheet-header]) + .dwe-preview-body:has(
   > .dwe-preview-anchor > .dwe-preview-surface > .dwe-office-preview
 ),
 .dwe-preview-bar + .dwe-preview-body:has(
@@ -1903,18 +1919,18 @@ video.dwe-video-frame:not([data-ready]) { visibility: hidden; }
 .dwe button.dwe-selection-quote {
   --dwe-quote-fill: var(--dsw-alias-markdown-tag, var(--dwe-preview-tab-active));
   position: absolute; z-index: 2; box-sizing: border-box; height: var(--dwe-file-row-size);
-  max-width: calc(100% - 12px); padding: 0 10px; border: 1px solid currentColor;
+  max-width: calc(100% - 12px); padding: 0 10px; border: 1px solid var(--dsw-alias-label-link, #3262e9);
   border-radius: var(--dsw-radius-sm, var(--dwe-ui-radius));
   background: var(--dwe-quote-fill);
-  color: var(--dsw-alias-label-link, #3262e9); box-shadow: var(--dwe-floating-tool-shadow);
-  font-size: var(--dsh-content-font-size-secondary, 13px); font-weight: 400; line-height: 1.4;
+  color: var(--dwe-action-ink, var(--dsw-alias-label-link, #3262e9)); box-shadow: var(--dwe-floating-tool-shadow);
+  font-size: var(--dsh-content-font-size-secondary, 13px); font-weight: 700; line-height: 1.4;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
 }
 .dwe button.dwe-selection-quote:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--dwe-quote-fill) 90%, black);
 }
 .dwe-message-quote {
-  color: var(--dsw-alias-label-link, #3262e9); white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--dwe-action-ink, var(--dsw-alias-label-link, #3262e9)); white-space: pre-wrap; overflow-wrap: anywhere;
   font: inherit; padding: 0; border: 0; background: transparent; max-inline-size: 100%; text-align: start;
 }
 button.dwe-message-quote { cursor: pointer; }
@@ -1963,7 +1979,7 @@ button.dwe-message-quote:hover { text-decoration: underline; }
 .dwe-markdown blockquote > :first-child { margin-block-start: 0; }
 .dwe-markdown blockquote > :last-child { margin-block-end: 0; }
 .dwe-markdown hr { margin: 1.5em 0; border: 0; border-block-start: 1px solid var(--dwe-line); }
-.dwe-markdown a { color: var(--dsw-alias-label-link, #3262e9); text-decoration: none; }
+.dwe-markdown a { color: var(--dwe-action-ink, var(--dsw-alias-label-link, #3262e9)); text-decoration: none; }
 .dwe-markdown a:hover { text-decoration: underline; }
 .dwe-markdown .dwe-md-link { border-block-end: 1px dotted var(--dwe-line); }
 .dwe-markdown .dwe-md-inline-code {
@@ -1989,7 +2005,7 @@ button.dwe-message-quote:hover { text-decoration: underline; }
 .dwe-markdown-bar {
   display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px;
   padding: 3px 8px; border-block-start: 1px solid var(--dwe-hairline);
-  color: var(--dsw-alias-label-tertiary, #7a7a7a); font-size: 11px;
+  color: var(--dwe-muted-ink, var(--dsw-alias-label-tertiary, #7a7a7a)); font-size: 11px;
 }
 .dwe-markdown-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dwe-markdown-switch { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 999px; background: var(--dwe-tint); }
@@ -1998,7 +2014,7 @@ button.dwe-message-quote:hover { text-decoration: underline; }
   font: inherit; line-height: 18px; cursor: pointer;
 }
 .dwe-markdown-switch button[aria-pressed="true"] {
-  background: var(--dwe-tool-background); color: var(--dsw-alias-label-primary, #212529);
+  background: var(--dwe-tool-background); color: var(--dwe-preview-tool-color);
   box-shadow: var(--dwe-shadow-xs);
 }
 .dwe-markdown-switch button:focus-visible { outline: 2px solid var(--dwe-accent); outline-offset: 1px; }
@@ -2040,7 +2056,7 @@ button.dwe-message-quote:hover { text-decoration: underline; }
 }
 .dwe-file-menu svg { display: block; flex: none; width: 14px; height: 14px; color: var(--dsw-alias-menu-icon, currentColor); }
 .dwe-file-menu :is([data-dwe-action="delete"], [data-dwe-destructive]) {
-  color: var(--dsw-alias-state-error-primary, #b83540);
+  color: var(--dwe-destructive-ink, var(--dsw-alias-state-error-primary, #b83540));
 }
 .dwe-file-menu :is([data-dwe-action="delete"], [data-dwe-destructive]) > svg {
   color: inherit; --dwe-icon-ink: currentColor;
@@ -2143,7 +2159,7 @@ button.dwe-message-quote:hover { text-decoration: underline; }
 .dwe-new-folder span { flex-basis: 100%; }
 .dwe :is(.dwe-new-folder, .dwe-recovery, .dwe-message, .dwe-feedback) button:not(.dwe-tool),
 .dwe .dwe-outside, .dwe-apply-width button {
-  flex: none; font: inherit; cursor: pointer; color: var(--dwe-accent, #4176e6); padding: 5px 8px;
+  flex: none; font: inherit; cursor: pointer; color: var(--dwe-action-ink, var(--dwe-accent, #4176e6)); padding: 5px 8px;
   border-radius: 7px; background: color-mix(in srgb, currentColor 8%, transparent); border: 0;
 }
 .dwe .dwe-outside { font-size: 11px; }

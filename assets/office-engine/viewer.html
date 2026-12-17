@@ -12,13 +12,12 @@
       --dwe-tool-background: #151517; --dwe-tool-hover: #30333a; --dwe-tool-active: #26282e;
     }
     #office-view .de-scroll::before { content: ""; display: block; height: var(--dwe-office-inset, 0px); }
-    html[data-dwe-underlay] :is(.de-scroll, .de-grid)::-webkit-scrollbar { width: 9px; height: 9px; }
-    html[data-dwe-underlay] .de-scroll::-webkit-scrollbar-track:vertical,
-    html[data-dwe-underlay] .de-grid::-webkit-scrollbar-track:vertical {
+    html[data-dwe-underlay] .de-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
+    html[data-dwe-underlay] .de-scroll::-webkit-scrollbar-track:vertical {
       background: transparent;
-      margin-top: var(--dwe-scrollbar-inset, var(--dwe-office-inset));
+      margin-top: var(--dwe-office-inset);
     }
-    html[data-dwe-underlay] :is(.de-scroll, .de-grid)::-webkit-scrollbar-thumb {
+    html[data-dwe-underlay] .de-scroll::-webkit-scrollbar-thumb {
       background: color-mix(in srgb, var(--de-muted) 50%, transparent);
       border: 2px solid transparent; background-clip: padding-box; border-radius: 9px;
     }
@@ -42,12 +41,26 @@
     #office-view .de-outline-toggle:hover:not(:disabled) { --dwe-preview-tool-fill: 100%; }
     #office-view .de-scroll[tabindex="-1"]:focus { outline: none; }
     #office-view .de-xlsx { zoom: var(--dwe-sheet-zoom, 1); }
-    html[data-dwe-underlay] .de-xlsx .de-fx {
-      position: absolute; z-index: 3; inset: var(--dwe-sheet-inset) 9px auto 0;
+    /* Keep workbook colors intact. The transparent native tracks otherwise
+       expose the white worksheet around both scroll axes and their corner. */
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs) {
+      color-scheme: dark;
+      scrollbar-width: auto;
+      scrollbar-color: auto;
     }
-    html[data-dwe-underlay] .de-grid { --dwe-scrollbar-inset: var(--dwe-sheet-top); }
-    html[data-dwe-underlay] [data-dwe-sheet-region] { isolation: isolate; }
-    html[data-dwe-underlay] :is([data-dwe-sheet-region="top"], [data-dwe-sheet-region="tl"]) { background: var(--de-page); }
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs)::-webkit-scrollbar {
+      width: 10px; height: 10px; background-color: var(--dwe-tool-background);
+    }
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs)::-webkit-scrollbar-track,
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs)::-webkit-scrollbar-corner {
+      background-color: var(--dwe-tool-background);
+    }
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs)::-webkit-scrollbar-thumb {
+      background-color: #666970; border: 2px solid transparent; background-clip: padding-box; border-radius: 9px;
+    }
+    html[data-theme="dark"] .de-xlsx :is(.de-grid, .de-tabs)::-webkit-scrollbar-thumb:hover {
+      background-color: #92959c;
+    }
     #office-view :is(.de-fx-val, [data-dwe-sheet-text]) { user-select: text; cursor: text; }
   </style>
   <script defer src="?file=engine&amp;v=0.14.2-dwe.3"></script>

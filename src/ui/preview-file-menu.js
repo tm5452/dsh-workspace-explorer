@@ -29,7 +29,7 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
     if (!sessionId) return;
     event.preventDefault();
     event.stopPropagation();
-    setMenu({ item, x: event.clientX, y: event.clientY });
+    setMenu({ item, origin: event.currentTarget, x: event.clientX, y: event.clientY });
   }
 
   async function invoke(id, item = menu.item) {

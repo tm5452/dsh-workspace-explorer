@@ -136,3 +136,99 @@ test('desktop feedback clears even if the conversation consumes the drop at docu
   hover(page);
   assert.equal(body.children.length, 0);
 });
+
+test('the detached rail accepts tab and desktop references only inside the conversation frame', async t => {
+  const body = setup();
+  globalThis.react = {};
+  globalThis.CSS = { escape: text => text };
+  t.after(() => { delete globalThis.react; delete globalThis.CSS; });
+  const { beginPreviewTabDrag, installConversationPathDrop } = await import('../src/ui/composer-drop.js');
+  const area = new Node();
+  area.bounds = { left: 100, top: 12, right: 800, bottom: 600 };
+  area.contains = target => target === content;
+  const content = new Node();
+  content.parentElement = area;
+  content.closest = () => null;
+  content.querySelector = () => ({});
+  content.getClientRects = () => [area.bounds];
+  document.querySelectorAll = selector => selector.startsWith('[data-conversation-content]') ? [content] : [];
+  const rail = new Node();
+  rail.hasAttribute = key => rail.attrs.has(key);
+  const button = { closest: selector => selector === '.dwe-sidebar-header-controls' ? rail : null };
+  const otherWindow = { closest: () => null };
+  let target = button;
+  document.elementFromPoint = () => target;
+  let count = 0;
+  const drag = beginPreviewTabDrag('one', () => count++);
+  for (const [x, y, accept] of [[780, 185, true], [799, 599, true], [800, 185, false], [780, 15, false]]) {
+    drag.move(x, y);
+    assert.equal(active(body.children[0]), accept);
+    const before = count;
+    drag.finish(x, y);
+    assert.equal(count, before + Number(accept));
+  }
+  target = otherWindow;
+  drag.move(780, 185);
+  assert.equal(active(body.children[0]), false);
+  drag.finish(780, 185);
+  target = button;
+  rail.setAttribute('data-dwe-shortcuts-fullscreen', '');
+  drag.move(780, 185);
+  assert.equal(active(body.children[0]), false);
+  drag.finish(780, 185);
+  assert.equal(count, 2);
+  rail.removeAttribute('data-dwe-shortcuts-fullscreen');
+
+  window.__DSH_HOST_PATHS__.pathFor = f => '/demo/' + f.name;
+  const paths = [];
+  const dispose = installConversationPathDrop({ getSnapshot: () => 'one', subscribe: () => () => {} },
+    () => ({ focus() {}, addFiles: files => paths.push(files[0].ref) }));
+  const dispatch = type => {
+    const e = new Event(type, { cancelable: true });
+    Object.defineProperties(e, { isTrusted: { value: true }, target: { value: button },
+      clientX: { value: 780 }, clientY: { value: 185 },
+      dataTransfer: { value: { types: ['Files'], files: [{ name: 'a.xlsx' }], items: [] } } });
+    document.dispatchEvent(e);
+    assert.equal(e.defaultPrevented, true);
+  };
+  dispatch('dragover');
+  assert.equal(active(body.children[0]), true);
+  dispatch('drop');
+  assert.deepEqual(paths, ['@/demo/a.xlsx']);
+  assert.equal(body.children.length, 0);
+  dispose();
+});
+
+test('More cancels pending and open file labels without needing to leave the rail', async t => {
+  setup();
+  const { createShortcutRailMotion } = await import('../src/ui/preview-shortcut-rail-motion.js');
+  const host = new Node();
+  host.querySelector = () => null;
+  host.hasAttribute = key => host.attrs.has(key);
+  const slot = { parentElement: host };
+  const file = { closest: selector => selector === '[data-dwe-float-dock-slot]' ? slot : null };
+  const more = { closest: selector => selector === '.dwe-float-dock-more' ? {} : null };
+  const hover = target => {
+    const e = new Event('pointerover');
+    Object.defineProperty(e, 'target', { value: target });
+    host.dispatchEvent(e);
+  };
+  const opened = () => host.hasAttribute('data-dwe-shortcut-labels-open');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const enabled of [true, false]) {
+    const motion = createShortcutRailMotion(host, enabled);
+    hover(more);
+    t.mock.timers.tick(100);
+    assert.equal(opened(), false);
+    hover(file);
+    hover(more);
+    t.mock.timers.tick(100);
+    assert.equal(opened(), false);
+    hover(file);
+    t.mock.timers.tick(60);
+    assert.equal(opened(), true);
+    hover(more);
+    assert.equal(opened(), false);
+    motion.dispose();
+  }
+});

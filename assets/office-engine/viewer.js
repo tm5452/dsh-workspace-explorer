@@ -38,13 +38,15 @@
       light: { bg: '#fff' },
       dark: { bg: '#151517' },
     });
+    // A cached viewer may still receive the previous host's header inset.
+    const workbook = /\.xls[xm]?$/i.test(name);
     let viewer;
     let inset = 0;
     let sheetZoom = 1;
     function setAppearance(dark, topInset, outlineTop) {
       const mode = dark ? 'dark' : 'light';
       const html = document.documentElement;
-      const nextInset = Number.isFinite(topInset) ? Math.max(0, Math.min(64, topInset)) : 0;
+      const nextInset = !workbook && Number.isFinite(topInset) ? Math.max(0, Math.min(64, topInset)) : 0;
       if (outlineTop > 0 && outlineTop <= 100) html.style.setProperty('--dwe-office-outline-top', outlineTop + 'px');
       if (html.dataset.theme === mode && inset === nextInset) return;
       inset = nextInset;

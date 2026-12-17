@@ -15,13 +15,31 @@ function openPreferences(t, saved) {
   return createPreferences();
 }
 
-test('a fresh installation uses native double-click with the browse preset', t => {
+test('file gutter defaults, bounds and saved values are independent of opening presets', t => {
+  const prefs = openPreferences(t, { fileGutter: 13 });
+  assert.equal(prefs.get().fileGutter, 13);
+  for (const fileGutter of [0, 1, 48]) {
+    prefs.update({ fileGutter });
+    prefs.update(fileOpenPresets[1].settings);
+    assert.equal(prefs.get().fileGutter, fileGutter);
+  }
+  for (const fileGutter of [undefined, null, -1, 49, 2.5, 'bad']) {
+    prefs.update({ fileGutter });
+    assert.equal(prefs.get().fileGutter, 24);
+  }
+});
+
+test('fresh settings match the first window preset while browse still opens files externally', t => {
   const preferences = openPreferences(t);
-  assert.equal(preferences.get().fileDoubleClick, 'native');
-  assert.equal(preferences.get().bottomPreviewMode, 'click');
-  assert.equal(matchingFileOpenPreset(preferences.get())?.label, '浏览后细看');
+  const [first, browse] = fileOpenPresets;
+  assert.equal(matchingFileOpenPreset(preferences.get()), first);
+  assert.equal(first.label, '默认');
+  assert.equal(first.description, '适合大多数工作和文件内容都在dsh中完成的用户。');
+  assert.deepEqual(first.settings, { conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'click' });
+  assert.equal(browse.label, '浏览后细看');
+  assert.equal(browse.description, '适合大多数文件内容不需要在dsh里查看的用户。');
   assert.deepEqual(fileOpenPresets.map(preset => preset.settings.fileDoubleClick),
-    ['native', 'sidebar', 'preview', 'fullscreen']);
+    ['preview', 'native', 'sidebar', 'fullscreen']);
 });
 
 test('saved file behavior stays unchanged until the user selects the updated preset', t => {

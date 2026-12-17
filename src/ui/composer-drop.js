@@ -38,15 +38,16 @@ export function beginPreviewTabDrag(sessionId, reference, open) {
       const page = destination(element);
       preview?.show(page ?? visiblePreviewPage(sessionId), Boolean(page));
       const area = conversationDropArea(sessionId)?.area;
-      if (area) conversation.show(conversationFrameBounds(area, sessionId), !page && area.contains(element));
-      else conversation.hide();
+      if (!area) { conversation.hide(); return; }
+      const bounds = conversationFrameBounds(area, sessionId);
+      conversation.show(bounds, !page && conversationHit(area, sessionId, element, x, y, bounds));
     },
     finish(x, y) {
       hide();
       const element = document.elementFromPoint(x, y);
       const page = destination(element);
       if (page) open(page.dataset.dwePreviewPane, page.dataset.dwePreviewPage);
-      else if (conversationDropArea(sessionId)?.area.contains(element)) reference();
+      else if (conversationHit(conversationDropArea(sessionId)?.area, sessionId, element, x, y)) reference();
     },
     cancel: hide,
   };
@@ -58,6 +59,17 @@ function conversationFrameBounds(area, sessionId) {
   const tabs = [...document.querySelectorAll(selector)].find(strip =>
     strip.getClientRects().length && !strip.closest('[hidden], [inert], [aria-hidden="true"]'));
   return { left, top: tabs ? tabFrameBounds(tabs).top : top + 4, right, bottom };
+}
+
+// The fixed rail is mounted outside the conversation. Let only its overlap
+// with the visible drop frame count, never a fullscreen sidebar or a float.
+function conversationHit(area, sessionId, target, x, y, bounds) {
+  if (!area || !target) return false;
+  if (area.contains(target)) return true;
+  const rail = target.closest?.('.dwe-sidebar-header-controls');
+  if (!rail || rail.hasAttribute('data-dwe-shortcuts-fullscreen')) return false;
+  const { left, right, top, bottom } = bounds ?? conversationFrameBounds(area, sessionId);
+  return x >= left && x < right && y >= top && y < bottom;
 }
 
 function composerCard(target, sessionId) {
@@ -117,8 +129,10 @@ export function installConversationPathDrop(mounted, getInput) {
     const sessionId = mounted.getSnapshot();
     const area = conversationDropArea(sessionId)?.area;
     if (!area) { reset(); return; }
-    const active = area.contains(event.target) && !previewPageAt(event.target, sessionId);
-    showFrame(conversationFrameBounds(area, sessionId), active);
+    const bounds = conversationFrameBounds(area, sessionId);
+    const active = conversationHit(area, sessionId, event.target, event.clientX, event.clientY, bounds)
+      && !previewPageAt(event.target, sessionId);
+    showFrame(bounds, active);
     if (!desktop || !active) return;
     // The host also observes file drags on document. Use only the path drop feedback.
     event.preventDefault();
@@ -131,7 +145,8 @@ export function installConversationPathDrop(mounted, getInput) {
     if (!isDesktopFileDrag(event)) return;
     const sessionId = mounted.getSnapshot();
     const area = conversationDropArea(sessionId)?.area;
-    if (!area?.contains(event.target) || previewPageAt(event.target, sessionId)) return;
+    if (!conversationHit(area, sessionId, event.target, event.clientX, event.clientY)
+        || previewPageAt(event.target, sessionId)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const files = event.dataTransfer?.files;
@@ -267,7 +282,8 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       if (drag.folder && !page && drag.strip?.isConnected) stripFrame.show(tabFrameBounds(drag.strip), Boolean(strip));
       else stripFrame.hide();
       if (drag.preview) previewFrame.show(page ?? visiblePreviewPage(sessionId), Boolean(page));
-      if (!page && !strip && !conversationDropArea(sessionId)?.area.contains(event.target)) return;
+      if (!page && !strip && !conversationHit(conversationDropArea(sessionId)?.area,
+          sessionId, event.target, event.clientX, event.clientY)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
     }
@@ -293,7 +309,7 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       const strip = dropStrip(event, drag);
       const destination = strip || page ? null : conversationDropArea(sessionId);
       resetNative();
-      if (!page && !strip && !destination?.area.contains(event.target)) return;
+      if (!page && !strip && !conversationHit(destination?.area, sessionId, event.target, event.clientX, event.clientY)) return;
       event.preventDefault();
       event.stopPropagation();
       if (page || strip) {

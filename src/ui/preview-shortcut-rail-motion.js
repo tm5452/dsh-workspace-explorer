@@ -64,18 +64,29 @@ export function createShortcutRailMotion(host, motionEnabled) {
   const shifts = new Map();
 
   function showLabels() {
+    delay = undefined;
     host.setAttribute('data-dwe-shortcut-labels-open', '');
   }
 
   function enter(event) {
-    if (heldPoint || event?.pointerType === 'touch') return;
-    clearTimeout(delay);
+    if (heldPoint || event?.pointerType === 'touch' || delay != null ||
+        host.hasAttribute('data-dwe-shortcut-labels-open')) return;
     if (motionEnabled) delay = setTimeout(showLabels, 60);
     else showLabels();
   }
 
+  // Only a live file slot starts the delay. Keep already-open labels across
+  // the small gaps between slots, but never while hovering the More button.
+  function over(event) {
+    const target = event.target;
+    if (target.closest('.dwe-float-dock-more')) { blur(); return; }
+    if (target.closest('[data-dwe-float-dock-slot]')?.parentElement === host) enter(event);
+    else if (target === host && !heldPoint && delay != null) leave();
+  }
+
   function leave() {
     clearTimeout(delay);
+    delay = undefined;
     if (!heldPoint) host.removeAttribute('data-dwe-shortcut-labels-open');
   }
 
@@ -133,10 +144,10 @@ export function createShortcutRailMotion(host, motionEnabled) {
     host.append(hit);
   }
 
-  host.addEventListener('pointerenter', enter);
+  host.addEventListener('pointerover', over);
   host.addEventListener('pointerleave', leave);
   window.addEventListener('blur', blur);
-  if (host.matches(':hover')) enter();
+  if (host.querySelector(':scope > [data-dwe-float-dock-slot]:hover')) enter();
   return {
     hold(event) {
       if (!motionEnabled || !event?.detail || !host.hasAttribute('data-dwe-shortcut-labels-open')) return;
@@ -200,7 +211,7 @@ export function createShortcutRailMotion(host, motionEnabled) {
     },
     dispose() {
       blur();
-      host.removeEventListener('pointerenter', enter);
+      host.removeEventListener('pointerover', over);
       host.removeEventListener('pointerleave', leave);
       window.removeEventListener('blur', blur);
       clearShifts();

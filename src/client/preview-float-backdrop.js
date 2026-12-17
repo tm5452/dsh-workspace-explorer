@@ -79,7 +79,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   let rightGap = 0;
 
   function inFloat(target) {
-    return target instanceof Element && target.closest(visibleFloat);
+    return target instanceof Element && target.closest(visibleFloat + ', [data-dwe-float-menu]');
   }
 
   function inTitlebar(target) {

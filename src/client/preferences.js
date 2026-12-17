@@ -10,6 +10,8 @@ export const tabScopes = {
   session: '按会话切换',
 };
 
+export const fileGutterRange = { min: 0, max: 48, defaultValue: 24 };
+
 export const buttonDisplays = {
   expanded: '常态展开',
   auto: '自动折叠',
@@ -36,25 +38,25 @@ export const bottomPreviewModes = {
   open: '保持打开', closed: '保持关闭', click: '点击文件时打开',
 };
 
-const browseFileOpenSettings = {
-  conversationFileView: 'split', fileDoubleClick: 'native', bottomPreviewMode: 'click',
+const defaultFileOpenSettings = {
+  conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'click',
 };
 
 export const fileOpenPresets = [
   {
+    label: '默认',
+    description: '适合大多数工作和文件内容都在dsh中完成的用户。',
+    settings: defaultFileOpenSettings,
+  },
+  {
     label: '浏览后细看',
-    description: '点会话文件定位到目录，双击列表文件用默认应用打开。',
-    settings: browseFileOpenSettings,
+    description: '适合大多数文件内容不需要在dsh里查看的用户。',
+    settings: { conversationFileView: 'split', fileDoubleClick: 'native', bottomPreviewMode: 'click' },
   },
   {
     label: '会话旁阅读',
     description: '点会话文件或双击列表文件，都在右侧栏阅读。',
     settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'open' },
-  },
-  {
-    label: '窗口阅读',
-    description: '点会话文件或双击列表文件，都用小窗打开。',
-    settings: { conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'closed' },
   },
   {
     label: '全屏阅读',
@@ -92,18 +94,21 @@ const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none'
 
 function normalize(value) {
   const previewFloatPercent = Number(value?.previewFloatPercent);
+  const fileGutter = value?.fileGutter;
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
-    conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : 'split',
+    conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : defaultFileOpenSettings.conversationFileView,
     previewFloatPercent: Number.isInteger(previewFloatPercent) && previewFloatPercent >= 10 && previewFloatPercent <= 100
       ? previewFloatPercent : previewFloatBlurPercent,
     fileDoubleClick: Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick)
-      ? value.fileDoubleClick : browseFileOpenSettings.fileDoubleClick,
+      ? value.fileDoubleClick : defaultFileOpenSettings.fileDoubleClick,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
     motionEnabled: value?.motionEnabled !== false,
     initialSidebarPercent: Number.isInteger(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 30,
-    bottomPreviewMode: Object.hasOwn(bottomPreviewModes, value?.bottomPreviewMode) ? value.bottomPreviewMode : 'click',
+    fileGutter: Number.isInteger(fileGutter) && fileGutter >= fileGutterRange.min && fileGutter <= fileGutterRange.max
+      ? fileGutter : fileGutterRange.defaultValue,
+    bottomPreviewMode: Object.hasOwn(bottomPreviewModes, value?.bottomPreviewMode) ? value.bottomPreviewMode : defaultFileOpenSettings.bottomPreviewMode,
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
     favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
     workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',
