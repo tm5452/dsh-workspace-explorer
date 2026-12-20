@@ -1,0 +1,182 @@
+name: 发布到 npm
+run-name: ${{ inputs.dry_run && '演练' || '发布' }} · ${{ inputs.version }} → ${{ inputs.channel }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: GitHub Release 版本号（例如 2.0.0-beta.11 或 1.4.3）
+        required: true
+        type: string
+      channel:
+        description: npm 发布渠道
+        required: true
+        type: choice
+        default: beta
+        options:
+          - beta
+          - latest
+      dry_run:
+        description: 仅演练（检查安装包并运行测试，不会发布）
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-workspace-explorer-npm
+  cancel-in-progress: false
+
+env:
+  PACKAGE: dsh-workspace-explorer
+  CHANNEL: ${{ inputs.channel }}
+  REGISTRY: https://registry.npmjs.org
+
+jobs:
+  check:
+    name: 检查版本、重建、测试和验证附件
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      digest: ${{ steps.release.outputs.digest }}
+    steps:
+      - name: 检查发布分支、渠道和 GitHub Release
+        id: release
+        env:
+          REQUESTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == tm5452/dsh-workspace-explorer && "$GITHUB_REF" == refs/heads/main ]] ||
+            { echo '::error::请从原仓库的 main 分支运行此工作流。'; exit 1; }
+          version="${REQUESTED#v}"
+          number='(0|[1-9][0-9]*)'
+          base="$number\.$number\.$number"
+          if [[ "$CHANNEL" == beta && "$version" =~ ^${base}-beta\.${number}(\.${number})*$ ]]; then
+            prerelease=true
+          elif [[ "$CHANNEL" == latest && "$version" =~ ^${base}$ ]]; then
+            prerelease=false
+          else
+            echo '::error::版本号与渠道不符。测试版选 beta，正式版选 latest。'
+            exit 1
+          fi
+          asset="$PACKAGE-$version.tgz"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" > "$RUNNER_TEMP/release.json"
+          digest=$(jq -er --arg file "$asset" --arg tag "v$version" --argjson pre "$prerelease" '
+            select(.tag_name == $tag and .draft == false and .prerelease == $pre)
+            | .assets[] | select(.name == $file and .state == "uploaded") | .digest
+          ' "$RUNNER_TEMP/release.json") ||
+            { echo "::error::请检查 Release 的预发行标记和附件 $asset"; exit 1; }
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::缺少有效的附件摘要。'; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest#sha256:}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/tags/v${{ steps.release.outputs.version }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: 核对源码、安装包内容和 npm 现有版本
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          DIGEST: ${{ steps.release.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset="$PACKAGE-$VERSION.tgz"
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$asset" -o "$RUNNER_TEMP/$asset"
+          echo "$DIGEST  $RUNNER_TEMP/$asset" | sha256sum -c -
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --dry-run --json > "$RUNNER_TEMP/pack.json"
+          python3 - <<'PY'
+          import json, os, pathlib, tarfile, urllib.request
+          env = os.environ
+          pkg, version, channel = env["PACKAGE"], env["VERSION"], env["CHANNEL"]
+          tmp = pathlib.Path(env["RUNNER_TEMP"])
+          def check(ok, message):
+              if not ok:
+                  raise SystemExit("::error::" + message)
+          manifest = json.loads(pathlib.Path("package.json").read_bytes())
+          check(manifest["name"] == pkg and manifest["version"] == version, "标签源码中的包名或版本号不符。")
+          check(manifest["repository"]["url"] == "git+https://github.com/" + env["GITHUB_REPOSITORY"] + ".git", "仓库地址不符。")
+          expected = {item["path"] for item in json.loads((tmp / "pack.json").read_bytes())[0]["files"]}
+          seen = set()
+          with tarfile.open(tmp / f"{pkg}-{version}.tgz", "r:gz") as archive:
+              for member in archive:
+                  if member.isdir():
+                      continue
+                  path = member.name.removeprefix("package/")
+                  check(member.isfile() and member.name == "package/" + path and path in expected and path not in seen, f"额外或异常文件 {path}")
+                  check(archive.extractfile(member).read() == pathlib.Path(path).read_bytes(), f"附件与标签源码不同 {path}")
+                  seen.add(path)
+          check(seen == expected, "安装包缺少文件。")
+          with urllib.request.urlopen(env["REGISTRY"] + "/" + pkg, timeout=30) as response:
+              metadata = json.load(response)
+          check(version not in metadata["versions"], "该版本已存在，请勿重复发布。")
+          print(f"已核对 {len(seen)} 个文件。{channel} 当前为 {metadata['dist-tags'].get(channel)}，目标为 {version}")
+          PY
+
+      - name: 重新构建并运行测试
+        run: |
+          npm run build
+          git diff --exit-code -- lib/client.js
+          npm test
+
+      - name: 预演 npm 发布
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          npm publish "$RUNNER_TEMP/$PACKAGE-$VERSION.tgz" --tag "$CHANNEL" --registry="$REGISTRY/" --ignore-scripts --dry-run
+          echo "已验证 $PACKAGE@$VERSION → $CHANNEL，本步骤未上传。" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: 发布 GitHub 原始附件并核验 npm
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIGEST: ${{ needs.check.outputs.digest }}
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: 通过 npm 可信发布上传已验证的安装包
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset="$PACKAGE-$VERSION.tgz"
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$asset" -o "$asset"
+          echo "$DIGEST  $asset" | sha256sum -c -
+          npm publish "./$asset" --tag "$CHANNEL" --registry="$REGISTRY/" --ignore-scripts --access public
+
+      - name: 等待注册表同步并校验下载文件
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            if curl -fsSL --max-time 10 "$REGISTRY/$PACKAGE/$CHANNEL" -o "$RUNNER_TEMP/meta.json" &&
+              jq -e --arg v "$VERSION" '.version == $v' "$RUNNER_TEMP/meta.json" >/dev/null &&
+              curl -fsSL --max-time 30 "$REGISTRY/$PACKAGE/-/$PACKAGE-$VERSION.tgz" -o "$RUNNER_TEMP/check.tgz"; then
+              echo "$DIGEST  $RUNNER_TEMP/check.tgz" | sha256sum -c -
+              echo "已发布并验证 [$PACKAGE@$VERSION](https://www.npmjs.com/package/$PACKAGE/v/$VERSION) · $CHANNEL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "等待 npm 同步，已查询 $attempt 次"
+            sleep 15
+          done
+          echo '::error::npm 已接收发布请求，尚未确认同步。请先检查 npm 版本页面，不要直接重复发布。'
+          exit 1
