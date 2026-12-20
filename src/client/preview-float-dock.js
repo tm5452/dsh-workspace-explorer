@@ -1,7 +1,7 @@
 import { animatePreviewBounds } from '../ui/preview-shortcut-release.js';
 import { createPreviewShortcutMotion } from './preview-shortcut-motion.js';
 import { installPreviewFloatBackdrop } from './preview-float-backdrop.js';
-import { translatePreviewFloat } from './preview-float-size.js';
+import { translatePreviewFloat, visibleFloatRect } from './preview-float-size.js';
 
 const motionAttribute = 'data-dwe-float-motion';
 const sidebarMotionAttribute = 'data-dwe-float-sidebar-moving';
@@ -13,10 +13,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   const fileOpenings = new Map();
   const listeners = new Set();
   let releaseShortcut;
-  let scheduleBackdrop;
-  let resumeBackdrop;
-  let forceBackdrop;
-  let setBackdropSidebar;
+  let backdrop;
   let windowRevision = 0;
   let order = Date.now();
   const playFullMotion = () => motionEnabled() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -91,6 +88,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     element.toggleAttribute('data-dwe-float-maximized', Boolean(maximized));
     element.toggleAttribute('data-dwe-float-minimized', dockOrder !== undefined);
     element.inert = dockOrder !== undefined;
+    if (maximized || element.inert) backdrop?.hide(entry);
   }
 
   function cancelMotion(window) {
@@ -137,7 +135,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     window.entry.window = state;
     apply(window);
     persist(window.entry);
-    scheduleBackdrop?.();
+    backdrop?.schedule();
   }
 
   function canMinimize(window) {
@@ -172,7 +170,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     }
 
     function interact(event) {
-      if (canInteract(event)) resumeBackdrop?.();
+      if (canInteract(event)) backdrop?.resume();
     }
 
     function press(event) {
@@ -185,7 +183,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         }
       }
       focus(entry);
-      resumeBackdrop?.();
+      backdrop?.resume();
     }
 
     function bindInput(target, options) {
@@ -218,7 +216,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       const frame = document.activeElement;
       if (!frame?.matches('.dwe-html-preview') || !element.contains(frame)) return;
       focus(entry);
-      resumeBackdrop?.();
+      backdrop?.resume();
     }), options);
 
     return () => {
@@ -234,21 +232,16 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     },
     getWindowSnapshot: () => windowRevision,
     installBackdrop(readSurface) {
-      const backdrop = installPreviewFloatBackdrop(windows, readSurface);
-      scheduleBackdrop = backdrop.schedule;
-      resumeBackdrop = backdrop.resume;
-      forceBackdrop = backdrop.showFor;
-      setBackdropSidebar = backdrop.updateSidebar;
+      backdrop = installPreviewFloatBackdrop(windows, readSurface);
       return () => {
-        scheduleBackdrop = undefined;
-        resumeBackdrop = undefined;
-        forceBackdrop = undefined;
-        setBackdropSidebar = undefined;
         backdrop.dispose();
+        backdrop = undefined;
       };
     },
-    refreshBackdrop() { scheduleBackdrop?.(); },
-    updateBackdropSidebar(rightGap, fullscreenPanel, conversation) { setBackdropSidebar?.(rightGap, fullscreenPanel, conversation); },
+    refreshBackdrop() { backdrop?.schedule(); },
+    fitBackdrop(entry) { backdrop?.fit(entry); },
+    showBackdrop(entry) { backdrop?.showFor(entry); },
+    updateBackdropSidebar(rightGap, fullscreenPanel, conversation) { backdrop?.updateSidebar(rightGap, fullscreenPanel, conversation); },
     rebaseForSidebar(sessionId, layout, viewport, from, to, move) {
       let moved = false;
       for (const window of windows.values()) {
@@ -260,7 +253,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         const previous = window.sidebarShift;
         const paneX = previous?.paneId === pane.id && previous.x === pane.rect.x && previous.width === pane.rect.width
           ? previous.unclampedX : pane.rect.x;
-        const rect = translatePreviewFloat({ ...pane.rect, x: paneX }, viewport, from, to);
+        const rect = translatePreviewFloat({ ...visibleFloatRect(pane.rect, viewport), x: paneX }, viewport, from, to);
         const changed = rect.x !== pane.rect.x || rect.y !== pane.rect.y;
         const wasSliding = window.sidebarSlideTimer !== undefined;
         const slide = changed && allowSidebarSlide(window);
@@ -275,7 +268,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         window.sidebarShift = { paneId: pane.id, x: rect.x, width: rect.width, unclampedX: paneX + to.x - from.x };
         moved ||= changed;
       }
-      if (moved) scheduleBackdrop?.();
+      if (moved) backdrop?.schedule();
       return moved;
     },
     animateFileOpen,
@@ -283,7 +276,6 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     fileOpenUnmounted(entry, element) {
       if (fileOpenings.get(entry)?.element === element) cancelFileOpen(entry);
     },
-    showBackdrop(entry) { forceBackdrop?.(entry); },
     startShortcutRelease(start) {
       cancelShortcutRelease();
       const current = {};
@@ -366,7 +358,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       element.setAttribute('data-dwe-file-preview-float', '');
       const disconnectInput = connectInput(window);
       setState(window, { ...entry.window, shortcutOrder });
-      if (!element.inert && !entry.window?.maximized) resumeBackdrop?.();
+      if (!element.inert && !entry.window?.maximized) backdrop?.resume();
       publish();
       return () => {
         disconnectInput();
@@ -374,7 +366,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         cancelMotion(window);
         delete entry.floatControls;
         windows.delete(entry);
-        scheduleBackdrop?.();
+        backdrop?.schedule();
         for (const name of ['data-dwe-file-preview-float', 'data-dwe-float-minimized', 'data-dwe-float-maximized']) {
           element.removeAttribute(name);
         }
@@ -405,7 +397,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (window) {
         cancelMotion(window);
         apply(window);
-        scheduleBackdrop?.();
+        backdrop?.schedule();
         publish();
       }
     },
@@ -433,7 +425,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     restore(entry, state, { animate: playMotion = true, positionProvided = false } = {}) {
       const window = windows.get(entry);
       if (!window) return;
-      resumeBackdrop?.();
+      backdrop?.resume();
       if (entry.window?.dockOrder === undefined) {
         focus(entry);
         return;

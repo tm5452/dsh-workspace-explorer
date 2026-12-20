@@ -3,7 +3,7 @@ body {
   --dwe-panel-inset: 10px;
   --dwe-ui-radius: 8px;
   --dwe-tool-size: 28px;
-  --dwe-fullscreen-rail: calc(var(--dwe-tool-size) + 24px);
+  --dwe-fullscreen-rail: calc(var(--dwe-tool-size) + 28px);
   --dwe-tool-background: #fff;
   --dwe-backdrop-rgb: 255 255 255;
   --dwe-tool-hover: #e1e3e8;
@@ -510,7 +510,7 @@ body:has(.dwe-sidebar-header-controls:not([hidden]) > [data-dwe-sidebar-toggle-p
 }
 .dwe-sidebar-header-controls {
   position: fixed; z-index: calc(var(--dsh-dockkit-float-layer, 60) - 1);
-  top: var(--dwe-shortcut-top, 8px); right: var(--dwe-shortcut-right, 8px); width: var(--dwe-tool-size);
+  top: var(--dwe-shortcut-top, 8px); right: var(--dwe-shortcut-right, 10px); width: var(--dwe-tool-size);
   display: flex; flex-direction: column; align-items: center; gap: 3px;
 }
 .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before,
@@ -555,7 +555,7 @@ body[data-ds-dark-theme] :is(.dwe-sidebar-header-controls, .dwe-preview-float-ba
     transition: opacity 220ms ease-out, visibility 0s var(--dwe-shortcut-backdrop-hide-delay, 220ms);
   }
 }
-.dwe-sidebar-header-controls[data-dwe-shortcuts-detached] { top: calc(var(--dwe-window-content-top, 0px) + 8px); right: 8px; }
+.dwe-sidebar-header-controls[data-dwe-shortcuts-detached] { top: calc(var(--dwe-window-content-top, 0px) + 8px); right: 10px; }
 [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open] {
   box-sizing: border-box; padding-left: var(--dwe-fullscreen-rail);
 }
@@ -623,11 +623,21 @@ nav[class$="_frame"]:has(> div > div[class$="_marks"]) > [role="tooltip"] {
   border: 1px solid var(--dwe-line); border-radius: var(--dwe-ui-radius);
   background: var(--dwe-floating-tool-background);
   backdrop-filter: blur(var(--dwe-floating-tool-blur));
-  box-shadow: var(--dwe-floating-tool-shadow); color: #64696E; cursor: pointer;
+  color: #64696E; cursor: pointer;
+}
+.dwe-sidebar-header-controls:has(> .dwe-preview-float-dock[data-dwe-shortcut-labels-open],
+  > .dwe-preview-float-dock > [data-dwe-shortcut-keyboard-focus]):not(:has(> .dwe-preview-float-dock > [data-dwe-float-dragging])) {
+  --dwe-expanded-rail-shadow: var(--dwe-floating-tool-shadow);
+}
+.dwe-sidebar-header-controls :is(.dwe-float-dock-button, .dwe-float-dock-more, .dwe-extension-button),
+.dwe-sidebar-header-controls > button { box-shadow: var(--dwe-expanded-rail-shadow, none); }
+:is(.dwe-sidebar-header-controls > button, .dwe-sidebar-header-controls .dwe-extension-button,
+  .dwe-sidebar-header-controls .dwe-float-dock-more):is(:hover, :focus-visible) {
+  box-shadow: var(--dwe-floating-tool-shadow);
 }
 .dwe-sidebar-header-controls > button[hidden] { display: none; }
 [data-dwe-split-pane-strip] > :is([data-dockkit-split-control], [data-dockkit-split-button]) { display: none; }
-.dwe-merge-sidebar-pane { -webkit-app-region: no-drag; }
+.dwe-merge-sidebar-pane { -webkit-app-region: no-drag; box-shadow: var(--dwe-floating-tool-shadow); }
 .dwe-sidebar-header-controls[data-dwe-rail-split] > [data-dwe-split-proxy] {
   position: absolute; inset-inline-start: 0; inset-block-start: calc(var(--dwe-tool-size) + 3px);
   opacity: 0; pointer-events: none;
@@ -721,6 +731,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is([data-dwe-file-preview-fl
   --dwe-float-label-gap: 6px;
   --dwe-float-label-close-width: 26px;
   --dwe-float-slot-hover-scale: 1.1;
+  --dwe-shortcut-zoom-duration: 160ms;
   --dwe-float-shortcut-surface: var(--dwe-file-shortcut-background);
   width: var(--dwe-tool-size); height: var(--dwe-tool-size); position: relative;
 }
@@ -739,6 +750,9 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is([data-dwe-file-preview-fl
 .dwe-preview-float-dock:not([data-dwe-shortcut-hover-handoff]) > .dwe-float-dock-slot:not([data-dwe-float-dragging], [data-dwe-shortcut-row-ghost]):hover,
 .dwe-float-dock-slot:not([data-dwe-float-dragging]):is([data-dwe-shortcut-keyboard-focus], [data-dwe-shortcut-motion-hover]) {
   --dwe-float-label-scale: var(--dwe-float-slot-hover-scale);
+  --dwe-tile-opacity: 1;
+  --dwe-tile-delay: 50ms;
+  --dwe-tile-scale: 1;
   --dwe-float-label-actions-size: var(--dwe-float-label-close-width);
   --dwe-float-label-close-visibility: visible;
   z-index: 1;
@@ -814,6 +828,35 @@ body[data-ds-dark-theme] .dwe-shortcut-progress > span { background: rgb(255 75 
   --dwe-float-label-interactive: var(--dwe-float-label-close-visibility, hidden);
   opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(0); transition-delay: 0s;
 }
+.dwe-shortcut-thumbnail {
+  position: absolute; display: grid; align-items: center; justify-items: start;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  left: calc(100% + 9px); top: 0; width: var(--dwe-tile-width, 160px); height: var(--dwe-tile-height, 108px);
+  pointer-events: none; user-select: none; opacity: 0; scale: .92; transform-origin: left center;
+}
+[data-dwe-hide-thumbnails] .dwe-shortcut-thumbnail { display: none; }
+[data-dwe-shortcuts-fullscreen] .dwe-shortcut-thumbnail {
+  left: auto; right: calc(100% + 9px); justify-items: end; transform-origin: right center;
+}
+.dwe-shortcut-tile {
+  display: block; position: relative; overflow: hidden; border-radius: var(--dwe-ui-radius);
+  background: var(--dwe-file-shortcut-background); box-shadow: var(--dwe-floating-tool-shadow);
+}
+.dwe-shortcut-tile::after {
+  content: ''; position: absolute; inset: 0; border: 1px solid var(--dwe-file-shortcut-border);
+  border-radius: inherit;
+}
+.dwe-shortcut-tile img { display: block; max-width: var(--dwe-tile-width, 160px); max-height: var(--dwe-tile-height, 108px); }
+.dwe-shortcut-video-mark {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  position: absolute; left: 6px; bottom: 6px; background: rgb(0 0 0 / 48%); color: white;
+}
+.dwe-preview-float-dock:is([data-dwe-shortcut-labels-open], :has(> [data-dwe-shortcut-keyboard-focus])):not(:has(> [data-dwe-float-dragging]))
+  > .dwe-float-dock-slot:not([data-dwe-shortcut-row-ghost]) > .dwe-float-dock-button:not([data-dwe-shortcut-flight-target])
+  ~ .dwe-shortcut-thumbnail[data-placed]:has(img[data-ready]) {
+  opacity: var(--dwe-tile-opacity, 0); scale: var(--dwe-tile-scale, .92);
+  transition-delay: var(--dwe-tile-delay, 0s);
+}
 .dwe-float-dock-outline {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   color: var(--dwe-file-shortcut-current-marker);
@@ -844,18 +887,24 @@ body[data-ds-dark-theme] .dwe-shortcut-progress > span { background: rgb(255 75 
 .dwe-float-dock-slot[data-dwe-float-insert="before"]::after { top: -2px; }
 .dwe-float-dock-slot[data-dwe-float-insert="after"]::after { bottom: -2px; }
 @media (prefers-reduced-motion: no-preference) {
-  .dwe-float-dock-button { transition: background-color 100ms ease-out, transform 160ms ease-out; }
+  .dwe-float-dock-button { transition: background-color 100ms ease-out, transform 160ms ease-out, box-shadow 160ms ease-out; }
+  :root:not([data-dwe-motion-off]) :is(.dwe-sidebar-header-controls > button, .dwe-sidebar-header-controls .dwe-extension-button) {
+    transition: opacity 150ms ease-out, box-shadow 160ms ease-out;
+  }
   .dwe-float-dock-outline { transition: color 100ms ease-out, stroke-width 100ms ease-out; }
+  .dwe-shortcut-thumbnail {
+    transition: opacity var(--dwe-shortcut-zoom-duration) ease-out, scale var(--dwe-shortcut-zoom-duration) ease-out;
+  }
   .dwe-float-dock-label {
-    transition: transform 360ms cubic-bezier(.25, .7, .35, 1), scale 160ms ease-out, background-color 100ms ease-out,
+    transition: transform 360ms cubic-bezier(.25, .7, .35, 1), scale var(--dwe-shortcut-zoom-duration) ease-out, background-color 100ms ease-out,
       opacity 280ms ease-out, visibility 0s 280ms;
   }
   .dwe-float-dock-label-actions { transition: inline-size 180ms ease-in-out; }
-  .dwe-float-dock-more { transition: opacity 150ms ease-out; }
+  .dwe-float-dock-more { transition: opacity 150ms ease-out, box-shadow 160ms ease-out; }
 }
 :root[data-dwe-motion-off] .dwe-float-dock-slot { --dwe-float-slot-hover-scale: 1; }
 :root[data-dwe-motion-off] :is(.dwe-float-dock-button, .dwe-float-dock-outline, .dwe-float-dock-label,
-  .dwe-float-dock-label-actions, .dwe-float-dock-more),
+  .dwe-float-dock-label-actions, .dwe-float-dock-more, .dwe-shortcut-thumbnail),
 :root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before,
 :root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::after {
   transition: none;
@@ -1388,6 +1437,12 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 [data-dwe-preview-window-title] > svg { flex: none; }
 [data-dwe-preview-window-title] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-dwe-file-preview-float] [data-dockkit-float-dock] { display: none !important; }
+/* Only ordinary previews mirror DockKit's titlebar clearance at the bottom. */
+[data-dwe-file-preview-float]:not([data-dwe-float-maximized]) {
+  --dwe-float-gap: var(--dsh-dockkit-float-top, 0px);
+  --dwe-native-height: var(--dwe-live-float-height, var(--dsh-dockkit-float-height, 100dvh));
+  max-height: max(1px, min(var(--dwe-native-height) - var(--dwe-float-gap), 100dvh - 2 * var(--dwe-float-gap)));
+}
 [data-dwe-file-preview-float][data-dwe-float-maximized] {
   position: fixed !important; inset: var(--dwe-window-content-top, 0px) 0 0 !important;
   width: auto !important; height: auto !important; max-width: none; max-height: none;

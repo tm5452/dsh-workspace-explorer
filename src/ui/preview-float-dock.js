@@ -1,3 +1,6 @@
+import { thumbnailType } from '../thumbnail-types.js';
+import { Thumbnail } from './thumbnail.js';
+import { previewActions } from './preview-actions.js';
 import { audioType } from '../audio-types.js';
 import { mediaIcon } from './media-controls.js';
 import {
@@ -28,10 +31,10 @@ export function PreviewWindowButtons({
 }) {
   const closeGlyph = 'dsw-icon-close-outline-regular';
   const modes = [
-    ['preview-open-sidebar', '侧栏打开', dockFile],
-    ['preview-open-window', '小窗打开', openFloat],
-    ['float-maximize', '最大化预览', maximize],
-  ];
+    [previewActions.sidebar, dockFile],
+    [previewActions.float, openFloat],
+    [previewActions.fullscreen, maximize],
+  ].map(([[label, glyph], run]) => [glyph, label, run]);
   const [menu, setMenu] = useState(null);
   const secondary = modes.filter(action => action[2]);
   if (returnInline || locateNew) secondary.push(['file-folder', '在新标签中定位', locateNew ?? (() => returnInline(true))]);
@@ -140,6 +143,7 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
   const attach = useCallback(node => dock.setShortcutSlot(entry, node), [dock, entry]);
   const { file, root } = entry.stack.tabs[0];
   const mime = audioType(file.name);
+  const media = thumbnailType(file.name);
   const previewMode = floating && entry.window?.maximized ? 'maximized' : windowMode ? 'window' : 'sidebar';
   const mode = { maximized: '全屏', window: '小窗', sidebar: '侧栏' }[previewMode];
   const flightState = useSyncExternalStore(dock.subscribe, () => dock.shortcutFlightState(entry));
@@ -365,7 +369,8 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
     h('span', { className: 'dwe-float-dock-label-actions' }, h('button', {
       type: 'button', className: 'dwe-float-dock-label-close', title: '关闭', 'aria-label': '关闭 ' + label,
       onClick: event => close(entry, event),
-    }, icon('close', 14)))));
+    }, icon('close', 14)))),
+  media && h(Thumbnail, { key: file.absolute + ':' + file.size, path: file.absolute, root, active: true, shortcut: true }));
 }
 
 function plusIcon() {

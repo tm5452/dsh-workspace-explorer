@@ -177,11 +177,20 @@ function decodeTextWindow(data, labels, offset, eof) {
   throw new BrowseError('此文件没有可用的文本编码');
 }
 
-async function scanDrives() {
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+export async function scanWindowsDrives(run = execute) {
+  const powershell = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const command = "[System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -in 'Fixed','Removable','CDRom','Ram' } | ForEach-Object { $_.Name }";
-  const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
-    windowsHide: true, timeout: 5000, maxBuffer: 8192,
+  // Windows PowerShell can take more than five seconds to start on a busy machine.
+  const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+    windowsHide: true, timeout: 15_000, maxBuffer: 8192,
+  }).catch(error => {
+    if (error.killed && error.signal === 'SIGTERM') {
+      throw new BrowseError('获取本机盘符超时（15 秒），请重试', 503);
+    }
+    if (error.code === 'ENOENT' || error.code === 'EACCES' || error.code === 'EPERM') {
+      throw new BrowseError('无法启动 Windows PowerShell，请检查安装和执行权限', 503);
+    }
+    throw new BrowseError('无法获取本机盘符，请检查 Windows PowerShell 是否可用', 503);
   });
   return stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^[a-z]:\\$/i.test(line)).sort();
 }
@@ -194,12 +203,10 @@ function createDiskAccess() {
   let macClipboard;
   async function drives(force = false) {
     if (!force && cachedDrives && Date.now() < expires) return cachedDrives;
-    scanning ??= scanDrives().then(result => {
+    scanning ??= scanWindowsDrives().then(result => {
       cachedDrives = result;
       expires = Date.now() + driveCacheMs;
       return result;
-    }).catch(() => {
-      throw new BrowseError('无法获取本机盘符，请检查 Windows PowerShell 是否可用', 503);
     }).finally(() => { scanning = undefined; });
     return scanning;
   }
@@ -979,6 +986,18 @@ export function registerDesktopFiles(ctx) {
         const workspace = root === undefined || usesTicket ? undefined : await disks.scope(root, signal);
         if (operation === 'list') return json(await disks.list(input, signal, workspace, limit));
         if (operation === 'locate') return json(await disks.locate(input, signal, workspace));
+        if (operation === 'locate-attachment') {
+          if (typeof input?.attachmentId !== 'string' || !input.attachmentId ||
+              typeof input.name !== 'string' || !input.name || /[\\/\0]/.test(input.name) ||
+              !Number.isSafeInteger(input.bytes) || input.bytes < 0) throw new BrowseError('附件信息无效');
+          const stored = ctx.get?.('attachments')?.fileHostPath?.(input);
+          if (!stored) throw new BrowseError('此附件没有可用的本地文件', 404);
+          const file = await disks.locate(stored, signal, workspace);
+          if (file.type !== 'file' || file.name !== input.name || file.size !== input.bytes) {
+            throw new BrowseError('本地文件与上传附件不匹配', 409);
+          }
+          return json({ path: file.path });
+        }
         if (operation === 'open-batch') {
           if (!windows) throw new BrowseError('仅 Windows 支持启动批处理文件', 400);
           await write(async () => {

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, placePreviewFloat } from '../src/client/preview-float-size.js';
+import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, visibleFloatRect, dockKitFloatRect, placePreviewFloat } from '../src/client/preview-float-size.js';
 const viewport = { width: 1400, height: 900, top: 44 };
 test('side-button baseline keeps 40% and accounts for the 44px media header', () => {
   assert.equal(previewFloatBlurPercent, 40);
   for (const aspect of [16/9, 9/16, 1/50, 50]) {
     const { width, height } = previewFloatSize(viewport, 40, aspect);
-    assert.ok(width <= viewport.width && height <= viewport.height - viewport.top);
+    assert.ok(width <= viewport.width && height <= viewport.height - 2 * viewport.top);
     assert.ok(Math.abs(width / (height - 44) - aspect) < 1e-8);
     assert.ok(width * height <= viewport.width * viewport.height * 0.4 + 0.001);
   }
@@ -18,4 +18,27 @@ test('non-media float fits viewport and centers in remaining area', () => {
   const position = placePreviewFloat(size, viewport, { x: -10, y: -20 });
   assert.equal(position.x, 0);
   assert.equal(position.y, 44);
+});
+
+test('both edges of a normal float reserve the host titlebar inset, including tall media', () => {
+  for (const aspect of [undefined, 0.2, 0.7]) {
+    const size = previewFloatSize(viewport, 100, aspect);
+    assert.equal(size.height, 812);
+    assert.equal(placePreviewFloat(size, viewport, { x: 500, y: 800 }).y, 44);
+  }
+  assert.deepEqual(placePreviewFloat({ x: 25, y: 600, width: 420, height: 350 }, viewport),
+    { x: 25, y: 506, width: 420, height: 350 });
+});
+
+test('DockKit owns the spring and sees the bottom gap, while the rendered box excludes it', () => {
+  const visible = { x: 12, y: 456, width: 420, height: 400 };
+  const native = dockKitFloatRect(visible, viewport);
+  assert.equal(native.y + native.height, viewport.height);
+  assert.deepEqual(visibleFloatRect(native, viewport), visible);
+  // Live coordinates may overshoot either edge. Keep them intact.
+  for (const y of [-15, 520]) {
+    const live = visibleFloatRect({ ...native, y }, viewport);
+    assert.deepEqual(live, { ...visible, y });
+  }
+  assert.deepEqual(dockKitFloatRect(visible, { ...viewport, top: 0 }), visible);
 });

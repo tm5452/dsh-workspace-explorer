@@ -1,0 +1,202 @@
+import { previewActions } from '../ui/preview-actions.js';
+import { disks } from '../ui/workspace.js';
+import { openSystemFile } from '../ui/file-commands.js';
+import { fileManagerLabel } from '../ui/platform.js';
+import { icon } from '../ui/interface-icon.js';
+import { localPath } from '../ui/navigation.js';
+import { changedFileButton } from './conversation-drop.js';
+
+const kind = 'dsh-workspace-explorer.conversation-file';
+const actions = [
+  ...Object.entries(previewActions).map(([id, action]) => [id, ...action]),
+  ['locate', '定位文件位置', 'dock-to-sidebar'],
+  ['reveal', '在' + fileManagerLabel + '中显示', 'reveal'],
+  ['system', '用默认应用打开', 'external'],
+  ['path', '复制路径', 'path'],
+];
+
+// Resolve the original target separately so Save As still uses the host's
+// file source, name, dialog and permissions. Never synthesize a download.
+async function nativeFileActions(menus, target, signal, current) {
+  const original = menus.resolve(target);
+  // The registry disposes the selected occurrence immediately BEFORE run().
+  // Keep its native callbacks alive until that synchronous dispatch finishes.
+  signal.addEventListener('abort', () => queueMicrotask(() => original.dispose()), { once: true });
+  await original.ready;
+  if (signal.aborted) return [];
+  return original.source.getSnapshot()
+    .filter(item => item.id.startsWith('file-actions.'))
+    .map(item => ({
+      ...item,
+      run: () => { if (current(target.value.sessionId)) original.select(item.id); },
+    }));
+}
+
+export async function runConversationAction(action, { sessionId, path, line }, menus, {
+  current, statFile, locate, openLocal, openPreviewTab, openPreviewFloat, findPreviewFile, pin,
+}) {
+  const metadata = await statFile(sessionId, path);
+  if (!current(sessionId)) return;
+  const absolute = metadata?.absolute ?? localPath(path);
+  if (action === 'path' && absolute) {
+    await navigator.clipboard.writeText(absolute);
+    window.dispatchEvent(new Event('dwe-clipboard-change'));
+    menus.notify('已复制路径', true);
+    return;
+  }
+  if (!absolute) throw new Error('无法定位此文件');
+  if (action === 'system') return openSystemFile(absolute, undefined, openLocal);
+  if (action === 'reveal') {
+    const found = await disks.locate(absolute);
+    if (current(sessionId)) await openLocal(found.path, 'reveal');
+    return;
+  }
+  let file = metadata;
+  if (!file) {
+    const found = await disks.locate(absolute);
+    if (!current(sessionId)) return;
+    if (found.type !== 'file') throw new Error('请选择普通文件');
+    file = { absolute: found.path, name: found.name, size: found.size };
+  }
+  file = { ...file, line };
+  if (action === 'locate') {
+    if (!locate(file)) throw new Error('无法定位此文件');
+    return;
+  }
+  if (action === 'shortcut') {
+    const existing = findPreviewFile(sessionId, file);
+    if (existing) {
+      if (existing.unpinned) pin(existing);
+      return;
+    }
+  }
+  const opened = action === 'sidebar' ? openPreviewTab(file, null, undefined, sessionId)
+    : openPreviewFloat(sessionId, { file, maximized: action === 'fullscreen',
+      minimized: action === 'shortcut' });
+  if (!opened) throw new Error(action === 'shortcut' ? '无法添加到侧列快捷键' : '无法打开文件预览');
+}
+
+// A durable upload is a file card, not a link. Match its position in this
+// exact message, including repeated names. Never infer a disk path from text.
+export function uploadedFile(scope, card, sessionId) {
+  const key = card.closest('[data-chat-node-key]')?.dataset.chatNodeKey;
+  if (!key) return;
+  const binding = scope.get?.('sessions')?.binding?.(sessionId);
+  if (!binding) return;
+  const chat = scope.get('uiConversation')?.binding(binding)?.target('chat')?.getSnapshot();
+  const content = chat?.nodes?.source(key)?.getSnapshot()?.data?.content;
+  if (!Array.isArray(content)) return;
+  const files = content.filter(block => block?.type === 'file' && block.attachment);
+  const cards = Array.from(card.parentElement.querySelectorAll(':scope > span[title]'));
+  if (files.length !== cards.length) return;
+  const ref = files[cards.indexOf(card)]?.attachment;
+  if (ref?.attachmentId && ref.name === card.title) return ref;
+}
+
+export function installConversationFileMenu(scope, handlers) {
+  const { current, changedPath } = handlers;
+  const menus = scope.contextMenus;
+  if (!menus?.open || !menus.register || !menus.resolve) return;
+  const open = menus.open;
+  const lifetime = new AbortController();
+  const options = { capture: true, signal: lifetime.signal };
+  let origin;
+  let pending;
+  function cancelLookup() {
+    pending?.abort();
+    pending = undefined;
+  }
+
+  async function openUpload(ref, card, sessionId, point) {
+    const controller = pending = new AbortController();
+    const active = () => !controller.signal.aborted && card.isConnected && inConversation(card, sessionId);
+    try {
+      const { path } = await disks.locateAttachment(ref, controller.signal);
+      if (active() && uploadedFile(scope, card, sessionId)?.attachmentId === ref.attachmentId) {
+        open.call(menus, { kind, value: { kind: 'file', value: { path, sessionId } } }, point);
+      }
+    } catch (error) {
+      if (active()) menus.notify(error?.message || '无法定位上传文件');
+    } finally {
+      if (pending === controller) pending = undefined;
+    }
+  }
+
+  function inConversation(element, sessionId) {
+    const content = element?.closest?.('[data-conversation-content]');
+    return content && content.dataset.conversationSession === sessionId && current(sessionId);
+  }
+
+  // DSH resolves mentions, attachment links, tool output and delivery cards to
+  // session paths itself. Redirect only file targets raised inside this chat.
+  function route(target, point, ...rest) {
+    const value = target?.value;
+    if ((target?.kind === 'file' || target?.kind === 'image') && typeof value?.path === 'string'
+        && value.path && inConversation(origin ?? document.activeElement, value.sessionId)) {
+      return open.call(this, { kind, value: target }, point, ...rest);
+    }
+    return open.call(this, target, point, ...rest);
+  }
+
+  function capture(event) {
+    if (event.type === 'contextmenu' || event.key === 'Escape') cancelLookup();
+    if (event.defaultPrevented || (event.type === 'keydown' && (event.repeat || event.isComposing
+        || event.ctrlKey || event.altKey || event.metaKey
+        || !(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)))) return;
+    const element = event.target;
+    origin = element;
+    queueMicrotask(() => { if (origin === element) origin = undefined; });
+    // Quote buttons and the changes list have a click handler but no file target.
+    const card = element.closest?.('[data-message-attachments] > span[title]');
+    const trigger = card ?? element.closest?.('button[data-dwe-quote-path], ' + changedFileButton);
+    if (!trigger || trigger.disabled) return;
+    const sessionId = trigger.closest('[data-conversation-content]')?.dataset.conversationSession;
+    if (!sessionId || !inConversation(trigger, sessionId)) return;
+    const ref = card && uploadedFile(scope, card, sessionId);
+    const path = !card && localPath(trigger.dataset.dweQuotePath ?? changedPath(trigger));
+    if (!ref && !path) return;
+    cancelLookup();
+    event.preventDefault();
+    event.stopPropagation();
+    if (!card) trigger.focus({ preventScroll: true });
+    const rect = trigger.getBoundingClientRect();
+    const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: rect.left, y: rect.bottom };
+    if (ref) return void openUpload(ref, card, sessionId, point);
+    menus.open({ kind: 'file', value: { path, sessionId } }, point);
+  }
+
+  const removeIcons = scope.slots.inject('contextMenu.icon', function* () {
+    for (const [id, , glyph] of actions) {
+      yield scope.slots.register({ name: 'contextMenu.icon', key: kind + '.' + id }, () => icon(glyph, 14));
+    }
+  });
+  const removeActions = menus.register({
+    id: kind, target: kind, order: 100,
+    resolve: target => actions.map(([id, label]) => ({
+      id, label, icon: { key: kind + '.' + id }, separatorBefore: id === 'locate',
+      failureLabel: '文件操作失败',
+      run: async () => {
+        if (!current(target.value.sessionId)) return;
+        try { await runConversationAction(id, target.value, menus, handlers); }
+        catch (error) { menus.notify(error?.message || '文件操作失败'); }
+      },
+    })),
+  });
+  const removeNative = menus.register({
+    id: kind + '.native', target: kind, order: 200,
+    resolve: (target, signal) => nativeFileActions(menus, target, signal, current),
+  });
+  menus.open = route;
+  document.addEventListener('pointerdown', cancelLookup, options);
+  document.addEventListener('contextmenu', capture, options);
+  document.addEventListener('keydown', capture, options);
+  return () => {
+    cancelLookup();
+    lifetime.abort();
+    if (menus.open === route) menus.open = open;
+    if (menus.active?.getSnapshot()?.kind === kind) menus.close();
+    removeNative();
+    removeActions();
+    removeIcons?.();
+  };
+}

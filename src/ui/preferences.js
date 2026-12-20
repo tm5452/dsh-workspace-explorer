@@ -109,7 +109,7 @@ export function ExplorerPreferences({ preferences }) {
         setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
         setting('previewFloatPercent', '小窗打开大小', state.previewFloatPercent, undefined,
           { range: { min: 10, max: 100 },
-            description: '按 DSH 窗口面积计算。可见小窗合计覆盖超过 ' + previewFloatBlurPercent + '% 时，背景会模糊。' }))),
+            description: '按 DSH 窗口面积计算。可见小窗合计覆盖超过 ' + previewFloatBlurPercent + '% 时，背景会模糊。直接点击会话文件打开小窗，或小窗打开时占满可用宽度或高度，也会触发模糊。点击背景取消或手动调整大小后，恢复按面积判断。' }))),
     h('details', { className: 'dwe-advanced' },
       h('summary', null, '右键手势'),
       h('div', { className: 'dwe-preference-rows' },

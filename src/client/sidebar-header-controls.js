@@ -60,6 +60,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
   const group = document.createElement('div');
   group.className = 'dwe-sidebar-header-controls';
   group.setAttribute('data-dwe-shortcuts-detached', '');
+  group.setAttribute('data-dwe-hide-thumbnails', '');
   let sources = [];
   let frame = 0;
   let activePanel;
@@ -181,10 +182,10 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       const bounds = anchor.getBoundingClientRect();
       const toolSize = Number.parseFloat(getComputedStyle(group).getPropertyValue('--dwe-tool-size')) || 28;
       const top = bounds.top + (bounds.height - toolSize) / 2;
-      const right = document.documentElement.clientWidth - bounds.right;
+      const right = document.documentElement.clientWidth - bounds.right + 2;
       group.style.setProperty('--dwe-shortcut-top', top + 'px');
       group.style.setProperty('--dwe-shortcut-right', right + 'px');
-      group.style.setProperty('--dwe-shortcut-available-width', Math.max(toolSize, bounds.right - 8) + 'px');
+      group.style.setProperty('--dwe-shortcut-available-width', Math.max(toolSize, bounds.right - 10) + 'px');
     }
     const previous = railReturnBounds;
     railReturnBounds = undefined;
@@ -292,6 +293,9 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const sidebarColumn = panel?.closest('[data-rightbar-col]');
     const conversation = sidebarColumn?.previousElementSibling;
     const panelOpen = sidebar.isExpanded() && panel?.hasAttribute('data-sidebar-right-open');
+    // The fullscreen rail sits just inside the panel's left edge. When
+    // the left sidebar collapses, there is no longer room on that side.
+    group.toggleAttribute('data-dwe-hide-thumbnails', !expanded || (fullscreen && railBounds.left < 72));
     const previewFullscreen = panelOpen && panel.dataset.sidebarRightPanel === 'fullscreen';
     const push = Boolean(panelOpen && !previewFullscreen);
     const sidebarLeft = push ? (sidebarColumn ?? panel).getBoundingClientRect().left : undefined;

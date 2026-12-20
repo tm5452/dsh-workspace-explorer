@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { registerDesktopFiles } from '../src/host/files.js';
+import { registerDesktopFiles, scanWindowsDrives } from '../src/host/files.js';
 import { emptySelection, selectEntries, selectOne, pruneSelection, pasteDestination, distinctName,
   executablePath, affectedSearch } from '../src/ui/file-commands.js';
 import { createPreferences, matchingFileOpenPreset, fileOpenPresets } from '../src/client/preferences.js';
@@ -47,6 +47,30 @@ test('settings keep legacy actions and correctly map each preset', () => {
     assert.equal(prefs.get().previewFloatPercent, 55);
   }
 });
+test('a slow Windows PowerShell start still returns only valid drive roots', async () => {
+  const roots = await scanWindowsDrives(async (exe, args, options) => {
+    assert.ok(exe.endsWith('\\WindowsPowerShell\\v1.0\\powershell.exe'));
+    assert.ok(options.windowsHide);
+    assert.ok(args.includes('-NonInteractive'));
+    assert.match(args.at(-1), /'Fixed','Removable','CDRom','Ram'/);
+    if (options.timeout < 5300) throw Object.assign(new Error(), { killed: true, signal: 'SIGTERM' });
+    return { stdout: 'D:\\\r\nC:\\\r\nC:\\folder\r\n\\\\host\\share\r\n' };
+  });
+  assert.deepEqual(roots, ['C:\\', 'D:\\']);
+});
+
+test('Windows scan failures distinguish timeouts from launch errors without granting drive access', async () => {
+  for (const [info, message] of [
+    [{ killed: true, signal: 'SIGTERM' }, /超时/],
+    [{ code: 'ENOENT' }, /无法启动/],
+    [{ code: 'EACCES' }, /无法启动/],
+    [{ code: 1 }, /无法获取本机盘符/],
+  ]) {
+    await assert.rejects(scanWindowsDrives(async () => { throw Object.assign(new Error(), info); }),
+      { status: 503, message });
+  }
+});
+
 test('desktop route creates only requested folders and checks boundaries, collisions and search metadata', async t => {
   const base = resolve(tmpdir());
   const root = await mkdtemp(join(base,'dwe-beta-check-'));
@@ -55,7 +79,9 @@ test('desktop route creates only requested folders and checks boundaries, collis
     if (dirname(resolve(root)) === base && root.startsWith(join(base, 'dwe-beta-check-'))) await rm(root, {recursive:true,force:true});
   });
   const routes = new Map();
-  registerDesktopFiles({connection:{fetch:{register: route => routes.set(route.path,route)}}});
+  const attachments = { fileHostPath: ref => ref.attachmentId === 'known' ? join(root,'demo.md') : undefined };
+  registerDesktopFiles({ get: name => name === 'attachments' ? attachments : undefined,
+    connection:{fetch:{register: route => routes.set(route.path,route)}} });
   const endpoint='/api/dsh.workspaceExplorer';
   async function request(operation, path, extra={}) {
     const response = await routes.get(endpoint).fetch(new Request('http://localhost'+endpoint,{
@@ -75,6 +101,14 @@ test('desktop route creates only requested folders and checks boundaries, collis
   assert.deepEqual(await readdir(root), ['草稿 01']);
   await writeFile(join(root,'demo.md'),'123');
   await writeFile(join(first.data.path,'demo.md'),'12345');
+  const ref = { attachmentId: 'known', name: 'demo.md', bytes: 3 };
+  const locate = (changes, options) => request('locate-attachment', { ...ref, ...changes }, options);
+  assert.deepEqual((await locate()).data, { path: join(root,'demo.md') });
+  assert.equal((await locate({ bytes: 7 })).code, 409);
+  assert.equal((await locate({ name: 'other.md' })).code, 409);
+  assert.equal((await locate({ attachmentId: 'absent' })).code, 404);
+  assert.equal((await locate({ name: '../demo.md' })).code, 400);
+  assert.equal((await locate({}, { workspace: first.data.path })).code, 403);
   const search = await request('search',root,{query:'demo'});
   assert.deepEqual(search.data.matches.map(m=>m.size).sort(), [3,5]);
   assert.equal((await request('list',root,{limit:4000})).data.entries.length,2);

@@ -1,7 +1,7 @@
 import { HiddenPreviewTabs } from '../ui/preview-pin.js';
 import { PreviewFloatControls, PreviewFloatDock } from '../ui/preview-float-dock.js';
 import { createPreviewFloatDock } from './preview-float-dock.js';
-import { placePreviewFloat, previewFloatCenter, previewFloatSize, translatePreviewFloat } from './preview-float-size.js';
+import { dockKitFloatRect, visibleFloatRect, watchFloatHeight, placePreviewFloat, previewFloatViewport, previewFloatCenter, previewFloatSize, translatePreviewFloat } from './preview-float-size.js';
 import { Preview, PreviewBoundary } from '../ui/preview.js';
 import { removeStackPreviews } from '../ui/preview-stack.js';
 import { loadSidebarLayout, saveSidebarLayout, savedBrowserState } from './sidebar-layout-state.js';
@@ -42,6 +42,7 @@ import { icon } from '../ui/interface-icon.js';
 import { installExtensionEffects } from '../extensions/registry.js';
 import { createNativeFileOpener } from './native-file-open.js';
 
+import { installConversationFileMenu } from './conversation-file-menu.js';
 import { changedFileButton, installConversationDrop } from './conversation-drop.js';
 
 const id = 'dsh-workspace-explorer';
@@ -820,7 +821,7 @@ function apply(ctx) {
           entry.preferredPaneId = layout.nodes[layout.rootId]?.kind === 'split' ? pane.id : undefined;
           if (pane.activeTabId === entry.tabId && pane.tabs.length === 1) hideSidebarPreview(pane);
           const rect = point && previewFloatPlacement(undefined, point, true, activeFloatItem(entry)?.surface?.mediaAspect);
-          actions?.floatTab?.(sessionId, entry.tabId, rect);
+          actions?.floatTab?.(sessionId, entry.tabId, rect && dockKitFloatRect(rect, previewFloatViewport()));
         } else {
           const target = targetPane ?? [entry.preferredPaneId, layout.activePaneId]
             .map(id => layout.nodes[id]).find(node => node?.host === 'dock')
@@ -884,14 +885,15 @@ function apply(ctx) {
       const aspect = item.surface?.mediaAspect;
       if (!aspect) return;
       initialFloatFits.delete(entry);
-      const size = previewFloatSize(previewFloatViewport(), request.percent, aspect);
-      const { x, y, width, height } = pane.rect;
+      const viewport = previewFloatViewport();
+      const size = previewFloatSize(viewport, request.percent, aspect);
+      const { x, y, width, height } = visibleFloatRect(pane.rect, viewport);
       const point = request.point && x === request.rect.x && y === request.rect.y
         ? request.point : { x: x + width / 2, y: y + height / 2 };
-      const rect = previewFloatPlacement(size, point);
+      const rect = placePreviewFloat(size, viewport, point);
       if (rect.width === width && rect.height === height && rect.x === x && rect.y === y) return;
-      sidebar.actionsFor?.(entry.sessionId)?.resizeFloat?.(entry.sessionId, pane.id, rect);
-      floatDock.refreshBackdrop();
+      sidebar.actionsFor?.(entry.sessionId)?.resizeFloat?.(entry.sessionId, pane.id, dockKitFloatRect(rect, viewport));
+      floatDock.fitBackdrop(entry);
       scheduleLayoutSave();
     }
 
@@ -904,14 +906,6 @@ function apply(ctx) {
       initialFloatFits.set(entry, { paneId: pane.id, itemId: item.id, absolute: item.file.absolute,
         rect: pane.rect, point: point ?? defaultPreviewFloatCenter(), percent: preferences.get().previewFloatPercent });
       fitInitialPreviewFloat(entry);
-    }
-
-    function previewFloatViewport() {
-      const root = document.documentElement;
-      const windows = root.hasAttribute('data-windows-titlebar');
-      const titlebar = windows && !root.hasAttribute('data-fullscreen')
-        ? (Number.parseFloat(getComputedStyle(root).getPropertyValue('--dsh-windows-titlebar-height')) || 36) : 0;
-      return { width: root.clientWidth, height: root.clientHeight, top: windows ? titlebar + 20 : 0 };
     }
 
     function defaultPreviewFloatCenter(viewport = previewFloatViewport()) {
@@ -960,7 +954,7 @@ function apply(ctx) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || pane.id !== saved.paneId || !pane.rect) return false;
       const viewport = previewFloatViewport();
-      const rect = translatePreviewFloat(pane.rect, viewport, saved.center, defaultPreviewFloatCenter(viewport));
+      const rect = translatePreviewFloat(visibleFloatRect(pane.rect, viewport), viewport, saved.center, defaultPreviewFloatCenter(viewport));
       if (rect.x === pane.rect.x && rect.y === pane.rect.y) return false;
       const actions = sidebar.actionsFor?.(entry.sessionId);
       if (!actions?.moveFloat) return false;
@@ -969,23 +963,24 @@ function apply(ctx) {
       return true;
     }
 
-    function previewFloatPlacement(rect, point, initial = false, aspect) {
-      const viewport = previewFloatViewport();
-      const size = initial ? previewFloatSize(viewport, preferences.get().previewFloatPercent, aspect) : rect;
+    function previewFloatPlacement(rect, point, initial = false, aspect, viewport = previewFloatViewport()) {
+      const size = initial ? previewFloatSize(viewport, preferences.get().previewFloatPercent, aspect) : visibleFloatRect(rect, viewport);
       return placePreviewFloat(size, viewport, point ?? (initial ? defaultPreviewFloatCenter(viewport) : undefined));
     }
 
     function positionPreviewFloat(entry, point, initial = false) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || !pane.rect) return;
-      const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry)?.surface?.mediaAspect);
+      const viewport = previewFloatViewport();
+      const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry)?.surface?.mediaAspect, viewport);
       placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter().x });
       const actions = sidebar.actionsFor?.(entry.sessionId);
-      if (initial) actions?.resizeFloat?.(entry.sessionId, pane.id, rect);
+      if (initial) actions?.resizeFloat?.(entry.sessionId, pane.id, dockKitFloatRect(rect, viewport));
       else if (rect.x !== pane.rect.x || rect.y !== pane.rect.y) {
         actions?.moveFloat?.(entry.sessionId, pane.id, rect.x, rect.y);
       } else return;
-      floatDock.refreshBackdrop();
+      if (initial) floatDock.fitBackdrop(entry);
+      else floatDock.refreshBackdrop();
     }
 
     function openSmallPreview(entry, point) {
@@ -1205,7 +1200,7 @@ function apply(ctx) {
     }
 
     function openPreviewFloat(sessionId, {
-      file, root, maximized = false, fromInline, minimized = false, paneId, shortcutSource, point, fromConversation,
+      file, root, maximized = false, fromInline, minimized = false, paneId, shortcutSource, point, fromConversationClick,
     } = {}) {
       if (!sessionId || sessionId !== presentedSession || sidebar.mounted.getSnapshot() !== sessionId) return false;
       const target = file && normalizePreviewFile(file, root);
@@ -1215,7 +1210,7 @@ function apply(ctx) {
       const finish = (opened, entry) => {
         if (opened) {
           clearInlineMedia(owners);
-          if (fromConversation) floatDock.showBackdrop(entry);
+          if (fromConversationClick) floatDock.showBackdrop(entry);
         }
         return opened;
       };
@@ -1337,7 +1332,7 @@ function apply(ctx) {
       return bindings.get(tabId) ?? activeView ?? viewList[0];
     }
 
-    function revealInExplorer(file, origin) {
+    function revealInExplorer(file, origin, locateOnly = false) {
       const sessionId = sidebar.mounted.getSnapshot();
       if (!sessionId) return false;
       const existing = viewList.includes(origin) ? origin : currentExplorer();
@@ -1348,7 +1343,9 @@ function apply(ctx) {
       }
       const target = tab ? existing : openFolderTab(parentOf(file.absolute));
       if (!target) return false;
-      revealFile(target, file, file.line);
+      if (!locateOnly) revealFile(target, file, file.line);
+      else if (target.fileActions) target.fileActions.locate(file.absolute, file.name);
+      else target.pendingLocation = file;
       return true;
     }
 
@@ -1405,7 +1402,7 @@ function apply(ctx) {
         case 'full': return openPreviewTab(file, null, undefined, sessionId);
         case 'maximized': return openPreviewFloat(sessionId, { file, maximized: true });
         case 'window': {
-          return openPreviewFloat(sessionId, { file, fromConversation: true });
+          return openPreviewFloat(sessionId, { file, fromConversationClick: true });
         }
         default: return revealInExplorer(file);
       }
@@ -1463,6 +1460,7 @@ function apply(ctx) {
           if (event.target.closest?.('[data-dockkit-float-resize]')) initialFloatFits.delete(entry);
         }
         let disconnectFloat;
+        let disconnectBounds;
         let controls;
         function blockMaximizedDrag(event) {
           if (float.hasAttribute('data-dwe-float-maximized')
@@ -1480,6 +1478,14 @@ function apply(ctx) {
           float.addEventListener('pointerdown', cancelFitOnResize, true);
           if (entry.needsOpen) entry.window = { ...entry.window, dockOrder: entry.window?.dockOrder ?? Date.now() };
           disconnectFloat = floatDock.connect(entry, float);
+          disconnectBounds = watchFloatHeight(float, previewFloatViewport, height => {
+            const pane = previewPaneFor(entry);
+            if (pane?.host !== 'float' || pane.id !== panel.id || !pane.rect || pane.rect.height >= height
+                || sessionId !== sidebar.mounted.getSnapshot()) return;
+            sidebar.actionsFor?.(sessionId)?.resizeFloat?.(sessionId, pane.id, { ...pane.rect, height });
+            floatDock.refreshBackdrop();
+            scheduleLayoutSave();
+          });
           fitInitialPreviewFloat(entry);
         }
         if (!target.floating) sidebarWidth?.initialize();
@@ -1488,6 +1494,7 @@ function apply(ctx) {
         capturePresentation(sessionId);
         return () => {
           floatDock.fileOpenUnmounted(entry, float ?? entry.host);
+          disconnectBounds?.();
           disconnectFloat?.();
           header?.removeEventListener('pointerdown', blockMaximizedDrag);
           windowClose?.removeEventListener('click', markClosed, true);
@@ -1747,6 +1754,26 @@ function apply(ctx) {
       else showConversationFile(preview, sessionId);
     }
 
+    function currentConversation(sessionId) {
+      return Boolean(sessionId && sessionId === presentedSession && sessionId === sidebar.mounted.getSnapshot());
+    }
+
+    function changedFilePath(button) {
+      const card = button.closest('[data-changed-files]');
+      const description = document.getElementById(button.getAttribute('aria-describedby'));
+      const sessionId = card?.closest('[data-conversation-content]')?.dataset.conversationSession;
+      if (sessionId !== sidebar.mounted.getSnapshot() || !card?.contains(description)) return;
+      return localPath(description.textContent);
+    }
+
+    scope.inject(['contextMenus'], menuScope => {
+      menuScope.effect(() => installConversationFileMenu(menuScope, {
+        current: currentConversation, changedPath: changedFilePath, statFile, openLocal,
+        locate: file => revealInExplorer(file, undefined, true),
+        openPreviewTab, openPreviewFloat, findPreviewFile, pin: entry => previews.setPinned(entry, true),
+      }));
+    });
+
     function installFileOpener() {
       const openResource = sidebar.openResource;
       let fileClick;
@@ -1780,11 +1807,8 @@ function apply(ctx) {
         openFile(request);
       }
       function changedFileRequest(button) {
-        const card = button.closest('[data-changed-files]');
-        const description = document.getElementById(button.getAttribute('aria-describedby'));
-        const sessionId = card?.closest('[data-conversation-content]')?.dataset.conversationSession;
-        if (sessionId !== sidebar.mounted.getSnapshot() || !card?.contains(description)) return;
-        const absolute = localPath(description.textContent);
+        const sessionId = sidebar.mounted.getSnapshot();
+        const absolute = changedFilePath(button);
         if (absolute) return fileRequest(resourceAddress(absolute, sessionId));
       }
       function clickChangedFile(event) {

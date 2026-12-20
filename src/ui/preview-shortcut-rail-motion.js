@@ -54,6 +54,32 @@ function expandedBounds(slot, rect, fullscreen) {
   };
 }
 
+// Keep the tile opposite the label, without shifting the label or close hit.
+export function thumbnailPlacement(rect, fullscreen, width, height, top) {
+  const margin = 8;
+  const gap = 9;
+  const room = (fullscreen ? rect.left : width - rect.right) - gap - margin;
+  const tileHeight = Math.min(108, height - top - 2 * margin);
+  if (room < 64 || tileHeight < 40) return;
+  const center = (rect.top + rect.bottom) / 2;
+  const y = Math.max(top + margin, Math.min(center - tileHeight / 2, height - margin - tileHeight));
+  return { width: Math.min(160, room), height: tileHeight, y: y - rect.top };
+}
+
+function positionThumbnail(slot) {
+  const tile = slot?.querySelector?.('.dwe-shortcut-thumbnail');
+  if (!tile) return;
+  const fullscreen = Boolean(slot.closest('[data-dwe-shortcuts-fullscreen]'));
+  const top = parseFloat(getComputedStyle(slot).getPropertyValue('--dwe-window-content-top')) || 0;
+  const placement = !slot.closest('[data-dwe-hide-thumbnails]') &&
+    thumbnailPlacement(slot.getBoundingClientRect(), fullscreen, innerWidth, innerHeight, top);
+  tile.toggleAttribute('data-placed', Boolean(placement));
+  if (!placement) return;
+  tile.style.top = placement.y + 'px';
+  tile.style.setProperty('--dwe-tile-width', placement.width + 'px');
+  tile.style.setProperty('--dwe-tile-height', placement.height + 'px');
+}
+
 export function createShortcutRailMotion(host, motionEnabled) {
   let delay;
   let heldPoint;
@@ -62,6 +88,10 @@ export function createShortcutRailMotion(host, motionEnabled) {
   let hit;
   const exits = new Set();
   const shifts = new Map();
+
+  function placeActive() {
+    positionThumbnail(host.querySelector(':scope > [data-dwe-float-dock-slot]:is(:hover, [data-dwe-shortcut-keyboard-focus], [data-dwe-shortcut-motion-hover])'));
+  }
 
   function showLabels() {
     delay = undefined;
@@ -80,8 +110,11 @@ export function createShortcutRailMotion(host, motionEnabled) {
   function over(event) {
     const target = event.target;
     if (target.closest('.dwe-float-dock-more')) { blur(); return; }
-    if (target.closest('[data-dwe-float-dock-slot]')?.parentElement === host) enter(event);
-    else if (target === host && !heldPoint && delay != null) leave();
+    const slot = target.closest('[data-dwe-float-dock-slot]');
+    if (slot?.parentElement === host) {
+      if (!slot.contains?.(event.relatedTarget)) positionThumbnail(slot);
+      enter(event);
+    } else if (target === host && !heldPoint && delay != null) leave();
   }
 
   function leave() {
@@ -131,6 +164,7 @@ export function createShortcutRailMotion(host, motionEnabled) {
     const bounds = expandedBounds(slot, rect, Boolean(host.closest('[data-dwe-shortcuts-fullscreen]')));
     if (x < bounds.left || x >= bounds.right) return;
     highlighted = slot;
+    positionThumbnail(slot);
     slot.setAttribute('data-dwe-shortcut-motion-hover', '');
     const { left, top, width, height } = bounds.close;
     if (x < left || x >= left + width || y < top || y >= top + height) return;
@@ -144,10 +178,15 @@ export function createShortcutRailMotion(host, motionEnabled) {
     host.append(hit);
   }
 
+  function focus(event) {
+    positionThumbnail(event.target.closest('[data-dwe-float-dock-slot]'));
+  }
+  host.addEventListener('focusin', focus);
+  window.addEventListener('resize', placeActive);
   host.addEventListener('pointerover', over);
   host.addEventListener('pointerleave', leave);
   window.addEventListener('blur', blur);
-  if (host.querySelector(':scope > [data-dwe-float-dock-slot]:hover')) enter();
+  if (host.querySelector(':scope > [data-dwe-float-dock-slot]:hover')) { placeActive(); enter(); }
   return {
     hold(event) {
       if (!motionEnabled || !event?.detail || !host.hasAttribute('data-dwe-shortcut-labels-open')) return;
@@ -211,6 +250,8 @@ export function createShortcutRailMotion(host, motionEnabled) {
     },
     dispose() {
       blur();
+      host.removeEventListener('focusin', focus);
+      window.removeEventListener('resize', placeActive);
       host.removeEventListener('pointerover', over);
       host.removeEventListener('pointerleave', leave);
       window.removeEventListener('blur', blur);

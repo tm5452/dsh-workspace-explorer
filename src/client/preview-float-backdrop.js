@@ -1,3 +1,5 @@
+import { previewFloatViewport, visibleFloatRect } from './preview-float-size.js';
+
 // The settings and initial window size use the nominal 40%. Allow a
 // one-point margin for fitted bounds, titlebar insets and pixel rounding.
 const coverageThresholdPercent = 39;
@@ -16,19 +18,20 @@ const backgroundEvents = [
 ];
 
 export function exceedsPreviewFloatCoverage({ width, height, top }, rects) {
-  if (width <= 0 || top >= height) return false;
+  const availableHeight = height - 2 * top;
+  if (width <= 0 || availableHeight <= 0) return false;
 
   // Area-based sizing can leave a result a few floating-point units above the boundary.
-  const threshold = (width * height * coverageThresholdPercent / 100) * (1 + 8 * Number.EPSILON);
+  const threshold = (width * availableHeight * coverageThresholdPercent / 100) * (1 + 8 * Number.EPSILON);
   const rectangles = [];
   let total = 0;
   for (const rect of rects) {
     // Match DockKit's settled viewport bounds even if a saved window was larger than the current screen.
     const windowWidth = Math.min(rect.width, width);
-    const windowHeight = Math.min(rect.height, height - top);
+    const windowHeight = Math.min(rect.height, availableHeight);
     if (windowWidth <= 0 || windowHeight <= 0) continue;
     const left = Math.max(0, Math.min(rect.x, width - windowWidth));
-    const upper = Math.max(top, Math.min(rect.y, height - windowHeight));
+    const upper = Math.max(top, Math.min(rect.y, height - top - windowHeight));
     const area = windowWidth * windowHeight;
     if (area > threshold) return true;
     total += area;
@@ -56,6 +59,14 @@ export function exceedsPreviewFloatCoverage({ width, height, top }, rects) {
   return false;
 }
 
+// DockKit clamps the settled box to the viewport. An axis that fills its
+// usable span touches both edges, even if its saved position was off screen.
+export function spansPreviewAxis({ width, height, top }, rect) {
+  const available = height - 2 * top;
+  return width > 0 && available > 0 && rect.width > 0 && rect.height > 0
+    && (rect.width >= width - 0.5 || rect.height >= available - 0.5);
+}
+
 export function installPreviewFloatBackdrop(windows, readSurface) {
   const layer = document.createElement('div');
   layer.className = 'dwe-preview-float-backdrop';
@@ -70,6 +81,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   let frame = 0;
   let resizeTimer;
   let dismissed = false;
+  let openings = new Map();
   let forcedEntry;
   let activeSession;
   let shield;
@@ -157,6 +169,10 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
       && ['Enter', ' ', 'Escape'].includes(event.key);
     if ((event.type === 'click' && event.button === 0) || activate) {
       forcedEntry = undefined;
+      for (const opening of openings.values()) {
+        opening.edge = false;
+        opening.areaOnly = true;
+      }
       dismissed = true;
       setVisible(false);
     }
@@ -173,12 +189,15 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
     const { sessionId, layout } = readSurface();
     if (sessionId !== activeSession) {
       activeSession = sessionId;
+      openings.clear();
       dismissed = false;
     }
     if (forcedEntry && (forcedEntry.sessionId !== sessionId || forcedEntry.window?.dockOrder !== undefined
         || forcedEntry.window?.maximized
         || !layout?.floats?.some(id => layout.nodes[id]?.tabs.includes(forcedEntry.tabId)))) forcedEntry = undefined;
     const rects = [];
+    const next = new Map();
+    let viewport;
     let forcedVisible = false;
     if (layout) {
       for (const { entry, element } of windows.values()) {
@@ -188,27 +207,33 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
             || element.closest('[hidden], [aria-hidden="true"]')) continue;
         const pane = layout.nodes[target.paneId];
         if (pane?.host === 'float' && pane.rect) {
-          rects.push(pane.rect);
-          if (entry === forcedEntry) forcedVisible = true;
+          viewport ??= previewFloatViewport();
+          const rect = visibleFloatRect(pane.rect, viewport);
+          rects.push(rect);
+          const opening = openings.get(entry);
+          const { width, height } = pane.rect;
+          const sizeChanged = opening && (opening.width !== width || opening.height !== height);
+          // Media can acquire its real aspect ratio after the first paint.
+          // Only an explicit resize ends the exception. Moving never does.
+          const resized = sizeChanged && !opening.refit;
+          if (resized && entry === forcedEntry) forcedEntry = undefined;
+          const areaOnly = Boolean(opening?.areaOnly || resized);
+          const edge = !areaOnly && (!opening || opening.refit
+            ? spansPreviewAxis(viewport, rect) : opening.edge);
+          next.set(entry, { width, height, edge, areaOnly });
+          if (!opening) dismissed = false;
+          if (edge || entry === forcedEntry) forcedVisible = true;
         }
       }
     }
+    openings = next;
     if (!rects.length) dismissed = false;
-    let active = false;
-    if (forcedVisible) active = true;
-    else if (rects.length && !dismissed) {
-      const windowsTitlebar = root.hasAttribute('data-windows-titlebar');
-      const titlebar = windowsTitlebar && !root.hasAttribute('data-fullscreen')
-        ? (Number.parseFloat(getComputedStyle(root).getPropertyValue('--dsh-windows-titlebar-height')) || 36) : 0;
-      active = exceedsPreviewFloatCoverage({
-        width: root.clientWidth, height: root.clientHeight, top: windowsTitlebar ? titlebar + 20 : 0,
-      }, rects);
-    }
+    const active = !dismissed && rects.length > 0 && (forcedVisible || exceedsPreviewFloatCoverage(viewport, rects));
     setVisible(active);
   }
 
   function schedule() {
-    if (!frame && (windows.size || dismissed || shield || forcedEntry)) frame = requestAnimationFrame(sync);
+    if (!frame && (windows.size || dismissed || shield || openings.size || forcedEntry)) frame = requestAnimationFrame(sync);
   }
 
   function afterDrag(event) {
@@ -231,6 +256,16 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   schedule();
   return {
     schedule,
+    fit(entry) {
+      const opening = openings.get(entry);
+      if (opening) opening.refit = true;
+      schedule();
+    },
+    hide(entry) {
+      // A minimize and restore can happen before the next animation frame.
+      openings.delete(entry);
+      if (entry === forcedEntry) forcedEntry = undefined;
+    },
     resume,
     updateSidebar,
     showFor(entry) {

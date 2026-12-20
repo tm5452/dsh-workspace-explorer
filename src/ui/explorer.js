@@ -1,3 +1,4 @@
+import { previewActions } from './preview-actions.js';
 import { isOfficeSheet } from '../document-types.js';
 import { readPreviewRow, positionPreviewRow, watchPreviewRow, retainPreviewClick } from './preview-row-position.js';
 import { emptySelection, selectOne, selectEntries, pruneSelection, pasteDestination, affectedSearch, openSystemFile } from './file-commands.js';
@@ -457,7 +458,8 @@ export function Explorer({
   const shortcutStatus = useSyncExternalStore(subscribePreviewShortcuts,
     () => sessionId && activePreview ? previewShortcutStatus(activePreview.file) : undefined);
   const shortcutAdded = shortcutStatus === 'pinned';
-  const shortcutLabel = shortcutAdded ? '取消固定' : '固定到侧列';
+  const [pinLabel, pinGlyph] = previewActions.shortcut;
+  const shortcutLabel = shortcutAdded ? '取消固定' : pinLabel;
   // Hidden tabs temporarily lose their session (and thus shortcutStatus).
   // Never allocate a background player for an unbound media placeholder.
   const mediaElsewhere = activePreview && !activePreview.surface && isPlaybackFile(activePreview.file.name)
@@ -1509,7 +1511,7 @@ export function Explorer({
             h('button', {
               type: 'button', title: shortcutLabel, 'aria-label': shortcutLabel, 'aria-pressed': shortcutAdded,
               'data-dwe-float-action': 'preview-add-shortcut', onClick: () => openPreviewAs('minimized'),
-            }, icon(shortcutAdded ? 'preview-shortcut-added' : 'preview-add-shortcut', 16)))),
+            }, icon(shortcutAdded ? 'preview-shortcut-added' : pinGlyph, 16)))),
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
           h(PreviewWindowButtons, {
             closeLabel: '关闭当前预览',

@@ -232,3 +232,15 @@ test('More cancels pending and open file labels without needing to leave the rai
     motion.dispose();
   }
 });
+
+test('shortcut thumbnails fit opposite the file label and never wrap around a screen edge', async () => {
+  const { thumbnailPlacement } = await import('../src/ui/preview-shortcut-rail-motion.js');
+  const row = { left: 720, right: 748, top: 80, bottom: 108 };
+  const fit = (rect, fullscreen = false) => thumbnailPlacement({ ...row, ...rect }, fullscreen, 1000, 800, 36);
+  assert.deepEqual(fit({}), { width: 160, height: 108, y: -36 });
+  assert.equal(fit({ right: 990 }), undefined);
+  assert.equal(fit({ left: 14 }, true), undefined);
+  assert.equal(fit({ left: 117 }, true).width, 100);
+  assert.equal(fit({ top: 762, bottom: 790 }).y + 762 + 108, 792);
+  assert.equal(fit({ top: 206, bottom: 234 }).y + 206 + 54, 220);
+});

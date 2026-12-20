@@ -4,14 +4,25 @@ import { mediaIcon } from './media-controls.js';
 
 const { createElement: h, useEffect, useRef, useState } = react;
 const pending = new Set();
+const shortcuts = new Set();
 let running = 0;
+let warming = false;
 
+// Visible shortcuts warm a single small still at a time, behind the file grid.
+// Hover never starts a decoder or waits for a new seek.
 function startNext() {
-  while (running < 3 && pending.size) {
-    const next = pending.values().next().value;
-    pending.delete(next);
+  while (running < 3) {
+    const queue = pending.size ? pending : shortcuts;
+    if (!queue.size || (queue === shortcuts && warming)) return;
+    const next = queue.values().next().value;
+    queue.delete(next);
+    if (queue === shortcuts) warming = true;
     running++;
-    void next().finally(() => { running--; startNext(); });
+    void next().finally(() => {
+      if (queue === shortcuts) warming = false;
+      running--;
+      startNext();
+    });
   }
 }
 
@@ -67,7 +78,7 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
   }
 }
 
-export function Thumbnail({ path, active, fallback, root }) {
+export function Thumbnail({ path, active, fallback, root, shortcut = false }) {
   const slot = useRef(null);
   const [result, setResult] = useState(null);
   const type = thumbnailType(path);
@@ -75,11 +86,12 @@ export function Thumbnail({ path, active, fallback, root }) {
   useEffect(() => {
     const element = slot.current;
     if (!element || !active || !type || image) return;
+    const queue = shortcut ? shortcuts : pending;
     let job;
     let failed = false;
     function cancel() {
       if (!job) return;
-      pending.delete(job.run);
+      queue.delete(job.run);
       job.controller.abort();
       job = undefined;
     }
@@ -97,14 +109,21 @@ export function Thumbnail({ path, active, fallback, root }) {
         }
       };
       job = { controller, run };
-      pending.add(run);
+      queue.add(run);
       startNext();
     }, { root: element.closest('.dwe-list'), rootMargin: '72px 0px' });
+    // A closed sidebar removes the tile from layout, so it does not start
+    // decoding hidden shortcuts. An already decoded still survives reopening.
     observer.observe(element);
     return () => { observer.disconnect(); cancel(); };
-  }, [active, path, type, image, root]);
+  }, [active, path, type, image, root, shortcut]);
 
   const video = type?.startsWith('video/');
+  if (shortcut) return h('span', { ref: slot, className: 'dwe-shortcut-thumbnail', 'aria-hidden': true },
+    image && h('span', { className: 'dwe-shortcut-tile' },
+      h('img', { src: image, alt: '', draggable: false, decoding: 'async',
+        onLoad: event => event.currentTarget.setAttribute('data-ready', '') }),
+      video && h('span', { className: 'dwe-shortcut-video-mark' }, mediaIcon('thumbnailPlay', 10))));
   return h('span', { ref: slot, className: 'dwe-thumbnail', 'aria-hidden': true },
     image ? h('span', { className: 'dwe-thumbnail-frame', 'data-video': video || undefined },
       h('img', { src: image, alt: '', draggable: false }),
