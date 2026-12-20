@@ -37,10 +37,11 @@ function render(){
   walk(Explorer(props));
   // The selection follower is a layout effect. Flush its state before
   // inspecting the committed file and pane, as React does before paint.
+  layout.find(fn=>fn.name==='syncRowEvents')?.();
   const before = slots.slice();
   layout.find(fn=>fn.name==='followHighlightedFile')?.();
   if (slots.some((value,i)=>value!==before[i])) return render();
-  for(const fn of layout) if(/saved.state =|folderLocation.current =|bindFileActions\(|pruneSelection\(|pane.mode !== paneMode/.test(String(fn)))fn();
+  for(const fn of layout) if(/saved.state =|folderLocation.current =|bindFileActions\(|pruneSelection\(|if \(lostSelection\)/.test(String(fn)))fn();
 }
 const elem=cb=>nodes.find(cb);
 const by=cls=>elem(n=>n.p.className?.split(' ').includes(cls));
@@ -61,7 +62,7 @@ const find=async()=>{
   effects.find(f=>String(f).includes('disks.search('))();await wait(240);render();
 };
 const where=()=>saved.state.scoped.history.paths[saved.state.scoped.history.index];
-async function setup(mode='open'){
+async function setup(mode){
   slots=[];saved={};requests=[];
   Object.assign(disks,{
     list:async path=>({entries:path===root?[{type:'directory',name:'draft'},file,{...file,name:'z.txt'}]:[file]}),
@@ -74,7 +75,7 @@ async function setup(mode='open'){
   props={cwd:root,initialPath:root,initialWorkspaceRoot:root,sessionId:'demo',saved,
     bindFileActions:a=>{actions=a},getTarget:()=>({}),onPath:noop,openLocal:p=>requests.push(['OS',p]),
     refreshDirectories:(changed,moved=[])=>actions.invalidate(changed,moved),updateRenamedPath:noop,getInput:noop,
-    preferences:createPreferences(),previewPane:{},promotePreview:f=>requests.push(['sidebar',f.absolute]),
+    preferences:createPreferences(),previewPane:{},
     floatPreview:f=>requests.push(['float',f.absolute]),fullscreenPreview:f=>requests.push(['max',f.absolute]),
     saveLayout:noop,surfaceFor:item=>item.surface??={host:{}},parkSurface:noop,bindInlinePreview:noop,
     openInlinePreviewAs:noop,subscribePreviewShortcuts:noop,previewShortcutStatus:noop,claimInlineMedia:noop};
@@ -95,15 +96,20 @@ test('file gutter tracks slider updates without re-rendering rows and unsubscrib
 
 test('click mode follows file highlights and closes on deselection, including search',async()=>{
   await setup(null);
-  assert.equal(props.preferences.get().bottomPreviewMode,'click');
+  assert.equal(props.preferences.get().bottomPreviewMode,undefined);
   assert.equal(saved.state.previewOpen,false);
   assert.equal(control('preview').disabled,true);
   row('draft').p.onClick(ev);render();assert.equal(saved.state.previewOpen,false);
   row().p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
   by('dwe-list').p.onClick(ev);render();assert.equal(saved.state.previewOpen,false);
-  rightClick(row());assert.equal(saved.state.previewOpen,true);
+  rightClick(row());assert.equal(saved.state.previewOpen,false);
+  assert.equal(menu().menu.entries.length,1);
   menu().close();render();
   row().p.onClick(ev);render();
+  const original=saved.state.previewStack.tabs[0];
+  rightClick(row('z.txt'));assert.equal(menu().menu.entries[0].name,'z.txt');
+  assert.equal(saved.state.previewStack.tabs[0],original);
+  menu().close();render();
   row('z.txt').p.onClick(ev);render();
   assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
   row('z.txt').p.onClick({...ev,...primaryModifier});render();assert.equal(saved.state.previewOpen,false);
@@ -112,8 +118,65 @@ test('click mode follows file highlights and closes on deselection, including se
   await find();row(hit.path).p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
   search().onKeyDown({...ev,key:'Escape'});render();assert.equal(saved.state.previewOpen,false);
 });
+test('fullscreen dismisses the entry selection once and follows a new click or reveal',async()=>{
+  await setup();
+  let visit=null;
+  props.panelStack={subscribe:()=>noop,fullscreen:()=>visit};
+  function enter(mode='click'){
+    visit={visible:new WeakMap([[props.previewPane,{selection:saved.state.directorySelection,mode}]])};
+    render();
+    assert.equal(saved.visiblePreview,false);
+    assert.equal(saved.state.previewOpen,true);
+  }
+  row().p.onClick(ev);render();
+  enter();render();assert.equal(saved.visiblePreview,false);
+  row().p.onClick(ev);render();assert.equal(saved.visiblePreview,true);
+  enter();row('z.txt').p.onClick(ev);render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+  enter();actions.reveal(root+'\\'+name,name,88);render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,name);
+  enter();control('preview').onClick();render();assert.equal(saved.visiblePreview,true);
+  enter();visit=null;render();assert.equal(saved.visiblePreview,true);
+});
+test('an explicit drop reveals the file despite a legacy closed preference',async()=>{
+  await setup('closed');
+  actions.reveal(hit.path,name,88);await list();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,name);
+  assert.equal(props.preferences.get().bottomPreviewMode,undefined);
+});
+test('an inline close collapses the click pane without losing the selected file',async()=>{
+  await setup();
+  row().p.onClick(ev);render();
+  elem(n=>n.p.closeLabel==='关闭当前预览').p.close();render();
+  assert.equal(saved.visiblePreview,false);
+  assert.equal(control('preview').disabled,false);
+  control('preview').onClick();render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,name);
+});
+test('fullscreen restores selection preview after a one-time dismissal even for legacy settings',async()=>{
+  await setup('closed');
+  row().p.onClick(ev);render();
+  const visit={visible:new WeakMap([[props.previewPane,{selection:saved.state.directorySelection,mode:'closed'}]])};
+  props.panelStack={subscribe:()=>noop,fullscreen:()=>visit};render();
+  assert.equal(saved.visiblePreview,false);
+  row('z.txt').p.onClick(ev);render();assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+});
+test('returning from a window restores the corresponding highlight and reader',async()=>{
+  await setup();
+  row('z.txt').p.onClick(ev);render();
+  const surface={host:{}};
+  actions.resume(root+'\\'+name,name,88,undefined,surface);render();
+  assert.equal(row().p['aria-pressed'],true);
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].surface,surface);
+});
 test('switching highlighted files never renders an intermediate full-height list',async()=>{
-  await setup('click');
+  await setup();
   row().p.onClick(ev);render();
   row('z.txt').p.onClick(ev);
   index=0;layout=[];effects=[];
@@ -125,33 +188,27 @@ test('switching highlighted files never renders an intermediate full-height list
   assert.equal(saved.state.previewOpen,false);
 });
 
-test('closed mode only allows the footer to open and resets on navigation, back and forward',async()=>{
-  await setup('closed');
-  const visible=()=>saved.state.previewOpen;
-  const open=()=>{control('preview').onClick();render();assert.equal(visible(),true);};
-  row().p.onClick(ev);render();assert.equal(visible(),false);
-  open();row('z.txt').p.onClick(ev);render();assert.equal(visible(),true);
-  row('draft').p.onDoubleClick(ev);await list();assert.equal(where(),folder);assert.equal(visible(),false);
-  open();actions.historyStep(-1);await list();assert.equal(where(),root);assert.equal(visible(),false);
-  open();actions.historyStep(1);await list();assert.equal(where(),folder);assert.equal(visible(),false);
-  actions.historyStep(-1);await list();
-  await find();row(hit.path).p.onClick(ev);render();assert.equal(visible(),false);
-  open();actions.historyStep(-1);render();assert.equal(visible(),false);
-  actions.reveal(hit.path,name,88);await list();assert.equal(visible(),false);
+test('only file selections open a reader across history navigation and fresh tabs', async()=>{
+  await setup('open');
+  assert.equal(saved.visiblePreview,false);
+  row().p.onClick(ev);render();assert.equal(saved.visiblePreview,true);
+  row('draft').p.onDoubleClick(ev);await list();assert.equal(where(),folder);assert.equal(saved.visiblePreview,false);
+  row().p.onClick(ev);render();assert.equal(saved.visiblePreview,true);
+  actions.historyStep(-1);await list();assert.equal(where(),root);assert.equal(saved.visiblePreview,false);
+  actions.historyStep(1);await list();assert.equal(where(),folder);assert.equal(saved.visiblePreview,false);
+  slots=[];props.saved=saved={};await list();assert.equal(saved.visiblePreview,false);
 });
-test('a live mode change applies immediately, open survives selection changes, fresh tabs use the preference',async()=>{
-  await setup(null);
-  props.preferences.update({bottomPreviewMode:'open'});render();render();
-  assert.equal(saved.state.previewOpen,true);
-  row().p.onClick(ev);render();press('Escape');render();assert.equal(saved.state.previewOpen,true);
-  row('draft').p.onDoubleClick(ev);await list();assert.equal(saved.state.previewOpen,true);
-  props.preferences.update({bottomPreviewMode:'closed'});render();render();
-  assert.equal(saved.state.previewOpen,false);
-  control('preview').onClick();render();assert.equal(saved.state.previewOpen,true);
-  slots=[];props.saved=saved={};await list();assert.equal(saved.state.previewOpen,false);
-  props.preferences.update({bottomPreviewMode:'click'});render();render();
-  row().p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
-  slots=[];props.saved=saved={};await list();assert.equal(saved.state.previewOpen,false);
+test('a shared document disappears while owned by a separate window and returns on minimize',async()=>{
+  await setup();row().p.onClick(ev);render();
+  const reader=saved.state.previewStack.tabs[0].surface;
+  reader.standaloneAnchor={};render();
+  assert.equal(saved.visiblePreview,false);
+  assert.equal(control('preview').disabled,true);
+  assert.equal(by('dwe-reader-elsewhere'),undefined);
+  assert.equal(by('dwe-preview-mount').p.hidden,true);
+  delete reader.standaloneAnchor;render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].surface,reader);
 });
 test('exiting search after right-click cannot select a same-named sibling, nor paste into background',async()=>{
   await setup();await find();
@@ -181,12 +238,12 @@ test('search supports comparing results, scoped deletion, returning and restorin
   search().onKeyDown({...ev,key:'Escape'});render();
   assert.equal(row('z.txt').p['aria-pressed'],true);assert.equal(row().p['aria-pressed'],false);
 });
-test('all four presets use identical targets for Enter and double-click', async()=>{
+test('all three presets use identical targets for Enter and double-click', async()=>{
   await setup();
   for (const [i,preset] of fileOpenPresets.entries()) {
     requests=[];props.preferences.update(preset.settings);render();
     row().p.onDoubleClick(ev);row().p.onKeyDown({...ev,key:'Enter'});await wait();
-    const expected=[['float','OS','sidebar','max'][i],root+'\\'+name];
+    const expected=[['float','OS','max'][i],root+'\\'+name];
     assert.deepEqual(requests,[expected,expected]);
   }
 });
@@ -256,7 +313,7 @@ test('hide preserves a reader but close clears the preview',async()=>{
   assert.equal(saved.state.previewStack.tabs[0],original);
   assert.equal(by('dwe-preview-mount').p.hidden,false);
   elem(n=>n.t.name==='PreviewWindowButtons').p.close();render();
-  assert.equal(saved.state.previewStack.tabs.length,0);assert.ok(by('dwe-preview-placeholder'));
+  assert.equal(saved.state.previewStack.tabs.length,0);assert.equal(by('dwe-preview-mount'),undefined);
 });
 test('local filtering includes folders, suppresses paste, and clears back to prior selection',async()=>{
   await setup();row().p.onClick(ev);render();
@@ -313,8 +370,8 @@ test('pin shares the filename group but has an independent click target',async()
   props.openInlinePreviewAs=(file,scope,mode)=>requests.push([file.absolute,mode]);
   row().p.onClick(ev);render();
   const left=by('dwe-inline-file');
-  assert.equal(left.kids[0].t.name,'PreviewFileLabel');
-  assert.equal(left.kids[1].kids[0],pin());
+  assert.equal(left.kids[1].t.name,'PreviewFileLabel');
+  assert.equal(left.kids[0].kids[0],pin());
   assert.equal(pin().p['aria-pressed'],false);
   pin().p.onClick();
   props.previewShortcutStatus=()=> 'pinned';render();
@@ -341,6 +398,11 @@ test('inline destinations live in More while other preview controls keep their o
     const popup=openButtons.find(item=>item.t.name==='FileMenu').p;
     openButtons.find(item=>item.p['data-dwe-float-action']==='more').p.onClick({currentTarget:trigger});
     assert.ok(!draw().find(item=>item.t.name==='FileMenu'));
+    if(options.fileActions) {
+      assert.deepEqual(popup.groups.slice(1).flatMap(g=>g.items.map(i=>i.id)),
+        ['composer-path','composer-attach','reveal','path','rename']);
+      assert.equal(popup.groups.flatMap(g=>g.items).filter(i=>i.label==='用默认应用打开').length,1);
+    }
     const menu=popup.groups[0].items.map(i=>i.label);
     popup.close();
     return {buttons:buttons.map(b=>b.p['aria-label']),menu,invoke:popup.invoke};
@@ -349,21 +411,21 @@ test('inline destinations live in More while other preview controls keep their o
     props.preferences.update({...preset.settings,inlinePreviewAction:'window'});
     assert.equal('inlinePreviewAction' in props.preferences.get(),false);
     const view=controls({...inline,dockFile:()=>calls.push(1),openFloat:()=>calls.push(2),maximize:()=>calls.push(3)});
-    assert.deepEqual(view.buttons,['更多预览操作','关闭当前预览']);
-    assert.deepEqual(view.menu,['侧栏打开','小窗打开','最大化预览','在新标签中定位','用默认应用打开']);
-    for(const action of ['preview-open-sidebar','preview-open-window','float-maximize'])view.invoke(action);
-    assert.deepEqual(calls.splice(0),[1,2,3]);
+    assert.deepEqual(view.buttons,['更多预览操作']);
+    assert.deepEqual(view.menu,['小窗打开','最大化预览','在新标签中定位','用默认应用打开','关闭当前预览']);
+    for(const action of ['preview-open-window','float-maximize'])view.invoke(action);
+    assert.deepEqual(calls.splice(0),[2,3]);
   }
   const standard={minimize:noop,returnInline:noop};
   const sidebar=controls({...standard,openFloat:noop,maximize:noop,close:noop});
-  assert.deepEqual(sidebar.buttons,['最小化','返回底部预览','更多预览操作','关闭侧栏预览']);
+  assert.deepEqual(sidebar.buttons,['最小化','返回底部预览','更多预览操作','关闭预览']);
   assert.deepEqual(sidebar.menu,['小窗打开','最大化预览','在新标签中定位']);
   const small=controls({...standard,dockFile:noop,maximize:noop});
   const max=controls({...standard,dockFile:noop,openFloat:noop});
   assert.deepEqual(small.buttons,['最小化','返回底部预览','更多预览操作']);
   assert.deepEqual(max.buttons,small.buttons);
-  assert.deepEqual(small.menu,['侧栏打开','最大化预览','在新标签中定位']);
-  assert.deepEqual(max.menu,['侧栏打开','小窗打开','在新标签中定位']);
+  assert.deepEqual(small.menu,['最大化预览','在新标签中定位']);
+  assert.deepEqual(max.menu,['小窗打开','在新标签中定位']);
 });
 
 test('More toggles on a second click and keeps checked sort and view choices in a separate panel',async()=>{
@@ -390,7 +452,7 @@ test('More toggles on a second click and keeps checked sort and view choices in 
   menu().close();render();rightClick(row('draft'));assert.equal(option('paste').label,'粘贴到此文件夹');
 });
 test('automatic preview follows locate, reveal, range selection, keyboard and deselection',async()=>{
-  await setup('click');
+  await setup();
   disks.list=async()=>({entries:[file,{...file,name:'z.txt'}]});
   actions.locate(hit.path,hit.name);await list();
   assert.equal(row().p['aria-pressed'],true);
@@ -410,9 +472,9 @@ test('automatic preview follows locate, reveal, range selection, keyboard and de
   press('Escape');render();
   assert.equal(saved.state.previewOpen,false);
 });
-test('selecting a pinned audio or video file shows a message without creating another player',async()=>{
+test('selecting a pinned audio or video file collapses the reader without creating another player',async()=>{
   for(const media of ['song.flac','movie.mp4']){
-    await setup('click');
+    await setup();
     const path=root+'\\'+media;
     disks.list=async()=>({entries:[{...file,name:media},file]});
     await list();
@@ -422,9 +484,11 @@ test('selecting a pinned audio or video file shows a message without creating an
     props.surfaceFor=item=>item.surface??={host:{},id:++created};
     row().p.onClick(ev);render();
     row(media).p.onClick(ev);render();
-    assert.ok(saved.state.previewOpen);
+    assert.equal(saved.visiblePreview,false);
     assert.equal(saved.state.previewStack.tabs[0].file.absolute,path);
-    assert.deepEqual(by('dwe-reader-elsewhere').kids,['文件已打开']);
+    assert.equal(by('dwe-reader-elsewhere'),undefined);
+    assert.equal(control('preview').disabled,true);
+    assert.equal(saved.visiblePreview,false);
     assert.equal(created,1);
     control('preview').onClick();render();control('preview').onClick();render();
     assert.equal(created,1);
@@ -432,21 +496,23 @@ test('selecting a pinned audio or video file shows a message without creating an
     assert.equal(created,1);
     props.sessionId='demo';props.reading=true;render();
     assert.equal(created,1);
-    pinned=false;render();
+    pinned=false;render();assert.equal(saved.visiblePreview,true);
     assert.equal(created,2);
     pinned=true;actions.clearPreviewFile(path,true);render();
-    assert.deepEqual(by('dwe-reader-elsewhere').kids,['文件已打开']);
+    assert.equal(by('dwe-reader-elsewhere'),undefined);
+    assert.equal(control('preview').disabled,true);
+    assert.equal(saved.visiblePreview,false);
     assert.equal(created,2);
     press('Escape');render();assert.equal(saved.state.previewOpen,false);
   }
 });
-test('a location request selects the file without opening a second preview or claiming its viewer',async()=>{
+test('a location request highlights the file and opens its reader without a separate window',async()=>{
   await setup('closed');
   actions.locate(hit.path,hit.name);await list();
   assert.equal(where(),folder);
   assert.equal(row().p['aria-pressed'],true);
-  assert.equal(saved.state.previewOpen,false);
-  assert.equal(saved.state.previewStack.tabs.length,0);
+  assert.equal(saved.state.previewOpen,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.absolute,hit.path);
   assert.deepEqual(requests,[]);
 });
 test('rail menu toggles, opens empty windows, minimizes and reuses the shortcut close-all action',async()=>{
@@ -456,9 +522,12 @@ test('rail menu toggles, opens empty windows, minimizes and reuses the shortcut 
   const dock={getWindowSnapshot:noop,canMinimizeAll:()=>true,minimizeAll:()=>calls.push('minimize'),
     close:(entries,entry,mode)=>calls.push([mode,...entries.map(e=>e.address)])};
   slots=[];
+  let fullscreen=false;
+  const host={closest:()=>fullscreen && {querySelector:selector=>selector.includes('mode-proxy')?
+    {getAttribute:()=>null,click:()=>calls.push('restore')}:null}};
   const draw=()=>{
     index=0;
-    const group=PreviewFloatDock({dock,host:{},shortcuts,openEmpty:()=>calls.push('empty')});
+    const group=PreviewFloatDock({dock,host,shortcuts,openEmpty:()=>calls.push('empty')});
     return {button:group.kids.find(k=>k?.p?.className==='dwe-float-dock-more').p,
       menu:group.kids.find(k=>k?.t?.name==='FileMenu')?.p,row:group.kids[0].p};
   };
@@ -472,8 +541,13 @@ test('rail menu toggles, opens empty windows, minimizes and reuses the shortcut 
   draw().row.openMenu(shortcuts[0].entry,{clientX:1,clientY:2});
   const context=draw().menu;
   assert.ok(context.groups[1].items.every(i=>i.destructive));
+  assert.equal(context.groups[0].items[0].label,'最大化预览');
   context.invoke('all');
-  assert.deepEqual(calls,['empty','minimize',['all','left','right'],['all','left','right']]);
+  fullscreen=true;
+  const actions=toggle().menu;
+  assert.equal(actions.groups[0].items[0].label,'退出全屏');
+  actions.invoke('mode');
+  assert.deepEqual(calls,['empty','minimize',['all','left','right'],['all','left','right'],'restore']);
 });
 
 test('only portals from floating preview controls or titles belong to the float',async t=>{
@@ -539,18 +613,18 @@ test('new-tab location from an inline file preserves the original reader and sel
   assert.equal(row().p['aria-pressed'],true);assert.ok(saved.state.previewOpen);
 });
 
-test('empty preview has one hint and remains toggleable from the footer', async()=>{
+test('the footer cannot open an empty pane', async()=>{
   await setup();
-  assert.deepEqual(by('dwe-preview-placeholder').kids,['单击文件预览']);
+  assert.equal(control('preview').disabled,true);
   control('preview').onClick();render();
-  assert.ok(!by('dwe-preview-mount'));
+  assert.equal(by('dwe-preview-placeholder'),undefined);
+  assert.equal(by('dwe-preview-mount'),undefined);
   assert.equal(control('preview').label,'显示预览窗格');
-  control('preview').onClick();render();
-  assert.equal(by('dwe-preview-mount').p.hidden,false);
+  assert.equal(saved.visiblePreview,false);
 });
 
 test('divider waits 50ms, cancels brief hovers and accepts drag immediately',async t=>{
-  await setup();
+  await setup();row().p.onClick(ev);render();
   const divider=elem(n=>n.t.name==='PreviewDivider').t;
   globalThis.window=new EventTarget();
   t.after(()=>delete globalThis.window);
@@ -606,7 +680,7 @@ test('inline filename opens the actual preview path for all six file double-clic
   row(hit.path).p.onClick(ev);render();
   const label=elem(n=>n.t.name==='PreviewFileLabel');
   const button=label.t(label.p).kids[0].kids[0].p;
-  for(const [action,expected] of Object.entries({native:'OS',sidebar:'sidebar',preview:'float',fullscreen:'max',shortcut:'minimized',reveal:'reveal'})){
+  for(const [action,expected] of Object.entries({native:'OS',sidebar:'float',preview:'float',fullscreen:'max',shortcut:'minimized',reveal:'reveal'})){
     props.preferences.update({fileDoubleClick:action});
     requests=[];
     button.onClick({detail:1});button.onClick({detail:2});
@@ -645,7 +719,7 @@ test('filename drag and unmount cancel pending location without opening a file',
   assert.deepEqual(actions,['drop','locate']);
 });
 
-test('docked preview filename respects the preference and reuses the current sidebar reader',async()=>{
+test('legacy preview filename falls back to a window for the retired sidebar preference',async()=>{
   await setup();
   const {FilePreviewTab}=await import('../src/ui/preview-tab.js');
   const calls=[],absolute=root+'\\'+name;
@@ -658,7 +732,7 @@ test('docked preview filename respects the preference and reuses the current sid
     props.preferences.update({fileDoubleClick:action});
     await label.p.onOpen();
   }
-  assert.deepEqual(calls,['OS','reveal','float','max','pin']);
+  assert.deepEqual(calls,['OS','reveal','float','max','pin','float']);
 });
 
 
@@ -810,8 +884,8 @@ test('sidebar placeholder respects readiness and interrupted openings for each p
   function preview(absolute, ready=false, retracting=false, reading=true) {
     index=0; slots=[]; layout=[];
     const item={id:1,file:{absolute,name},root};
-    const page=FilePreviewTab({visible:true,reading,floating:false,sidebarMotion:retracting,ready,
-      stack:{active:1,tabs:[item]},surfaceFor:noop,preferences:props.preferences});
+    const page=FilePreviewTab({visible:true,reading,floating:false,sidebarMotion:retracting,
+      stack:{active:1,tabs:[item]},surfaceFor:()=>({ready}),preferences:props.preferences});
     assert.ok(page.kids.some(n=>n?.t==='header'));
     const cover=page.kids.find(n=>n?.t?.name==='PreviewLoadingCover');
     if(!cover)return;
@@ -853,8 +927,8 @@ test('sidebar cover follows readiness during the flight and on retry',async()=>{
   const item={id:1,file:{absolute:folder+'/'+name,name},root};
   function propsFor(ready,sidebarMotion){
     index=0;slots=[];layout=[];
-    const tab=FilePreviewTab({visible:true,reading:true,floating:false,ready,sidebarMotion,
-      stack:{active:1,tabs:[item]},surfaceFor:noop,preferences:props.preferences});
+    const tab=FilePreviewTab({visible:true,reading:true,floating:false,sidebarMotion,
+      stack:{active:1,tabs:[item]},surfaceFor:()=>({ready}),preferences:props.preferences});
     return tab.kids.find(n=>n?.t?.name==='PreviewLoadingCover');
   }
   const opening=propsFor(false,true), waiting=propsFor(false,false), loaded=propsFor(true,false);
@@ -878,7 +952,7 @@ test('sidebar cover follows readiness during the flight and on retry',async()=>{
   assert.ok(!renderCover(opening).p['data-ready']);
 });
 
-test('bottom preview mode is a persistent three-way choice in the expanded custom settings',async t=>{
+test('custom settings omit the obsolete preview selector and discard old saved values',async t=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   let raw=JSON.stringify({newTabPreviewOpen:true,motionEnabled:false});
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
@@ -887,29 +961,22 @@ test('bottom preview mode is a persistent three-way choice in the expanded custo
   t.after(()=>{if(prior)Object.defineProperty(globalThis,'localStorage',prior);else delete globalThis.localStorage;});
   const {ExplorerPreferences}=await import('../src/ui/preferences.js');
   const preferences=createPreferences();
-  assert.equal(preferences.get().bottomPreviewMode,'click');
+  assert.equal(preferences.get().bottomPreviewMode,undefined);
   slots=[];index=0;
   const group=ExplorerPreferences({preferences}).kids[0];
   const custom=group.kids.find(node=>node?.t==='section');
   assert.equal(custom.kids[0].kids[0],'自定义打开方式');
-  const row=custom.kids[1].kids.find(n=>n.p.label==='底部预览窗格设置');
-  const select=row.t(row.p).kids[1].kids[0];
-  assert.equal(select.t,'select');
-  assert.equal(select.p.value,'click');
-  assert.deepEqual(select.kids.map(n=>n.kids[0]),['保持打开','保持关闭','点击文件时打开']);
+  assert.deepEqual(custom.kids[1].kids.map(n=>n.p.label),['点击会话文件','双击文件或按 Enter']);
   for(const value of ['closed','open','click']){
-    select.p.onChange({target:{value}});
-    const next=createPreferences().get();
-    assert.equal(next.bottomPreviewMode,value);
-    assert.equal(next.motionEnabled,false);
-    assert.equal('newTabPreviewOpen' in JSON.parse(raw),false);
+    preferences.update({bottomPreviewMode:value});
+    assert.equal(createPreferences().get().bottomPreviewMode,undefined);
+    assert.equal(createPreferences().get().motionEnabled,false);
+    assert.equal('bottomPreviewMode' in JSON.parse(raw),false);
   }
-  preferences.update({bottomPreviewMode:'unknown'});
-  assert.equal(preferences.get().bottomPreviewMode,'click');
 });
 
-test('automatic collapse preserves the mounted pinned document and closed selection defers claims',async()=>{
-  await setup('click');
+test('collapse preserves a pinned reader and old settings cannot prevent a new selection',async()=>{
+  await setup();
   const reader={host:{},ready:true};
   let claims=0;
   props.claimInlineMedia=()=>{claims++;return reader;};
@@ -920,17 +987,13 @@ test('automatic collapse preserves the mounted pinned document and closed select
   assert.equal(saved.state.previewStack.tabs[0].surface,reader);
   props.preferences.update({bottomPreviewMode:'closed'});render();render();
   row('z.txt').p.onClick(ev);render();
-  assert.equal(claims,1);
-  assert.equal(saved.state.previewOpen,false);
-  assert.equal(saved.state.previewStack.tabs[0].surface,undefined);
-  control('preview').onClick();render();
   assert.equal(claims,2);
   assert.equal(saved.state.previewOpen,true);
   assert.equal(saved.state.previewStack.tabs[0].surface,reader);
 });
 
 test('only successful double-clicks on files and their bottom labels request entrance motion',async()=>{
-  await setup('click');
+  await setup();
   const calls=[];
   props.onDoubleClickPreview=(file,floating)=>calls.push([file.absolute,floating]);
   row().p.onClick(ev);render();
@@ -942,11 +1005,11 @@ test('only successful double-clicks on files and their bottom labels request ent
     row().p.onKeyDown({...ev,key:'Enter'});assert.deepEqual(calls,[]);
     row().p.onDoubleClick(ev);
     button.onDoubleClick({...ev,currentTarget:trigger});
-    const request=[root+'\\'+name,action!=='sidebar'];
+    const request=[root+'\\'+name,true];
     assert.deepEqual(calls,[request,request]);
   }
   calls.length=0;
-  props.promotePreview=()=>false;render();
+  props.floatPreview=()=>false;render();
   row().p.onDoubleClick(ev);
   row('draft').p.onDoubleClick(ev);
   assert.deepEqual(calls,[]);
@@ -955,7 +1018,7 @@ test('only successful double-clicks on files and their bottom labels request ent
 test('only Excel workbooks use a solid header in inline and sidebar previews',async()=>{
   const {FilePreviewTab}=await import('../src/ui/preview-tab.js');
   for(const [name,sheet] of [['demo.xls',true],['demo.XLSX',true],['demo.XlsM',true],['demo.xlsx.docx',false],['demo.pptx',false],['demo.txt',false]]){
-    await setup('click');
+    await setup();
     disks.list=async()=>({entries:[{...file,name}]});
     await list();
     row(name).p.onClick(ev);render();
@@ -963,5 +1026,40 @@ test('only Excel workbooks use a solid header in inline and sidebar previews',as
     const standalone=FilePreviewTab({...props,stack:saved.state.previewStack,visible:true,floating:false});
     const header=standalone.kids.find(node=>node?.p?.className==='dwe-preview-bar');
     assert.equal(Boolean(header.p['data-dwe-sheet-header']),sheet);
+  }
+});
+
+test('inline loading cover follows the active surface, disappears on close and reuses warm readers',async()=>{
+  await setup();
+  const cover=()=>elem(n=>n.t.name==='InlinePreviewLoadingCover')?.p;
+  assert.equal(cover(),undefined);
+  row().p.onClick(ev);render();
+  const first=cover();
+  assert.equal(first.file.name,name);
+  assert.ok(first.surface);
+  first.surface.ready=true;
+  control('preview').onClick();render();
+  assert.equal(cover(),undefined);
+  assert.equal(control('preview').disabled,false);
+  control('preview').onClick();render();
+  assert.equal(cover().surface,first.surface);
+  row('z.txt').p.onClick(ev);render();
+  assert.notEqual(cover().surface,first.surface);
+  assert.ok(!cover().surface.ready);
+});
+
+test('direct file clicks replace the preview label and cover together outside the scrolling body',async()=>{
+  await setup();
+  for(const file of [name,'z.txt',name]) {
+    const item=row(file);
+    item.p.onClick({...ev,type:'click',detail:1,currentTarget:item});
+    render();
+    const panel=by('dwe-preview');
+    const cover=panel.kids.find(child=>child?.t?.name==='InlinePreviewLoadingCover');
+    assert.ok(cover);
+    assert.equal(cover.p.file.name,file);
+    assert.equal(saved.state.previewStack.tabs[0].file.name,file);
+    assert.ok(!by('dwe-preview-body').kids.includes(cover));
+    assert.equal(control('preview').pressed,true);
   }
 });

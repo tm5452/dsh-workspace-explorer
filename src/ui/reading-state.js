@@ -1,5 +1,19 @@
 import { movePreview } from './preview-surface.js';
 
+// File readiness belongs to this document, not the whole sidebar store.
+export function setReaderReady(surface, ready) {
+  if (surface.ready === ready) return;
+  surface.ready = ready;
+  surface.readyListeners?.forEach(listener => listener());
+}
+
+export function observeReaderReady(surface, listener) {
+  if (!surface) return () => {};
+  const listeners = surface.readyListeners ??= new Set();
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export const readerIdleMs = 30 * 60 * 1000;
 
 // Only a reader has an idle deadline. A late timer after sleep is checked
@@ -14,7 +28,7 @@ export function watchReader(surface, setExpired, clock = globalThis) {
     const remaining = readerIdleMs - (now - (surface.hiddenSince ?? now));
     if (remaining <= 0 && !surface.expired) {
       surface.expired = true;
-      surface.ready = false;
+      setReaderReady(surface, false);
       surface.scroll = undefined;
       if (surface.pdfPosition) surface.pdfPosition = {};
       surface.generation = (surface.generation ?? 0) + 1;
@@ -62,6 +76,48 @@ function restoreScroll(surface) {
   }
 }
 
+// A shared document can only be painted at one anchor. Signal ownership
+// changes directly, including minimize/restore without a shortcut change.
+export function observeStandalone(surface, notify) {
+  if (!surface) return () => {};
+  const listeners = surface.placementListeners ??= new Set();
+  listeners.add(notify);
+  return () => listeners.delete(notify);
+}
+
+// Start I/O immediately. A fast read may finish before the first frame
+// with the new title. Give that frame a chance to paint without waiting
+// for the entire 150–260 ms animation. Slow reads incur no extra delay.
+export function firstReaderPaint() {
+  let frame, task, deadline, finish;
+  const painted = new Promise(resolve => {
+    finish = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(task);
+      clearTimeout(deadline);
+      resolve();
+    };
+    frame = requestAnimationFrame(() => { task = setTimeout(finish, 0); });
+    deadline = setTimeout(finish, 48);
+  });
+  return { painted, finish };
+}
+
+// Hidden folders and minimized floats are connected hiding places. Leave
+// a dormant document at its current anchor until a real ownership change.
+export function retainReaderHome(surface, anchor, park, standalone) {
+  const name = standalone ? 'floatHome' : 'inlineHome';
+  surface[name] = anchor;
+  return () => {
+    if (surface[name] !== anchor) return;
+    delete surface[name];
+    if (!surface.readerAnchor && surface.host.parentNode === anchor) {
+      captureScroll(surface);
+      park(surface);
+    }
+  };
+}
+
 // An inline pane and its pinned shortcut may refer to the same reader.
 // Keep one connected tree and hand it back when the independent window hides.
 export function attachReader(surface, anchor, standalone, park) {
@@ -69,9 +125,13 @@ export function attachReader(surface, anchor, standalone, park) {
   function sync() {
     const next = surface.standaloneAnchor ?? surface.inlineAnchor;
     if (next === surface.readerAnchor && (!next || surface.host.parentNode === next)) return;
-    if (surface.readerAnchor) captureScroll(surface);
+    const parent = surface.host.parentNode;
+    const atHome = parent && (parent === surface.floatHome || parent === surface.inlineHome);
+    const staying = atHome && (!next || next === parent);
+    if (!staying && (surface.readerAnchor || atHome)) captureScroll(surface);
     surface.readerAnchor = next;
     surface.onReaderMove?.();
+    if (staying) return;
     if (!next) {
       park(surface);
       return;
@@ -79,12 +139,16 @@ export function attachReader(surface, anchor, standalone, park) {
     movePreview(surface.host, next);
     restoreScroll(surface);
   }
+  const changed = () => {
+    sync();
+    if (standalone) surface.placementListeners?.forEach(listener => listener());
+  };
   surface[slot] = anchor;
-  sync();
+  changed();
   return () => {
     if (surface[slot] !== anchor) return;
     delete surface[slot];
-    sync();
+    changed();
   };
 }
 

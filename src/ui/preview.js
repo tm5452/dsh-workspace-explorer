@@ -77,10 +77,11 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
   useMediaViewport(scroll);
   return h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
     h('img', {
-      className: 'dwe-image', src: url, alt: name, draggable: false, 'data-dwe-zoom-surface': '',
-      onLoad: ({ currentTarget: image }) => {
+      className: 'dwe-image', src: url, alt: name, decoding: 'async', fetchPriority: 'high', draggable: false, 'data-dwe-zoom-surface': '',
+      onLoad: async ({ currentTarget: image }) => {
         onMediaSize?.(image.naturalWidth, image.naturalHeight);
-        onReady?.();
+        if (image.decode) await image.decode().catch(() => {});
+        if (image.parentNode === scroll.current && scroll.current && image.getAttribute('src') === url) onReady?.();
       }, onError,
     }));
 }
@@ -142,7 +143,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
             return;
           }
           previewTicket = source.ticket;
-          if (!isDocument) await beforePresent?.();
+          await beforePresent?.();
           if (!signal.aborted) setResult({ kind: isDocument ? 'pdf' : 'image', source });
         }
       } catch (error) {

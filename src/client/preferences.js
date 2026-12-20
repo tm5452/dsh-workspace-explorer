@@ -20,7 +20,6 @@ export const buttonDisplays = {
 
 export const conversationFileViews = {
   split: '定位文件并在底部预览',
-  full: '在右侧栏阅读',
   window: '使用小窗打开',
   maximized: '最大化预览',
 };
@@ -28,18 +27,13 @@ export const conversationFileViews = {
 export const fileDoubleClickActions = {
   native: '用默认应用打开',
   preview: '使用小窗打开',
-  sidebar: '使用右侧栏打开',
   fullscreen: '最大化预览',
   shortcut: '添加到侧列快捷键',
   reveal: '在' + fileManagerLabel + '中显示',
 };
 
-export const bottomPreviewModes = {
-  open: '保持打开', closed: '保持关闭', click: '点击文件时打开',
-};
-
 const defaultFileOpenSettings = {
-  conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'click',
+  conversationFileView: 'window', fileDoubleClick: 'preview',
 };
 
 export const fileOpenPresets = [
@@ -51,17 +45,12 @@ export const fileOpenPresets = [
   {
     label: '浏览后细看',
     description: '适合大多数文件内容不需要在dsh里查看的用户。',
-    settings: { conversationFileView: 'split', fileDoubleClick: 'native', bottomPreviewMode: 'click' },
-  },
-  {
-    label: '会话旁阅读',
-    description: '点会话文件或双击列表文件，都在右侧栏阅读。',
-    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'open' },
+    settings: { conversationFileView: 'split', fileDoubleClick: 'native' },
   },
   {
     label: '全屏阅读',
     description: '点会话文件或双击列表文件，都直接最大化预览。',
-    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', bottomPreviewMode: 'open' },
+    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen' },
   },
 ];
 
@@ -104,11 +93,10 @@ function normalize(value) {
       ? value.fileDoubleClick : defaultFileOpenSettings.fileDoubleClick,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
     motionEnabled: value?.motionEnabled !== false,
-    initialSidebarPercent: Number.isInteger(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
-      ? Number(value.initialSidebarPercent) : 30,
+    initialSidebarPercent: Number.isFinite(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
+      ? Number(value.initialSidebarPercent) : 31.22,
     fileGutter: Number.isInteger(fileGutter) && fileGutter >= fileGutterRange.min && fileGutter <= fileGutterRange.max
       ? fileGutter : fileGutterRange.defaultValue,
-    bottomPreviewMode: Object.hasOwn(bottomPreviewModes, value?.bottomPreviewMode) ? value.bottomPreviewMode : defaultFileOpenSettings.bottomPreviewMode,
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
     favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
     workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',

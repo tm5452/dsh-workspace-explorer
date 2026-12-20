@@ -55,6 +55,12 @@ export function beginPreviewTabDrag(sessionId, reference, open) {
 
 function conversationFrameBounds(area, sessionId) {
   const { left, top, right, bottom } = area.getBoundingClientRect();
+  const column = document.querySelector('[data-rightbar-col]');
+  if (column?.previousElementSibling === area && document.documentElement?.clientWidth) {
+    const clearance = parseFloat(getComputedStyle(column).getPropertyValue('--dwe-panel-top')) || 0;
+    return { left, top: top + clearance, right: document.documentElement.clientWidth, bottom,
+      chatGutter: Math.max(0, document.documentElement.clientWidth - right) };
+  }
   const selector = '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(sessionId) + '"] [data-dockkit-strip]';
   const tabs = [...document.querySelectorAll(selector)].find(strip =>
     strip.getClientRects().length && !strip.closest('[hidden], [inert], [aria-hidden="true"]'));
@@ -65,7 +71,12 @@ function conversationFrameBounds(area, sessionId) {
 // with the visible drop frame count, never a fullscreen sidebar or a float.
 function conversationHit(area, sessionId, target, x, y, bounds) {
   if (!area || !target) return false;
-  if (area.contains(target)) return true;
+  // Hit-test the uncovered gutter as well as the chat. DockKit panels,
+  // standalone floats and the lower document remain separate targets.
+  if (area.contains(target)) {
+    const rect = bounds ?? conversationFrameBounds(area, sessionId);
+    return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+  }
   const rail = target.closest?.('.dwe-sidebar-header-controls');
   if (!rail || rail.hasAttribute('data-dwe-shortcuts-fullscreen')) return false;
   const { left, right, top, bottom } = bounds ?? conversationFrameBounds(area, sessionId);
@@ -263,7 +274,8 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       if (!(drag?.folder || drag?.preview) || !event.dataTransfer?.types.includes(drag.type) || !(source instanceof Element)) return;
       const panel = source.closest('[data-sidebar-right-panel]');
       if (panel?.dataset.sidebarRightSession !== sessionId) return;
-      const paneId = source.closest('[data-dockkit-pane]')?.dataset.dockkitPane;
+      const paneId = source.closest('[data-dockkit-pane]')?.dataset.dockkitPane
+        || source.closest('[data-dwe-origin-pane]')?.dataset.dweOriginPane;
       const selector = paneId ? '[data-dockkit-strip="' + CSS.escape(paneId) + '"]' : '[data-dockkit-strip]';
       drag.strip = panel.querySelector(selector);
       if (drag.folder && drag.strip) stripFrame.show(tabFrameBounds(drag.strip), false);

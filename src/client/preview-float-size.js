@@ -11,9 +11,10 @@ export function previewFloatViewport() {
   return { width: root.clientWidth, height: root.clientHeight, top: windows ? titlebar + 20 : 0 };
 }
 
-export function previewFloatSize({ width, height, top }, percent, mediaAspect) {
+export function previewFloatSize({ width, height, top }, percent, mediaAspect, audio = false) {
   const availableWidth = Math.max(1, width);
   const availableHeight = Math.max(1, height - 2 * top);
+  if (audio) return { width: Math.min(380, availableWidth), height: Math.min(140, availableHeight) };
   const area = Math.max(1, Math.min(availableWidth * availableHeight, width * height * percent / 100));
   if (Number.isFinite(mediaAspect) && mediaAspect > 0 && availableHeight > mediaHeaderHeight) {
     // The area includes the DockKit header, but only the body follows the media aspect ratio.

@@ -1,3 +1,4 @@
+import { unit } from './panel-stack.js';
 const dockItems = ':is([data-dockkit-host="dock"], [data-dockkit-empty], [data-dockkit-divider])';
 const panelSelector = '[data-sidebar-right-panel]';
 const fullscreenPanel = '[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]';
@@ -10,12 +11,12 @@ function rightTrackWidth(columns) {
   return match ? Number(match[1]) : undefined;
 }
 
-export function installSidebarMotion(sidebar) {
+export function installSidebarMotion(sidebar, syncStack) {
   const root = document.documentElement;
   let allowed;
   let collectFrame;
   const instantFrames = new Map();
-  const pushWidths = new WeakMap();
+  const pushBounds = new WeakMap();
   const fullscreenBounds = new WeakMap();
   let fullscreenMotion;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -26,12 +27,23 @@ export function installSidebarMotion(sidebar) {
     return [...panel.querySelectorAll(dockItems + ':not([hidden])')];
   }
 
+  function rememberWindow(panel) {
+    if (!panel?.matches('[data-sidebar-right-panel="push"][data-sidebar-right-open]')) return;
+    const rect = panel.getBoundingClientRect();
+    if (rect.width && rect.height) pushBounds.set(panel, {
+      rect, radius: parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0,
+    });
+  }
+
   function measureFullscreen(panel) {
     fullscreenBounds.set(panel, dockFrames(panel).map(item => [item, item.getBoundingClientRect()]));
   }
 
   const fullscreenResize = new ResizeObserver(records => {
-    for (const { target } of records) if (target.matches(fullscreenPanel)) measureFullscreen(target);
+    for (const { target } of records) {
+      if (target.matches(fullscreenPanel)) measureFullscreen(target);
+      else rememberWindow(target);
+    }
   });
 
   function releaseConversationWidth(motion) {
@@ -105,6 +117,7 @@ export function installSidebarMotion(sidebar) {
     for (const animation of fullscreenMotion.animations) animation.cancel();
     delete fullscreenMotion.panel.dataset.dweSidebarFullscreenEnter;
     delete fullscreenMotion.panel.dataset.dweSidebarFullscreenExit;
+    delete fullscreenMotion.panel.dataset.dweSidebarRestore;
     fullscreenMotion.panel.style.removeProperty('--dwe-fullscreen-rail-offset');
     document.body.style.removeProperty('--dwe-fullscreen-rail-offset');
     fullscreenMotion = undefined;
@@ -124,31 +137,54 @@ export function installSidebarMotion(sidebar) {
     if (!bounds.width) return;
     measureFullscreen(panel);
     fullscreenResize.observe(panel);
-    const startWidth = fromPush ? pushWidths.get(panel) ?? bounds.width / 3 : 0;
-    const edge = bounds.right - startWidth;
+    const previous = fromPush && pushBounds.get(panel);
+    pushBounds.delete(panel);
+    const edge = previous?.rect.left ?? bounds.right - (fromPush ? bounds.width / 3 : 0);
     const railWidth = Number.parseFloat(getComputedStyle(panel).paddingLeft) || 0;
-    const railOffset = Math.max(0, edge - bounds.left - railWidth) + 'px';
+    const railOffset = Math.max(0, edge - bounds.left - 110 * unit) + 'px';
     panel.style.setProperty('--dwe-fullscreen-rail-offset', railOffset);
     document.body.style.setProperty('--dwe-fullscreen-rail-offset', railOffset);
     panel.dataset.dweSidebarFullscreenEnter = '';
     const animations = [];
     const timing = { duration: 330, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' };
     for (const [item, rect] of fullscreenBounds.get(panel)) {
-      const inset = Math.min(rect.width, edge - rect.left);
-      if (inset <= 0) continue;
-      animations.push(item.animate([{ clipPath: 'inset(0 0 0 ' + inset + 'px)' }, { clipPath: 'inset(0)' }], timing));
+      // Anchor the native tab row to the old upper window. Reveal more
+      // rows and columns as it grows instead of stretching text or taking
+      // a snapshot of the lower reader. Preserve the live split ratio.
+      const start = previous?.rect;
+      const dockLeft = bounds.left + railWidth;
+      const dockWidth = Math.max(1, bounds.width - railWidth);
+      const x = (rect.left - dockLeft) / dockWidth;
+      const y = (rect.top - bounds.top) / Math.max(1, bounds.height);
+      const startWidth = start?.width ?? Math.max(0, bounds.right - edge);
+      const startHeight = start?.height ?? bounds.height;
+      const dx = edge + x * startWidth - rect.left;
+      const dy = (start?.top ?? bounds.top) + y * startHeight - rect.top;
+      const right = Math.max(0, rect.width * (1 - startWidth / dockWidth));
+      const bottom = Math.max(0, rect.height * (1 - startHeight / Math.max(1, bounds.height)));
+      const radius = previous?.radius || 0;
+      const l = rect.left <= dockLeft + 1 ? radius : 0;
+      const r = rect.right >= bounds.right - 1 ? radius : 0;
+      const corners = [l, r, r, l].join('px ') + 'px';
+      animations.push(item.animate([
+        { transform: 'translate(' + dx + 'px,' + dy + 'px)', clipPath: 'inset(0 ' + right + 'px ' + bottom + 'px 0 round ' + corners + ')' },
+        { transform: 'none', clipPath: 'inset(0 round 0px)' },
+      ], timing));
     }
     trackFullscreen(panel, animations);
   }
 
   function leaveFullscreen(panel) {
     stopFullscreen();
-    fullscreenResize.unobserve(panel);
     if (!fullscreenMotionEnabled()) return;
+    fullscreenResize.observe(panel);
     const before = fullscreenBounds.get(panel);
     if (!before?.length) return;
     const collapsed = !panel.hasAttribute('data-sidebar-right-open');
     if (collapsed) panel.dataset.dweSidebarFullscreenExit = '';
+    else panel.dataset.dweSidebarRestore = '';
+    const bounds = panel.getBoundingClientRect();
+    const radius = getComputedStyle(panel).borderTopLeftRadius;
     const animations = [];
     const timing = { duration: 290, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'both' };
     for (const [item, previous] of before) {
@@ -157,9 +193,15 @@ export function installSidebarMotion(sidebar) {
         animations.push(item.animate([{ clipPath: 'inset(0)' }, { clipPath: 'inset(0 0 0 100%)' }], timing));
       } else {
         const current = item.getBoundingClientRect();
-        if (!current.width) continue;
-        const start = 'translateX(' + (previous.left - current.left) + 'px) scaleX(' + previous.width / current.width + ')';
-        animations.push(item.animate([{ transform: start, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], timing));
+        if (!current.width || !current.height || !previous.height) continue;
+        const start = 'translate(' + (previous.left - current.left) + 'px,' + (previous.top - current.top)
+          + 'px) scale(' + (previous.width / current.width) + ',' + (previous.height / current.height) + ')';
+        const left = current.left <= bounds.left + 1 ? radius : '0px';
+        const right = current.right >= bounds.right - 1 ? radius : '0px';
+        animations.push(item.animate([
+          { transform: start, transformOrigin: '0 0', clipPath: 'inset(0 round 0px)' },
+          { transform: 'none', transformOrigin: '0 0', clipPath: 'inset(0 round ' + [left, right, right, left].join(' ') + ')' },
+        ], timing));
       }
     }
     trackFullscreen(panel, animations);
@@ -175,7 +217,7 @@ export function installSidebarMotion(sidebar) {
     if (button.hasAttribute('data-sidebar-right-mode')) {
       if (fullscreenMotionEnabled()) {
         if (panel?.matches(fullscreenPanel)) measureFullscreen(panel);
-        else if (panel?.dataset.sidebarRightPanel === 'push') pushWidths.set(panel, panel.getBoundingClientRect().width);
+        else rememberWindow(panel);
       }
       return;
     }
@@ -205,8 +247,12 @@ export function installSidebarMotion(sidebar) {
   }
 
   const track = new MutationObserver(records => {
-    if (!motionOff()) return;
     for (const frame of new Set(records.map(record => record.target))) {
+      // Settle the conversation once. Animating the grid would rewrap
+      // every message and notify the sidebar observers on every frame.
+      if (!motionOff() && !frame.querySelector(
+        ':scope > [data-rightbar-col] [data-sidebar-right-panel="push"]:not([hidden] *) > .dwe-panel-layer',
+      )) continue;
       if (allowed?.frame === frame) {
         startSidebarToggle(allowed);
         continue;
@@ -242,8 +288,13 @@ export function installSidebarMotion(sidebar) {
     const active = records.filter(({ target }) => target.matches(panelSelector) && target.dataset.sidebarRightSession === sessionId);
     const panel = active[0]?.target;
     if (!panel || panel.closest('[hidden]')) return;
+    syncStack?.(panel);
+    if (panel.closest('[data-dwe-sidebar-handoff]')) {
+      stopFullscreen();
+      return;
+    }
     if (!active.some(record => record.attributeName === 'data-sidebar-right-panel')) {
-      if (panel.matches(fullscreenPanel) && fullscreenMotionEnabled()) fullscreenResize.observe(panel);
+      if (panel.hasAttribute('data-sidebar-right-open') && fullscreenMotionEnabled()) fullscreenResize.observe(panel);
       else {
         fullscreenResize.unobserve(panel);
         if (fullscreenMotion?.panel === panel) stopFullscreen();
@@ -266,7 +317,7 @@ export function installSidebarMotion(sidebar) {
     if (!fullscreenMotionEnabled()) return;
     const sessionId = sidebar.mounted.getSnapshot();
     if (!sessionId) return;
-    const panel = document.querySelector(fullscreenPanel + '[data-sidebar-right-session="' + CSS.escape(sessionId) + '"]');
+    const panel = document.querySelector('[data-sidebar-right-panel][data-sidebar-right-open][data-sidebar-right-session="' + CSS.escape(sessionId) + '"]');
     if (panel) fullscreenResize.observe(panel);
   }
   watchCurrentFullscreen();

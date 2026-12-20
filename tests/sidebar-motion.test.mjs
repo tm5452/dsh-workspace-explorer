@@ -4,7 +4,7 @@ import { installSidebarMotion } from '../src/client/sidebar-motion.js';
 
 const widthProperty = '--dwe-sidebar-conversation-width';
 
-function fixture(t, opening, { nativeTrack = true, delayed = false, viewTransitions = true, motionOff = true, reducedMotion = false } = {}) {
+function fixture(t, opening, { nativeTrack = true, drawer = false, delayed = false, viewTransitions = true, motionOff = true, reducedMotion = false } = {}) {
   const frames = new Map();
   const timers = new Map();
   const fades = [];
@@ -50,6 +50,7 @@ function fixture(t, opening, { nativeTrack = true, delayed = false, viewTransiti
   }
   const frame = {
     dataset: {},
+    querySelector: selector => selector.includes('.dwe-panel-layer') ? (drawer ? panel : null) : column,
     style: { gridTemplateColumns: columns.at(-1) },
     hasAttribute: name => name === 'data-rightbar-collapsed' && collapsed,
     getAnimations: () => nativeTrack ? [grid] : [],
@@ -155,6 +156,13 @@ test('when the system requests reduced motion, the low-effects open skips the cr
 });
 
 for (const opening of [false, true]) {
+  test('the floating drawer settles the conversation track once on ' + (opening ? 'open' : 'close'), t => {
+    const { frame, fades, conversation } = fixture(t, opening, { drawer: true, motionOff: false });
+    assert.equal(frame.dataset.dweSidebarTrackInstant, '');
+    assert.equal(conversation.properties.has(widthProperty), false);
+    assert.equal(fades.length, 0);
+  });
+
   test('normal mode leaves native sidebar ' + (opening ? 'opening' : 'closing') + ' alone', t => {
     const { conversation, frame, fades, timers } = fixture(t, opening, { motionOff: false });
     assert.equal(conversation.properties.has(widthProperty), false);

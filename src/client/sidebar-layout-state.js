@@ -17,7 +17,7 @@ export function saveSidebarLayout(group, { viewList, activeView, sidebarPlacemen
     address: view.address, path: view.path, root: view.workspaceRoot,
     scroll: view.saved.folderScroll?.path === view.path ? view.saved.folderScroll : undefined,
     limit: view.saved.limit,
-    previewOpen: view.saved.state?.previewOpen ?? view.initialPreviewOpen,
+    previewOpen: view.saved.state?.previewOpen ?? false,
     preview: view.saved.state?.previewStack && {
       active: view.saved.state.previewStack.active,
       tabs: view.saved.state.previewStack.tabs.map(({ id, file, root, confirmed }) => ({ id, file, root, confirmed })),

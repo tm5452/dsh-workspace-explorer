@@ -1,3 +1,4 @@
+import { conversationFileViews } from './preferences.js';
 import { createDragIcon } from '../ui/drag-icon.js';
 import { createSidebarDropOverlay } from '../ui/drop-overlay.js';
 import { createPreviewPageOverlay, previewPageAt } from './preview-drop.js';
@@ -38,7 +39,17 @@ export function installConversationDrop(mounted, readFile, openPreview) {
   }
 
   function layout() {
-    if (gesture?.file) overlay.layout(gesture.conversation);
+    if (gesture?.file) overlay.layout(gesture.conversation, gesture.lower);
+  }
+
+  function targetAt(event) {
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const lower = hit?.closest?.('.dwe-panel-lower');
+    if (gesture.lower !== lower) {
+      gesture.lower = lower;
+      layout();
+    }
+    return hit;
   }
 
   function move(event) {
@@ -66,8 +77,8 @@ export function installConversationDrop(mounted, readFile, openPreview) {
     }
     event.preventDefault();
     icon.move(event.clientX, event.clientY);
-    const label = gesture.file.review ? '拖到此处打开 DSH 差异审阅' : '拖到此处打开文件';
-    const page = previewPageAt(document.elementFromPoint(event.clientX, event.clientY), gesture.file.sessionId);
+    const page = previewPageAt(targetAt(event), gesture.file.sessionId);
+    const label = page ? '拖到此处打开文件' : '拖到此处' + conversationFileViews.split;
     overlay.show(event.clientX, event.clientY, { label, covered: Boolean(page) });
     previewOverlay.show(page, true, label);
   }
@@ -75,12 +86,14 @@ export function installConversationDrop(mounted, readFile, openPreview) {
   function release(event) {
     if (gesture?.pointerId !== event.pointerId || event.button !== 0) return;
     const { file } = gesture;
-    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const hit = file && targetAt(event);
     const page = file && previewPageAt(hit, file.sessionId);
     const shouldOpen = file && (page || overlay.contains(event.clientX, event.clientY));
     reset();
     if (!shouldOpen) return;
-    const paneId = page?.dataset.dwePreviewPane ?? hit?.closest('[data-sidebar-right-panel] [data-dockkit-pane]')?.dataset.dockkitPane;
+    const paneId = page?.dataset.dwePreviewPane
+      ?? hit?.closest('[data-dwe-origin-pane]')?.dataset.dweOriginPane
+      ?? hit?.closest('[data-sidebar-right-panel] [data-dockkit-pane]')?.dataset.dockkitPane;
     openPreview(file, paneId, page?.dataset.dwePreviewPage);
   }
 

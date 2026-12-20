@@ -55,3 +55,23 @@ test('shrinking a split follows visible files but leaves manually scrolled-away 
   stop();
   assert.ok(disposed);
 });
+
+test('expansion returns to the original fraction after interruptions and rounding', t => {
+  const {list,row}=example();
+  let measure;
+  globalThis.ResizeObserver=class { constructor(fn){measure=fn;} observe(){} disconnect(){} };
+  t.after(()=>{delete globalThis.ResizeObserver;});
+  const stop=watchPreviewRow(list,row);
+  for (const height of [541,427,230,250,240,390,551,600]) {
+    list.clientHeight=height+26;
+    measure();
+    list.scrollTop=Math.round(list.scrollTop);
+    assert.ok(Math.abs(readPreviewRow(list,row).center-height*.75)<=.5);
+  }
+  assert.equal(list.scrollTop,1000);
+  list.clientHeight=326;measure();
+  list.scrollTop=1300;
+  list.clientHeight=626;measure();
+  assert.equal(list.scrollTop,1150);
+  stop();
+});

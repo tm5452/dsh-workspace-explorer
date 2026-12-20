@@ -7,11 +7,10 @@ import {
   musicSnapshot, subscribeMusic, musicProgress, subscribeMusicProgress,
   trackKey, watchMusicShortcut, toggleShortcutMusic,
 } from './music-player.js';
-import { distinctName } from './file-commands.js';
+import { distinctNames } from './file-commands.js';
 import { FileMenu } from './file-menu.js';
 import { fileIcon } from './file-icon.js';
 import { icon } from './interface-icon.js';
-import { createDropFrame } from './drop-overlay.js';
 import { shortcutDropTarget } from './preview-shortcut-drop.js';
 import { releaseShortcut, shortcutReleaseVelocity } from './preview-shortcut-release.js';
 import { createTabDragIcon } from './drag-icon.js';
@@ -19,19 +18,11 @@ import { createShortcutRailMotion } from './preview-shortcut-rail-motion.js';
 
 const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = react;
 const slotSelector = '[data-dwe-float-dock-slot]';
-function openSidebar(sessionId) {
-  if (!sessionId) return;
-  const panel = document.querySelector('[data-sidebar-right-panel][data-sidebar-right-open][data-sidebar-right-session="'
-    + CSS.escape(sessionId) + '"]');
-  if (panel && !panel.closest('[inert], [hidden], [aria-hidden="true"]')) return panel;
-}
-
 export function PreviewWindowButtons({
-  closeLabel = '关闭侧栏预览', minimize, dockFile, openFloat, returnInline, maximize, close, raise, locateNew, openSystem,
+  closeLabel = '关闭预览', closeInMenu = false, minimize, openFloat, returnInline, maximize, close, raise, locateNew, openSystem, fileActions,
 }) {
   const closeGlyph = 'dsw-icon-close-outline-regular';
   const modes = [
-    [previewActions.sidebar, dockFile],
     [previewActions.float, openFloat],
     [previewActions.fullscreen, maximize],
   ].map(([[label, glyph], run]) => [glyph, label, run]);
@@ -39,6 +30,7 @@ export function PreviewWindowButtons({
   const secondary = modes.filter(action => action[2]);
   if (returnInline || locateNew) secondary.push(['file-folder', '在新标签中定位', locateNew ?? (() => returnInline(true))]);
   if (openSystem) secondary.push(['external', '用默认应用打开', openSystem]);
+  if (closeInMenu && close) secondary.push(['close', closeLabel, close]);
   const showMore = event => {
     if (menu) { closeMenu(true); return; }
     const trigger = event.currentTarget;
@@ -48,7 +40,7 @@ export function PreviewWindowButtons({
     ['float-minimize', '最小化', minimize],
     ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false)), 'preview-return'],
     ['more', '更多预览操作', secondary.length && showMore],
-    ['close', closeLabel, close],
+    ['close', closeLabel, !closeInMenu && close],
   ];
   const contextMenu = event => {
     event.preventDefault();
@@ -75,33 +67,34 @@ export function PreviewWindowButtons({
     if (restore === true) menu?.focus?.focus({ preventScroll: true });
     setMenu(null);
   }, [menu]);
+  const extra = menu && fileActions?.();
+  const groups = extra ? extra.groups.map(group => ({
+    ...group, items: group.items.filter(item => !openSystem || item.id !== 'system'),
+  })) : [];
   return h(react.Fragment, null, ...controls, menu && h(FileMenu, {
     menu, close: closeMenu, label: '更多预览操作',
-    groups: [{ label: '打开方式', items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) }],
-    invoke: id => { closeMenu(true); secondary.find(action => action[0] === id)?.[2]?.(); },
+    groups: [{ label: '打开方式', items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) }, ...groups],
+    invoke: id => {
+      closeMenu(true);
+      const action = secondary.find(item => item[0] === id);
+      if (action) action[2]();
+      else extra?.invoke(id);
+    },
   }));
 }
 
-export function PreviewFloatControls({ dock, entry, dockFile, openFloat, returnInline }) {
+export function PreviewFloatControls({ dock, entry, openFloat, returnInline }) {
   useSyncExternalStore(dock.subscribe, dock.getWindowSnapshot);
   if (!entry.floatControls) return null;
   const maximized = Boolean(entry.window?.maximized);
   const hasFile = entry.stack.tabs.length > 0;
   return reactDom.createPortal(h(PreviewWindowButtons, {
     minimize: hasFile ? () => dock.minimize(entry) : undefined,
-    dockFile: hasFile && dockFile,
     openFloat: maximized && (hasFile ? openFloat : () => dock.maximize(entry, false)),
     returnInline: hasFile && returnInline,
     maximize: !maximized && (() => dock.maximize(entry, true)),
     raise: () => dock.raise(entry),
   }), entry.floatControls);
-}
-
-function ShortcutOutline({ mode }) {
-  return h('svg', { className: 'dwe-float-dock-outline', viewBox: '0 0 26 26', 'aria-hidden': true, focusable: 'false' },
-    mode === 'maximized'
-      ? h('rect', { x: 1.5, y: 1.5, width: 23, height: 23, rx: 5.5 })
-      : h('path', { strokeLinecap: 'round', d: 'M12.5 1.5H7A5.5 5.5 0 0 0 1.5 7V19A5.5 5.5 0 0 0 7 24.5H12.5' }));
 }
 
 // Subscribe to the clock only for the current track. The rail and other
@@ -137,15 +130,14 @@ function MusicShortcut({ file, root, mime, label }) {
     }, mediaIcon(playing || loading ? 'pause' : 'play', 11)));
 }
 
-function DockShortcut({ dock, label, entry, floating, displayed, windowMode, openMenu, activate, close, drop, reorder, getSessionId, getDropPreview, prepareShortcutLoad }) {
+function DockShortcut({ dock, label, entry, displayed, openMenu, activate, close, drop, reorder, getSessionId, getDropPreview, prepareShortcutLoad }) {
   const drag = useRef(null);
   const suppressClick = useRef(false);
   const attach = useCallback(node => dock.setShortcutSlot(entry, node), [dock, entry]);
   const { file, root } = entry.stack.tabs[0];
   const mime = audioType(file.name);
   const media = thumbnailType(file.name);
-  const previewMode = floating && entry.window?.maximized ? 'maximized' : windowMode ? 'window' : 'sidebar';
-  const mode = { maximized: '全屏', window: '小窗', sidebar: '侧栏' }[previewMode];
+  const mode = entry.window?.maximized ? '全屏' : '小窗';
   const flightState = useSyncExternalStore(dock.subscribe, () => dock.shortcutFlightState(entry));
 
   useEffect(() => () => drag.current?.cancel(), []);
@@ -165,8 +157,6 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
     let face;
     let label;
     const samples = [{ x, y, time: event.timeStamp }];
-    let paneHint;
-    let highlightedPane;
     let insertion;
     let geometry;
     let geometryDirty = true;
@@ -175,7 +165,6 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
     let resize;
     const rail = shelf.closest('.dwe-sidebar-header-controls');
     let railChanges;
-    let watched = new Set();
     let badgeX;
     let badgeY;
 
@@ -184,7 +173,6 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
       controller.abort();
       resize?.disconnect();
       railChanges?.disconnect();
-      paneHint?.dispose();
       insertion?.node.removeAttribute('data-dwe-float-insert');
       source.removeAttribute('data-dwe-float-dragging');
       badge?.dispose();
@@ -192,20 +180,11 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
     }
 
     function measureTargets(sessionId) {
-      const panel = openSidebar(sessionId);
-      const panes = [...(panel?.querySelectorAll('[data-dockkit-pane]') ?? [])]
-        .filter(node => !node.closest('[data-dockkit-float], [inert], [hidden], [aria-hidden="true"]'))
-        .map(node => ({ id: node.dataset.dockkitPane, node, rect: node.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.width > 0 && rect.height > 0);
       const slots = [...shelf.querySelectorAll(slotSelector)].map(node => ({ node, rect: node.getBoundingClientRect() }));
-      const elements = new Set([shelf, ...panes.map(({ node }) => node)]);
-      if (panel) elements.add(panel);
-      for (const element of watched) if (!elements.has(element)) resize.unobserve(element);
-      for (const element of elements) if (!watched.has(element)) resize.observe(element, { box: 'border-box' });
-      watched = elements;
+      resize.observe(shelf, { box: 'border-box' });
       geometry = { sessionId, width: document.documentElement.clientWidth, height: document.documentElement.clientHeight,
         shelf: shelf.getBoundingClientRect(), fullscreen: Boolean(shelf.closest('[data-dwe-shortcuts-fullscreen]')),
-        panes, slots };
+        slots };
       geometryDirty = false;
     }
 
@@ -263,10 +242,9 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
       }
       event.preventDefault();
       positionBadge(event);
-      badge.element.toggleAttribute('data-dwe-shortcut-open-zone', mode === 'window' || mode === 'sidebar');
+      badge.element.toggleAttribute('data-dwe-shortcut-open-zone', mode === 'window');
       badge.element.toggleAttribute('data-dwe-shortcut-label-right', event.clientX < 150);
       const nextLabel = mode === 'window' ? '小窗打开'
-        : mode === 'sidebar' ? (destination.paneId ? '' : '右侧栏打开')
         : mode === 'reorder' ? '调整顺序' : '';
       if (nextLabel !== labelText) label.textContent = labelText = nextLabel;
       const nextInsertion = mode === 'reorder' ? insertionAt(event.clientY) : undefined;
@@ -274,13 +252,6 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
         insertion?.node.removeAttribute('data-dwe-float-insert');
         insertion = nextInsertion;
         insertion?.node.setAttribute('data-dwe-float-insert', insertion.after ? 'after' : 'before');
-      }
-      const nextPane = destination?.node
-        ? geometry.panes.find(pane => pane.node === destination.node) : undefined;
-      if (highlightedPane !== nextPane) {
-        if (highlightedPane?.node !== nextPane?.node) paneHint?.hide();
-        highlightedPane = nextPane;
-        if (nextPane) (paneHint ??= createDropFrame('shortcut')).show(nextPane.rect, true);
       }
     }
 
@@ -301,17 +272,6 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
         dock.startShortcutRelease(finished => {
           const locate = point => getDropPreview(entry, point);
           const velocity = shortcutReleaseVelocity(samples, event.timeStamp);
-          if (destination.mode === 'sidebar') {
-            try {
-              const target = getDropPreview(entry, destination, true)?.bounds;
-              dock.dropSidebarShortcut(entry, face, target, velocity,
-                () => session === getSessionId() && drop(entry, destination), destination.paneId);
-            } finally {
-              released.dispose();
-              finished();
-            }
-            return;
-          }
           const load = prepareShortcutLoad?.(entry);
           const finish = () => {
             try { load?.finish(); } finally { finished(); }
@@ -339,7 +299,7 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
 
   return h('div', {
     ref: attach, className: 'dwe-float-dock-slot', 'data-dwe-float-dock-slot': entry.address,
-    'data-dwe-preview-mode': previewMode, 'data-dwe-music': mime || undefined,
+    'data-dwe-music': mime || undefined,
     onFocus: event => {
       if (event.target.matches(':focus-visible')) event.currentTarget.setAttribute('data-dwe-shortcut-keyboard-focus', '');
     },
@@ -361,7 +321,7 @@ function DockShortcut({ dock, label, entry, floating, displayed, windowMode, ope
       openMenu(entry, event);
     },
     onPointerDown: start,
-  }, h('span', { className: 'dwe-float-dock-file-icon' }, fileIcon(file.name)), h(ShortcutOutline, { mode: previewMode })),
+  }, h('span', { className: 'dwe-float-dock-file-icon' }, fileIcon(file.name))),
   h('span', { className: 'dwe-float-dock-label' },
     mime && h(MusicShortcut, { file, root, mime, label }),
     h('span', { className: 'dwe-float-dock-label-content', 'aria-hidden': true },
@@ -378,12 +338,23 @@ function plusIcon() {
     h('path', { d: 'M8 2V14M2 8H14', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', fill: 'none' }));
 }
 
-export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, move, inlineShortcutWindow,
+export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, switchPreview,
   getSessionId, getDropPreview, prepareShortcutLoad, motionEnabled,
 }) {
   useSyncExternalStore(dock.subscribe, dock.getWindowSnapshot);
   const [menu, setMenu] = useState();
   const moreOpen = menu?.source === 'rail';
+  const railGroup = moreOpen && host.closest('[data-dwe-shortcuts-fullscreen]');
+  const sidebarItems = railGroup ? [
+    ['mode', '退出全屏', 'preview-exit-fullscreen'],
+    ['split', '分栏', 'preview-open-sidebar'],
+    ['sidebar-toggle', '收起右侧栏', 'dock-to-sidebar'],
+  ].flatMap(([key, fallback, glyph]) => {
+    const button = railGroup.querySelector('[data-dwe-' + key + '-proxy]');
+    if (!button || button.hidden || button.inert) return [];
+    return [{ id: key, label: button.getAttribute('aria-label') || fallback, icon: icon(glyph),
+      disabled: button.disabled, run: () => button.click() }];
+  }) : [];
   const closeMenu = useCallback(restore => {
     if (restore === true) menu?.trigger?.focus({ preventScroll: true });
     setMenu(undefined);
@@ -399,7 +370,7 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
   }, [host, motionEnabled]);
   const rows = [...shortcuts].sort((a, b) => (a.entry.window?.shortcutOrder ?? Infinity) - (b.entry.window?.shortcutOrder ?? Infinity));
   const entries = rows.map(({ entry }) => entry);
-  const paths = entries.map(item => item.stack.tabs[0]?.file.absolute);
+  const labels = distinctNames(entries.map(item => item.stack.tabs[0]?.file.absolute));
   function closeShortcut(entry, mode, event) {
     rail.current?.hold(event);
     const targets = mode === 'all' ? entries : mode === 'below' ? entries.slice(entries.indexOf(entry) + 1) : [entry];
@@ -414,12 +385,11 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
   });
   const index = entries.indexOf(menu?.entry);
   const closeAll = { id: 'all', label: '关闭全部', icon: icon('close'), destructive: true, disabled: !entries.length };
-  const windowMode = ({ floating, entry }) => floating && (entry.window?.minimizedFromInline
-    ? inlineShortcutWindow : !entry.window?.restoreToSidebar);
-  const menuWindowMode = index >= 0 && windowMode(rows[index]);
+  const isMaximized = Boolean(menu?.entry?.window?.maximized);
+  const switchAction = isMaximized ? previewActions.float : previewActions.fullscreen;
   return reactDom.createPortal(h(react.Fragment, null,
     ...rows.map((row, position) => h(DockShortcut, { key: row.entry.key, dock, ...row,
-      label: distinctName(paths[position], paths, position) || row.entry.stack.tabs[0].file.name, windowMode: windowMode(row),
+      label: labels[position] || row.entry.stack.tabs[0].file.name,
       activate: (entry, button, event) => {
         rail.current?.hold(event);
         activate(entry, button);
@@ -439,8 +409,9 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
         if (id === 'empty') openEmpty();
         else if (id === 'minimize') dock.minimizeAll();
         else if (id === 'all' && entries.length) closeShortcut(entries[0], 'all');
+        else sidebarItems.find(item => item.id === id)?.run();
       },
-      groups: [{ label: '小窗操作', items: [
+      groups: [...(sidebarItems.length ? [{ label: '右侧栏', items: sidebarItems }] : []), { label: '小窗操作', items: [
         { id: 'empty', label: '添加空白小窗', icon: plusIcon() },
         { id: 'minimize', label: '收起全部小窗', icon: icon('float-minimize'), disabled: !dock.canMinimizeAll() },
         closeAll,
@@ -450,11 +421,11 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
       menu, close: closeMenu, label: '文件预览操作',
       invoke: mode => {
         closeMenu();
-        if (mode === 'switch') move(menu.entry, !menuWindowMode);
+        if (mode === 'switch') switchPreview(menu.entry, !isMaximized);
         else closeShortcut(menu.entry, mode);
       },
       groups: [{ label: '文件预览操作', items: [
-        { id: 'switch', label: menuWindowMode ? '侧栏打开' : '小窗打开', icon: icon(menuWindowMode ? 'preview-open-sidebar' : 'preview-open-window') },
+        { id: 'switch', label: switchAction[0], icon: icon(switchAction[1]) },
         { id: 'one', label: '关闭', icon: icon('close'), destructive: true },
       ] }, { label: '批量关闭', items: [
         { id: 'below', label: '关闭下方所有', icon: icon('close'), destructive: true, disabled: index === entries.length - 1 },

@@ -1,6 +1,6 @@
 import { isPreviewTab } from './preview-collections.js';
 
-export function installSidebarFade(sidebar) {
+export function installSidebarFade(sidebar, folderKind) {
   if (typeof sidebar.mountedSurface !== 'function') return () => {};
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const shown = new Map();
@@ -33,6 +33,8 @@ export function installSidebarFade(sidebar) {
       '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(currentSession) + '"]',
     );
     if (!currentPanel) return;
+    const handoff = currentPanel.closest?.('[data-dwe-sidebar-handoff]');
+    if (handoff) for (const paneId of animations.keys()) stopAnimation(paneId);
     const first = currentSession !== sessionId || panel !== currentPanel;
     if (first) {
       reset();
@@ -52,7 +54,7 @@ export function installSidebarFade(sidebar) {
       const wasReader = readers.delete(pane.id);
       const reader = isPreviewTab(layout.tabs?.[pane.activeTabId]);
       if (reader) readers.add(pane.id);
-      if (reader || wasReader || !pane.activeTabId || first || reducedMotion.matches || (pane.host === 'dock' && !layout.expanded)) {
+      if (handoff || reader || wasReader || !pane.activeTabId || first || reducedMotion.matches || (pane.host === 'dock' && !layout.expanded)) {
         stopAnimation(pane.id);
         shown.set(pane.id, pane.activeTabId);
         continue;
@@ -63,7 +65,9 @@ export function installSidebarFade(sidebar) {
       if (!body || body.closest('[hidden], [aria-hidden="true"]')) continue;
       shown.set(pane.id, pane.activeTabId);
       stopAnimation(pane.id);
-      const animation = body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+      const folder = folderKind && layout.tabs?.[pane.activeTabId]?.kind === folderKind;
+      const animation = body.animate([{ opacity: folder ? .6 : 0 }, { opacity: 1 }],
+        { duration: folder ? 100 : 180, easing: 'ease-out' });
       animations.set(pane.id, animation);
       animation.onfinish = () => {
         if (animations.get(pane.id) === animation) animations.delete(pane.id);
@@ -72,7 +76,7 @@ export function installSidebarFade(sidebar) {
   }
 
   const observer = new MutationObserver(records => {
-    if (records.some(({ target }) => !target.closest?.('.dwe-host, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces')
+    if (records.some(({ target }) => !target.closest?.('.dwe-host, .dwe-panel-layer, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces')
         && (!panel?.isConnected || panel.contains(target)))) sync();
   });
   observer.observe(document.body, {

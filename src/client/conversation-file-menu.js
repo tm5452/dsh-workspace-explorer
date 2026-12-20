@@ -33,7 +33,7 @@ async function nativeFileActions(menus, target, signal, current) {
 }
 
 export async function runConversationAction(action, { sessionId, path, line }, menus, {
-  current, statFile, locate, openLocal, openPreviewTab, openPreviewFloat, findPreviewFile, pin,
+  current, statFile, locate, openLocal, openPreviewFloat, findPreviewFile, pin,
 }) {
   const metadata = await statFile(sessionId, path);
   if (!current(sessionId)) return;
@@ -70,8 +70,7 @@ export async function runConversationAction(action, { sessionId, path, line }, m
       return;
     }
   }
-  const opened = action === 'sidebar' ? openPreviewTab(file, null, undefined, sessionId)
-    : openPreviewFloat(sessionId, { file, maximized: action === 'fullscreen',
+  const opened = openPreviewFloat(sessionId, { file, maximized: action === 'fullscreen',
       minimized: action === 'shortcut' });
   if (!opened) throw new Error(action === 'shortcut' ? '无法添加到侧列快捷键' : '无法打开文件预览');
 }
@@ -95,12 +94,16 @@ export function uploadedFile(scope, card, sessionId) {
 
 export function installConversationFileMenu(scope, handlers) {
   const { current, changedPath } = handlers;
-  const menus = scope.contextMenus;
+  const menus = scope.contextMenus ?? scope.get?.('contextMenus');
   if (!menus?.open || !menus.register || !menus.resolve) return;
   const open = menus.open;
   const lifetime = new AbortController();
   const options = { capture: true, signal: lifetime.signal };
-  let origin;
+  let origin, clearOrigin;
+  function forgetOrigin() {
+    clearTimeout(clearOrigin);
+    origin = undefined;
+  }
   let pending;
   function cancelLookup() {
     pending?.abort();
@@ -129,23 +132,47 @@ export function installConversationFileMenu(scope, handlers) {
 
   // DSH resolves mentions, attachment links, tool output and delivery cards to
   // session paths itself. Redirect only file targets raised inside this chat.
-  function route(target, point, ...rest) {
+  function chatFile(target, element) {
     const value = target?.value;
-    if ((target?.kind === 'file' || target?.kind === 'image') && typeof value?.path === 'string'
-        && value.path && inConversation(origin ?? document.activeElement, value.sessionId)) {
-      return open.call(this, { kind, value: target }, point, ...rest);
-    }
-    return open.call(this, target, point, ...rest);
+    return (target?.kind === 'file' || target?.kind === 'image') &&
+      typeof value?.path === 'string' && value.path && inConversation(element, value.sessionId);
+  }
+  function route(target, point, ...rest) {
+    const source = origin?.element ?? document.activeElement;
+    return open.call(this, chatFile(target, source) ? { kind, value: target } : target, point, ...rest);
   }
 
+  // Some host triggers retain the original open function. Re-route the
+  // matching occurrence before DSH publishes the menu, never a later one.
+  const stopActive = menus.active?.subscribe?.(() => {
+    const target = menus.active.getSnapshot();
+    const gesture = origin;
+    if (!gesture || !chatFile(target, gesture.element)) return;
+    queueMicrotask(() => {
+      if (lifetime.signal.aborted || gesture !== origin || menus.active.getSnapshot() !== target ||
+          !chatFile(target, gesture.element)) return;
+      open.call(menus, { kind, value: target }, gesture.point());
+    });
+  });
+
   function capture(event) {
-    if (event.type === 'contextmenu' || event.key === 'Escape') cancelLookup();
+    if (event.type === 'contextmenu' || event.key === 'Escape') {
+      forgetOrigin();
+      cancelLookup();
+    }
     if (event.defaultPrevented || (event.type === 'keydown' && (event.repeat || event.isComposing
         || event.ctrlKey || event.altKey || event.metaKey
         || !(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)))) return;
     const element = event.target;
-    origin = element;
-    queueMicrotask(() => { if (origin === element) origin = undefined; });
+    // Browser event dispatch can run a microtask checkpoint between
+    // document capture and React's delegated contextmenu listener.
+    forgetOrigin();
+    origin = { element, point() {
+      if (event.clientX || event.clientY) return { x: event.clientX, y: event.clientY };
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left, y: rect.bottom };
+    } };
+    clearOrigin = setTimeout(forgetOrigin, 0);
     // Quote buttons and the changes list have a click handler but no file target.
     const card = element.closest?.('[data-message-attachments] > span[title]');
     const trigger = card ?? element.closest?.('button[data-dwe-quote-path], ' + changedFileButton);
@@ -162,7 +189,7 @@ export function installConversationFileMenu(scope, handlers) {
     const rect = trigger.getBoundingClientRect();
     const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: rect.left, y: rect.bottom };
     if (ref) return void openUpload(ref, card, sessionId, point);
-    menus.open({ kind: 'file', value: { path, sessionId } }, point);
+    open.call(menus, { kind, value: { kind: 'file', value: { path, sessionId } } }, point);
   }
 
   const removeIcons = scope.slots.inject('contextMenu.icon', function* () {
@@ -193,6 +220,8 @@ export function installConversationFileMenu(scope, handlers) {
   return () => {
     cancelLookup();
     lifetime.abort();
+    forgetOrigin();
+    stopActive?.();
     if (menus.open === route) menus.open = open;
     if (menus.active?.getSnapshot()?.kind === kind) menus.close();
     removeNative();

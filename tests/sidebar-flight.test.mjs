@@ -252,7 +252,7 @@ test('the plugin motion switch preserves drag feedback and a pending drop, while
   assert.equal(cancelled,1);
   assert.doesNotMatch(explorerCss,/data-dwe-motion-off[^{}]*\.(?:dwe-drop-|dwe-float-dock-drag|dwe-shortcut-drop-label)/);
   assert.match(explorerCss,/\.dwe-drop-card\s*\{\s*animation: dwe-drop-card-in/);
-  assert.match(explorerCss,/preview-add-shortcut"\]\s*\{\s*transition: opacity 150ms ease-out, background-color 120ms ease-out/);
+  assert.match(explorerCss,/\.dwe-inline-file > \.dwe-preview-float-controls\s*\{\s*transition: width 150ms ease-out, opacity 150ms ease-out/);
 });
 
 test('a connected page in the parking area waits until its actual sidebar mount', t => {
@@ -266,12 +266,12 @@ test('a connected page in the parking area waits until its actual sidebar mount'
   dock.clearShortcutFlights();
 });
 
-test('the header paints its own light or dark tint before any child layers, and closing suppresses loading', () => {
+test('the header paints its own solid theme background before any child layers, and closing suppresses loading', () => {
   const bar = explorerCss.match(/:is\(\.dwe-head, \.dwe-preview-bar\) \{([^}]+)\}/)[1];
-  assert.match(bar, /--dwe-header-rgb: 255 255 255/);
-  assert.match(bar, /background-color: rgb\(var\(--dwe-header-rgb\) \/ 40%\)/);
-  assert.doesNotMatch(bar, /background-image|opacity:/);
-  assert.match(explorerCss, /body\[data-ds-dark-theme\] :is\(\.dwe-head, \.dwe-preview-bar\) \{[^}]*--dwe-header-rgb: 21 21 23/);
+  assert.match(bar, /background-color: var\(--dwe-tool-background, #fff\)/);
+  assert.doesNotMatch(bar, /background-image|opacity:|backdrop-filter/);
+  assert.match(explorerCss, /body\[data-ds-dark-theme\] :is\(\.dwe-head, \.dwe-preview-bar\) \{[^}]*background-color: var\(--dwe-tool-background, #151517\)/);
+  assert.doesNotMatch(explorerCss, /\.dwe-header-blur|--dwe-header-rgb/);
   assert.ok(!explorerCss.includes('[data-dwe-retracting] .dwe-preview-loading-cover { display: none'));
   assert.ok(explorerCss.includes('.dwe-preview-loading-cover.dwe-sidebar-loading-cover'));
   assert.match(explorerCss, /\.dwe-preview-loading-cover\[data-ready\] \{ transition: opacity 180ms/);
@@ -626,14 +626,10 @@ test('reopening before shortcut mount cancels the wait without parking',t=>{
   assert.equal(entry.host.animations.length,0);
 });
 
-test('only inline Office scrolls under the frosted header, keeping standalone controls below it',()=>{
-  const selectors=explorerCss.split('--dwe-preview-top-inset: var(--dwe-preview-bar-height)')[0].split('}').at(-1);
-  const start=selectors.indexOf('.dwe-preview-pane-host ');
-  const common=selectors.indexOf('),\n.dwe-preview-bar + .dwe-preview-body:has(');
-  assert.ok(start>=0&&common>start);
-  assert.ok(selectors.slice(start,common).includes('.dwe-office-preview'));
-  assert.ok(!selectors.slice(common).includes('.dwe-office-preview'));
-  assert.ok(selectors.slice(common).includes('.dwe-pdf-scroll'));
+test('inline controls float over the full scroll surface and only media skips its top inset',()=>{
+  assert.match(explorerCss,/\.dwe-preview-pane-host > \.dwe-preview > header\.dwe-preview-bar \{[^}]*background: transparent; pointer-events: none/);
+  assert.match(explorerCss,/\.dwe-preview-pane-host > \.dwe-preview > \.dwe-preview-body \{[^}]*margin-block-start: calc\(-1 \* var\(--dwe-preview-bar-height\)\)/);
+  assert.match(explorerCss,/\.dwe-preview-body:has\(\.dwe-image-scroll, \.dwe-video-viewport\) \{\s*--dwe-preview-top-inset: 0px/);
   assert.ok(explorerCss.includes('.dwe-office-preview[data-dwe-outline]'));
 });
 
@@ -854,4 +850,36 @@ test('a disabled motion preference skips file-open animations',t=>{
   entry.target={floating:false};
   dock.animateFileOpen(entry,false);
   assert.equal(entry.host.animations.length,0);
+});
+
+test('first shortcut click waits for the native float, then reverses immediately without extra writes', t => {
+  const {dock,entry,button,page,tick}=fixture(t);
+  const saved=globalThis.window;
+  globalThis.window=new Box();
+  t.after(()=>{if(saved)globalThis.window=saved;else delete globalThis.window;});
+  let writes=0;
+  const service=createPreviewFloatDock({motionEnabled:()=>true,focus(){},persist(){writes++;}});
+  service.setShortcutSlot(entry,button);
+  const origin=service.shortcutOrigin(entry,button);
+  service.animateFileOpen(entry,true,origin);
+  const floating=new Box(page.bounds);
+  entry.target={floating:true};
+  const disconnect=service.connect(entry,floating);
+  service.fileOpenMounted(entry);
+  service.fileOpenMounted(entry);
+  assert.equal(floating.animations.length,1);
+  const first=floating.animations[0];
+  assert.ok(first.frames[0].transform.includes('scale'));
+  assert.notEqual(first.frames[0].transform,first.frames[1].transform);
+  const initial=writes;
+  service.minimize(entry);
+  assert.ok(first.cancelled);
+  assert.equal(floating.animations.length,2);
+  service.restore(entry);
+  assert.ok(floating.animations[1].cancelled);
+  assert.equal(floating.animations.length,3);
+  assert.equal(writes,initial);
+  floating.animations[2].onfinish();tick();
+  assert.ok(!floating.hasAttribute('data-dwe-float-motion'));
+  disconnect();dock.clearShortcutFlights();
 });

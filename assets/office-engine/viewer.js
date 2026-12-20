@@ -10,10 +10,10 @@
   if (location.protocol === 'about:') {
     function receive(event) {
       if (event.source !== parent || event.origin !== origin || event.data?.type !== 'dwe-office-open') return;
-      const { file, name, dark, inset, outlineTop } = event.data;
+      const { file, name, dark, inset, outlineTop, fullPanel } = event.data;
       if (!(file instanceof Blob) || !file.size || typeof name !== 'string' || !name) return;
       window.removeEventListener('message', receive);
-      openOffice(file, name, dark, inset, outlineTop);
+      openOffice(file, name, dark, inset, outlineTop, fullPanel);
     }
     window.addEventListener('message', receive);
     send('waiting');
@@ -28,9 +28,9 @@
   }
   const file = new URL('/api/dsh.workspaceExplorer/thumbnail', location.href);
   file.searchParams.set('ticket', ticket);
-  openOffice(file.href, name, params.get('theme') === 'dark', Number(params.get('inset')), Number(params.get('outlineTop')));
+  openOffice(file.href, name, params.get('theme') === 'dark', Number(params.get('inset')), Number(params.get('outlineTop')), params.get('fullPanel') === 'true');
 
-  function openOffice(source, name, dark, topInset, outlineTop) {
+  function openOffice(source, name, dark, topInset, outlineTop, fullPanel) {
     const container = document.getElementById('office-view');
     const theme = mode => ({
       mode,
@@ -43,9 +43,10 @@
     let viewer;
     let inset = 0;
     let sheetZoom = 1;
-    function setAppearance(dark, topInset, outlineTop) {
+    function setAppearance(dark, topInset, outlineTop, fullPanel) {
       const mode = dark ? 'dark' : 'light';
       const html = document.documentElement;
+      html.toggleAttribute('data-full-panel', fullPanel === true);
       const nextInset = !workbook && Number.isFinite(topInset) ? Math.max(0, Math.min(64, topInset)) : 0;
       if (outlineTop > 0 && outlineTop <= 100) html.style.setProperty('--dwe-office-outline-top', outlineTop + 'px');
       if (html.dataset.theme === mode && inset === nextInset) return;
@@ -56,10 +57,10 @@
       viewer?.update({ theme: theme(mode), previewInset: inset / sheetZoom });
     }
 
-    setAppearance(dark, topInset, outlineTop);
+    setAppearance(dark, topInset, outlineTop, fullPanel);
     window.addEventListener('message', event => {
       if (event.source !== parent || event.origin !== origin || event.data?.type !== 'dwe-office-appearance') return;
-      setAppearance(event.data.dark === true, event.data.inset, event.data.outlineTop);
+      setAppearance(event.data.dark === true, event.data.inset, event.data.outlineTop, event.data.fullPanel);
     });
 
     // Avoid navigations away from the local preview when a document contains links.

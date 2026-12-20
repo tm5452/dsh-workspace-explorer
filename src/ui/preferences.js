@@ -1,4 +1,4 @@
-import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
+import { buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
   quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
 import { localHomeLabel } from './platform.js';
@@ -25,7 +25,7 @@ function PreferenceRow({ label, illustration, description, value, options, range
   return h('div', { className: 'dwe-preference-row' },
     h(PreferenceLabel, { id, label, illustration, description }),
     range ? h('div', { className: 'dwe-preference-range' },
-      h('input', { ...control, type: 'range', min: range.min, max: range.max, step: 1, value,
+      h('input', { ...control, type: 'range', min: range.min, max: range.max, step: range.step ?? 1, value,
         'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) }),
       h('output', { htmlFor: id }, displayValue))
       : options ? h('div', { className: 'dwe-preference-select' },
@@ -47,7 +47,7 @@ export function ExplorerPreferences({ preferences }) {
   const navigationHeading = useId();
   const presetGroup = useId();
   const currentPreset = matchingFileOpenPreset(state);
-  const { tabScope, gesturesEnabled, gestures, bottomPreviewMode, workspaceTabsAutoCollapse,
+  const { tabScope, gesturesEnabled, gestures, workspaceTabsAutoCollapse,
     favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
@@ -59,18 +59,11 @@ export function ExplorerPreferences({ preferences }) {
         h('label', { key: preset.label, className: 'dwe-preference-preset' },
           h('input', { type: 'radio', name: presetGroup, checked: currentPreset === preset,
             onChange: () => preferences.update(preset.settings) }),
-          h('span', null, h('strong', null, preset.label), h('small', null, preset.description),
-            h('small', null, '底部预览 · ' + bottomPreviewModes[preset.settings.bottomPreviewMode]))))),
+          h('span', null, h('strong', null, preset.label), h('small', null, preset.description))))),
       h('section', { className: 'dwe-advanced' }, h('h3', null, '自定义打开方式'),
         h('div', { className: 'dwe-preference-rows' },
           setting('conversationFileView', '点击会话文件', conversationFileView, conversationFileViews),
-          setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions),
-          setting('bottomPreviewMode', '底部预览窗格设置', bottomPreviewMode, bottomPreviewModes,
-            { description: {
-              open: '新建标签或切换目录时自动展开底部预览。',
-              closed: '点击右下角按钮可临时展开，切换目录、前进、后退或新建标签时收起。',
-              click: '选中或定位文件时展开预览，没有文件选中时收起。',
-            }[bottomPreviewMode] }))),
+          setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions))),
       h('div', { className: 'dwe-preference-motion' },
         h(PreferenceRow, {
           label: '减少动态效果', description: '右侧栏开关改用淡化，关闭点击飞行动画、鼠标手势轨迹和循环动效。拖放动画保持开启。', value: !motionEnabled,
@@ -80,7 +73,7 @@ export function ExplorerPreferences({ preferences }) {
       h('legend', null, '通用布局'),
       h('div', { className: 'dwe-preference-rows' },
         setting('initialSidebarPercent', '初始侧栏占窗口宽度', initialSidebarPercent, undefined,
-          { range: { min: 15, max: 80 }, description: '首次使用时生效。已调整过的侧栏宽度会随布局保存。' }),
+          { range: { min: 15, max: 80, step: 0.01 }, description: '首次使用时生效。已调整过的侧栏宽度会随布局保存。' }),
         h('div', { className: 'dwe-apply-width' },
           h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
             ? '已应用 ' + initialSidebarPercent + '%' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),

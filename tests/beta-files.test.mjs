@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { registerDesktopFiles, scanWindowsDrives } from '../src/host/files.js';
-import { emptySelection, selectEntries, selectOne, pruneSelection, pasteDestination, distinctName,
+import { emptySelection, selectEntries, selectOne, pruneSelection, pasteDestination, distinctName, distinctNames,
   executablePath, affectedSearch } from '../src/ui/file-commands.js';
 import { createPreferences, matchingFileOpenPreset, fileOpenPresets } from '../src/client/preferences.js';
 
@@ -32,6 +32,7 @@ test('short labels expand only when needed', () => {
   assert.equal(distinctName(paths[3], paths, 3), 'test');
   const labels = paths.map((p,i) => distinctName(p, paths, i));
   assert.equal(new Set(labels).size, paths.length);
+  assert.deepEqual(distinctNames(paths), labels);
   assert.equal(executablePath('hello.cmd'), true);
   assert.equal(executablePath('hello.cmd.txt'), false);
 });

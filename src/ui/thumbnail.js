@@ -50,10 +50,14 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
   const video = type.startsWith('video/');
   const media = document.createElement(video ? 'video' : 'img');
   if (video) { media.preload = 'auto'; media.muted = true; }
+  else { media.decoding = 'async'; media.fetchPriority = 'low'; }
   try {
     const firstFrame = waitForFrame(media, video ? 'loadeddata' : 'load', signal);
     media.src = url;
     await firstFrame;
+    // Don't force a synchronous full-resolution decode in drawImage.
+    if (!video && media.decode) await media.decode().catch(() => {});
+    signal.throwIfAborted();
     if (video && !poster && Number.isFinite(media.duration) && media.duration > 0.2) {
       const seeked = waitForFrame(media, 'seeked', signal);
       media.currentTime = Math.min(0.7, media.duration * 0.12);
@@ -71,11 +75,69 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     canvas.getContext('2d').drawImage(media, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/webp', 0.85);
+    // Encode asynchronously so a batch of thumbnails cannot monopolize
+    // the input thread while switching folders.
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .85));
+    signal.throwIfAborted();
+    if (!blob) throw new Error('无法生成缩略图');
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
   } finally {
     media.removeAttribute('src');
     if (video) media.load();
   }
+}
+
+// All tiles in a list share the same viewport and prefetch margin.
+// One observer per scroll root also covers shortcuts in the page viewport.
+const tileObservers = new WeakMap();
+const inactiveLists = new WeakSet();
+
+export function setTileListActive(list, active) {
+  if (active === !inactiveLists.has(list)) return;
+  if (active) inactiveLists.delete(list);
+  else inactiveLists.add(list);
+  const pool = tileObservers.get(list);
+  if (!pool) return;
+  for (const [tile, entry] of pool.visible) {
+    pool.callbacks.get(tile)?.(active ? entry : { isIntersecting: false });
+  }
+}
+
+export function observeTile(element, callback) {
+  const root = element.closest('.dwe-list');
+  const key = root ?? element.ownerDocument;
+  let pool = tileObservers.get(key);
+  if (!pool) {
+    const callbacks = new Map();
+    const visible = new Map();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!callbacks.has(entry.target)) continue;
+        if (entry.isIntersecting) visible.set(entry.target, entry);
+        else visible.delete(entry.target);
+        if (!inactiveLists.has(key)) callbacks.get(entry.target)(entry);
+      }
+    }, { root, rootMargin: '72px 0px' });
+    pool = { callbacks, observer, visible };
+    tileObservers.set(key, pool);
+  }
+  pool.callbacks.set(element, callback);
+  pool.observer.observe(element);
+  return () => {
+    if (pool.callbacks.get(element) !== callback) return;
+    pool.callbacks.delete(element);
+    pool.visible.delete(element);
+    pool.observer.unobserve(element);
+    if (!pool.callbacks.size) {
+      pool.observer.disconnect();
+      tileObservers.delete(key);
+    }
+  };
 }
 
 export function Thumbnail({ path, active, fallback, root, shortcut = false }) {
@@ -95,7 +157,7 @@ export function Thumbnail({ path, active, fallback, root, shortcut = false }) {
       job.controller.abort();
       job = undefined;
     }
-    const observer = new IntersectionObserver(([entry]) => {
+    const stop = observeTile(element, entry => {
       if (!entry.isIntersecting) { cancel(); return; }
       if (job || failed) return;
       const controller = new AbortController();
@@ -111,11 +173,8 @@ export function Thumbnail({ path, active, fallback, root, shortcut = false }) {
       job = { controller, run };
       queue.add(run);
       startNext();
-    }, { root: element.closest('.dwe-list'), rootMargin: '72px 0px' });
-    // A closed sidebar removes the tile from layout, so it does not start
-    // decoding hidden shortcuts. An already decoded still survives reopening.
-    observer.observe(element);
-    return () => { observer.disconnect(); cancel(); };
+    });
+    return () => { stop(); cancel(); };
   }, [active, path, type, image, root, shortcut]);
 
   const video = type?.startsWith('video/');

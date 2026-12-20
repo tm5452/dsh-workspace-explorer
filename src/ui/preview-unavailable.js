@@ -9,6 +9,7 @@ export function PreviewUnavailable({ error } = {}) {
   const oversized = error?.status === 413;
   const unsupported = /此格式没有可用|不支持此格式|不支持的格式/.test(error?.message ?? '');
   const reason = unavailable ? '文件已移动或不存在' : denied ? '没有访问权限或文件不在当前工作区'
+    : unsupported ? '暂不支持预览此文件格式'
     : oversized ? error.message || '文件超出预览大小限制'
     : error?.message || '无法读取文件或暂不支持此格式';
   const button = (label, action) => action && h('button', { type: 'button', onClick: async () => {

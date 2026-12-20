@@ -6,7 +6,7 @@ import { createPreviewPageOverlay, installDesktopPreviewDrop } from '../src/clie
 class Node extends EventTarget {
   children = [];
   attrs = new Map();
-  style = {};
+  style = { setProperty(name, value) { this[name] = value; } };
   dataset = {};
   get isConnected() { return this === document.body || Boolean(this.parentNode?.isConnected); }
   setAttribute(name, val) { this.attrs.set(name, String(val)); }
@@ -21,7 +21,8 @@ class Node extends EventTarget {
     this.parentNode = null;
   }
   getBoundingClientRect() {
-    return this.bounds ?? { left: parseFloat(this.style.left), top: parseFloat(this.style.top), right: innerWidth, bottom: innerHeight };
+    return this.bounds ?? { left: parseFloat(this.style.left), top: parseFloat(this.style.top),
+      right: innerWidth - (parseFloat(this.style.right) || 0), bottom: innerHeight - (parseFloat(this.style.bottom) || 0) };
   }
 }
 function setup() {
@@ -42,11 +43,12 @@ test('conversation, tab and shortcut hints keep the given edges and reuse the ca
   const body = setup();
   for (const kind of ['conversation', 'tabs', 'shortcut']) {
     const overlay = createDropFrame(kind);
-    const rect = { left: 10, right: 1135, top: 32, bottom: 76 };
+    const rect = { left: 10, right: 1135, top: 32, bottom: 76, chatGutter: 312 };
     overlay.show(rect, false);
     const [frame] = body.children;
     const card = frame.children[0].children[0];
     assert.equal(frame.style.inset, '32px 145px 724px 10px');
+    assert.equal(frame.style['--dwe-chat-gutter'], kind === 'conversation' ? '312px' : undefined);
     assert.equal(active(frame), false);
     for (const value of [true, true, false, true]) {
       overlay.show(rect, value);
@@ -81,6 +83,11 @@ test('sidebar keeps its edge-inclusive left/top, exclusive right/bottom and yiel
   sidebar.layout(center);
   assert.equal(sidebar.show(899, 24), false);
   assert.equal(sidebar.show(900, 24), true);
+  const lower = { getBoundingClientRect: () => ({ left: 900, right: 1250, top: 430, bottom: 700, width: 350, height: 270 }) };
+  sidebar.layout(center, lower);
+  assert.equal(sidebar.show(930, 200), false);
+  assert.equal(sidebar.show(930, 500), true);
+  assert.equal(sidebar.contains(1260, 500), false);
   sidebar.dispose();
 });
 
@@ -167,6 +174,10 @@ test('the detached rail accepts tab and desktop references only inside the conve
     drag.finish(x, y);
     assert.equal(count, before + Number(accept));
   }
+  target = content;
+  drag.move(820, 185);
+  assert.equal(active(body.children[0]), false);
+  drag.finish(820, 185);
   target = otherWindow;
   drag.move(780, 185);
   assert.equal(active(body.children[0]), false);
@@ -243,4 +254,30 @@ test('shortcut thumbnails fit opposite the file label and never wrap around a sc
   assert.equal(fit({ left: 117 }, true).width, 100);
   assert.equal(fit({ top: 762, bottom: 790 }).y + 762 + 108, 792);
   assert.equal(fit({ top: 206, bottom: 234 }).y + 206 + 54, 220);
+});
+
+test('inset panel and fullscreen rail exclude gutters from file drops', t => {
+  setup();
+  const overlay = createSidebarDropOverlay();
+  const center = { getBoundingClientRect: () => ({ left: 200, top: 36 }) };
+  let fullscreen = false;
+  const panel = { closest: () => null, getBoundingClientRect: () => fullscreen
+    ? { left: 200, top: 36, right: 1280, bottom: 800, width: 1080, height: 764 }
+    : { left: 900, top: 52, right: 1264, bottom: 784, width: 364, height: 732 } };
+  const original = globalThis.getComputedStyle;
+  t.after(() => { globalThis.getComputedStyle = original; });
+  globalThis.getComputedStyle = () => ({ paddingLeft: fullscreen ? '56px' : '0px' });
+  document.querySelector = () => ({ previousElementSibling: center, getBoundingClientRect: panel.getBoundingClientRect,
+    querySelectorAll: () => [{ closest: () => true }, panel] });
+  overlay.layout(center);
+  assert.equal(overlay.show(901, 51), false);
+  assert.equal(overlay.show(901, 52), true);
+  assert.equal(overlay.contains(1264, 550), false);
+  assert.equal(overlay.contains(950, 784), false);
+  fullscreen = true;
+  overlay.layout(center);
+  assert.equal(overlay.show(255, 50), false);
+  assert.equal(overlay.contains(256, 50), true);
+  assert.equal(overlay.contains(1279, 799), true);
+  overlay.dispose();
 });

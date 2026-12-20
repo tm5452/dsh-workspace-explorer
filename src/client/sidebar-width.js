@@ -11,12 +11,17 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
 
   function initialize() {
     const group = getGroup();
+    if (!group || applied === group) return;
     const root = frame();
-    if (!group || applied === group || !root?.clientWidth || root.hasAttribute('data-rightbar-fullscreen')) return;
+    if (!root?.clientWidth || root.hasAttribute('data-rightbar-fullscreen')) return;
     let ratio;
     try { ratio = Number(localStorage.getItem(prefix + group)); } catch { /* Storage unavailable. */ }
     applied = group;
-    layout?.panels?.setRightbar?.(Math.round(root.clientWidth * (ratio || preferences.get().initialSidebarPercent / 100)));
+    const width = Math.round(root.clientWidth * (ratio || preferences.get().initialSidebarPercent / 100));
+    const panel = root.querySelector('[data-sidebar-right-panel="push"]:not([hidden] *)');
+    if (parseFloat(panel?.style.getPropertyValue('--dsh-sidebar-width')) !== width) {
+      layout?.panels?.setRightbar?.(width);
+    }
   }
 
   document.addEventListener('pointerdown', event => {
@@ -28,6 +33,9 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     if (event.pointerId !== resize?.pointerId) return;
     const { group } = resize;
     resize = undefined;
+    remember(group);
+  }, options);
+  function remember(group) {
     if (!group) return;
     cancelAnimationFrame(frameRequest);
     frameRequest = requestAnimationFrame(() => {
@@ -37,7 +45,7 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
       applied = group;
       try { localStorage.setItem(prefix + group, String(width / root.clientWidth)); } catch { /* Storage unavailable. */ }
     });
-  }, options);
+  }
   window.addEventListener('pointercancel', () => { resize = undefined; }, options);
   function applyCurrent() {
     const group = getGroup();
@@ -49,5 +57,8 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     applied = group;
     return true;
   }
-  return { initialize, applyCurrent, dispose() { cancelAnimationFrame(frameRequest); controller.abort(); } };
+  function setWidth(width) {
+    layout?.panels?.setRightbar?.(Math.max(1, width));
+  }
+  return { initialize, applyCurrent, resize: setWidth, remember, dispose() { cancelAnimationFrame(frameRequest); controller.abort(); } };
 }

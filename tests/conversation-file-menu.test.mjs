@@ -9,7 +9,6 @@ function setup() {
   const calls = [];
   const handlers = {
     current: id => id === 'one', statFile: async () => file,
-    openPreviewTab: (...args) => calls.push(['sidebar', ...args]),
     openPreviewFloat: (...args) => calls.push(['float', ...args]),
     openLocal: (...args) => calls.push(['local', ...args]),
     locate: target => calls.push(['locate', target]),
@@ -20,9 +19,8 @@ function setup() {
 
 test('conversation menu selects a destination explicitly and keeps line numbers', async () => {
   const { invoke, calls } = setup();
-  for (const action of ['sidebar', 'float', 'fullscreen', 'shortcut']) await invoke(action);
-  assert.deepEqual(calls[0], ['sidebar', { ...file, line: 17 }, null, undefined, 'one']);
-  for (const [index, maximized, minimized] of [[1, false, false], [2, true, false], [3, false, true]]) {
+  for (const action of ['float', 'fullscreen', 'shortcut']) await invoke(action);
+  for (const [index, maximized, minimized] of [[0, false, false], [1, true, false], [2, false, true]]) {
     assert.deepEqual(calls[index], ['float', 'one', {
       file: { ...file, line: 17 }, maximized, minimized,
     }]);
@@ -84,11 +82,11 @@ test('only chat files are redirected and native Save As survives menu dismissal'
   assert.equal(menus.open(fileTarget), fileTarget);
   const controller = new AbortController();
   const items = providers[0].resolve(mapped.value);
-  assert.deepEqual(items.map(i => i.id), ['sidebar', 'float', 'fullscreen', 'shortcut', 'locate', 'reveal', 'system', 'path']);
-  assert.deepEqual(items.slice(0, 5).map(item => item.label),
-    ['侧栏打开', '小窗打开', '最大化预览', '固定到侧列', '定位文件位置']);
-  assert.equal(items[4].separatorBefore, true);
-  assert.equal(items[5].separatorBefore, false);
+  assert.deepEqual(items.map(i => i.id), ['float', 'fullscreen', 'shortcut', 'locate', 'reveal', 'system', 'path']);
+  assert.deepEqual(items.slice(0, 4).map(item => item.label),
+    ['小窗打开', '最大化预览', '固定到侧列', '定位文件位置']);
+  assert.equal(items[3].separatorBefore, true);
+  assert.equal(items[4].separatorBefore, false);
   const extra = await providers[1].resolve(mapped.value, controller.signal);
   assert.deepEqual(extra.map(i => i.label), ['另存为…']);
   controller.abort();
@@ -119,4 +117,46 @@ test('uploaded files are scoped to the exact chat node and file position, not ju
   assert.equal(uploadedFile(scope, cards[0], 'one'), undefined);
   content.shift();
   assert.equal(uploadedFile(scope, cards[1], 'one'), undefined);
+});
+
+test('capture survives a browser microtask and reroutes a cached DSH opener exactly once', async t => {
+  const { handlers } = setup();
+  const previous = globalThis.document;
+  const doc = Object.assign(new EventTarget(), { activeElement: null });
+  globalThis.document = doc;
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  let session = 'one', active, listener;
+  const calls = [];
+  const cached = (target, point) => { calls.push([target, point]); active = target; listener?.(); };
+  const menus = {
+    register: () => () => {}, resolve() {}, open: cached,
+    active: { getSnapshot: () => active, subscribe(fn) { listener = fn; return () => { listener = null; }; } },
+  };
+  const remove = installConversationFileMenu({ contextMenus: menus, slots: { inject() {} } }, handlers);
+  t.after(remove);
+  doc.closest = selector => selector === '[data-conversation-content]' && { dataset: { conversationSession: session } };
+  const point = { x: 81, y: 92 };
+  const gesture = () => doc.dispatchEvent(Object.assign(new Event('contextmenu'), { clientX: point.x, clientY: point.y }));
+  const file = { kind: 'file', value };
+  gesture();
+  await Promise.resolve();
+  menus.open(file, point);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(active.value, file);
+  gesture();
+  cached(file, point);
+  await Promise.resolve();
+  assert.equal(calls.length, 3);
+  assert.equal(active.value, file);
+  assert.deepEqual(calls.at(-1)[1], point);
+  gesture();
+  cached(file, point);
+  session = 'two';
+  await Promise.resolve();
+  assert.equal(active, file);
+  session = 'one';
+  await new Promise(resolve => setTimeout(resolve, 5));
+  menus.open(file, point);
+  assert.equal(active, file);
 });

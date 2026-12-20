@@ -53,6 +53,14 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     if (window) cancelMotion(window);
     clearTimeout(opening.timeout);
     opening.element = element;
+    if (opening.origin && window) {
+      fileOpenings.delete(entry);
+      if (element.inert) return;
+      element.setAttribute(motionAttribute, '');
+      const base = element.getBoundingClientRect();
+      animate(window, opening.origin, base, base);
+      return;
+    }
     const frames = opening.floating
       ? [{ opacity: 0, scale: '.92' }, { opacity: 1, scale: '1' }]
       : [{ opacity: 0 }, { opacity: 1 }];
@@ -64,11 +72,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     };
   }
 
-  function animateFileOpen(entry, floating) {
+  function animateFileOpen(entry, floating, origin) {
     if (!entry) return;
     cancelFileOpen(entry);
     if (!playFullMotion()) return;
-    const opening = { floating };
+    const opening = { floating, origin };
     fileOpenings.set(entry, opening);
     // Failed or superseded native tab creations must not animate a later open.
     opening.timeout = setTimeout(() => {
@@ -114,13 +122,13 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     return true;
   }
 
-  function animate(window, source, destination) {
+  function animate(window, source, destination, base) {
     if (!source?.width || !source.height || !destination?.width || !destination.height) {
       cancelMotion(window);
       return;
     }
     const { element } = window;
-    const base = element.getBoundingClientRect();
+    base ??= element.getBoundingClientRect();
     if (!base.width || !base.height) return cancelMotion(window);
     const animation = animatePreviewBounds(element, source, destination, base);
     window.animation = animation;
@@ -132,9 +140,12 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   }
 
   function setState(window, state) {
+    const previous = window.entry.window;
     window.entry.window = state;
     apply(window);
-    persist(window.entry);
+    // dockOrder is transient. Skip storage and index work on ordinary toggles.
+    if (!previous || previous.shortcutOrder !== state.shortcutOrder || previous.maximized !== state.maximized ||
+        previous.minimizedFromInline !== state.minimizedFromInline) persist(window.entry);
     backdrop?.schedule();
   }
 
@@ -146,6 +157,8 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     const { element, entry } = window;
     cancelFileOpen(entry);
     const source = playFullMotion() ? element.getBoundingClientRect() : undefined;
+    const destination = source && window.slot?.getBoundingClientRect();
+    const interrupted = element.hasAttribute(motionAttribute) || element.hasAttribute(sidebarMotionAttribute);
     if (entry.unpinned) pin(entry);
     onMinimize?.(entry);
     cancelMotion(window);
@@ -155,7 +168,8 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     }
     setState(window, { ...entry.window, dockOrder: ++order,
       minimizedFromInline: entry.window?.restoreToInline || entry.window?.minimizedFromInline });
-    if (source) window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
+    if (destination?.width && destination.height) animate(window, source, destination, interrupted ? undefined : source);
+    else if (source) window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
   }
 
   function connectInput({ entry, element }) {
@@ -271,6 +285,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (moved) backdrop?.schedule();
       return moved;
     },
+    shortcutOrigin(entry, button) {
+      if (!playFullMotion()) return;
+      const source = slots.get(entry) ?? button;
+      if (source?.isConnected) return source.getBoundingClientRect();
+    },
     animateFileOpen,
     fileOpenMounted,
     fileOpenUnmounted(entry, element) {
@@ -303,7 +322,10 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       shortcutMotion.retractSidebar(entry, page, park);
     },
     shortcutFlightState: shortcutMotion.state,
-    cancelShortcutFlight: shortcutMotion.cancel,
+    cancelShortcutFlight(entry) {
+      if (fileOpenings.get(entry)?.origin) cancelFileOpen(entry);
+      shortcutMotion.cancel(entry);
+    },
     clearShortcutFlights() {
       for (const entry of fileOpenings.keys()) cancelFileOpen(entry);
       cancelShortcutRelease();
@@ -409,7 +431,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     },
     maximize(entry, maximized = !entry.window?.maximized) {
       const window = windows.get(entry);
-      const state = { ...entry.window, maximized, restoreToSidebar: maximized && entry.window?.restoreToSidebar,
+      const state = { ...entry.window, maximized,
         restoreToInline: maximized && entry.window?.restoreToInline };
       if (window) {
         stopSidebarSlide(window);
@@ -439,10 +461,13 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (animateRestore) window.element.setAttribute(motionAttribute, '');
       setState(window, { ...entry.window, ...state, dockOrder: undefined });
       focus(entry);
-      if (animateRestore && moved) {
-        window.frame = requestAnimationFrame(() => animate(window, source, window.element.getBoundingClientRect()));
-      } else if (animateRestore) {
-        animate(window, source, window.element.getBoundingClientRect());
+      if (animateRestore) {
+        const start = () => {
+          const base = window.element.getBoundingClientRect();
+          animate(window, source, base, base);
+        };
+        if (moved) window.frame = requestAnimationFrame(start);
+        else start();
       }
       publish();
     },

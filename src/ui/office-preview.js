@@ -109,7 +109,8 @@ function officeAppearance(surface) {
   const start = parseFloat(style?.getPropertyValue('--dwe-preview-action-inset')) || 10;
   // Read the layout overlap, independent of any in-progress window scale.
   const inset = Math.max(0, -parseFloat(style?.marginBlockStart) || 0);
-  return { dark: darkTheme(), inset, outlineTop: start };
+  return { dark: darkTheme(), inset, outlineTop: start,
+    fullPanel: Boolean(surface?.closest('[data-sidebar-right-panel="fullscreen"] [data-dockkit-host="dock"]')) };
 }
 
 export function OfficePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
@@ -162,8 +163,8 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
       await beforePresent?.();
       if (signal.aborted) return;
       const url = new URL(officeAssetsPath, location.href);
-      const { dark, inset, outlineTop } = officeAppearance(surface.current);
-      url.search = new URLSearchParams({ file: 'viewer', ticket, name, theme: dark ? 'dark' : 'light', inset, outlineTop }).toString();
+      const { dark, inset, outlineTop, fullPanel } = officeAppearance(surface.current);
+      url.search = new URLSearchParams({ file: 'viewer', ticket, name, theme: dark ? 'dark' : 'light', inset, outlineTop, fullPanel }).toString();
       setSrc({ url: url.href });
     }).catch(async error => {
       if (signal.aborted) return;
@@ -191,7 +192,7 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
       if (!ready || !surface.current?.isConnected) return;
       const appearance = officeAppearance(surface.current);
       if (lastAppearance?.dark === appearance.dark && lastAppearance.inset === appearance.inset &&
-          lastAppearance.outlineTop === appearance.outlineTop) return;
+          lastAppearance.outlineTop === appearance.outlineTop && lastAppearance.fullPanel === appearance.fullPanel) return;
       lastAppearance = appearance;
       frame.current?.contentWindow?.postMessage({ type: 'dwe-office-appearance', ...appearance }, location.origin);
     };
@@ -223,7 +224,7 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
     // without resizing. Update the document inset only when its owner moves.
     document.addEventListener(previewMovedEvent, event => {
       const reader = surface.current;
-      if (reader && event.target === reader.closest('.dwe-preview-surface') && reader.closest('.dwe-preview-body')) update();
+      if (reader && event.target.contains?.(reader) && reader.closest('.dwe-preview-body')) update();
     }, { signal: controller.signal });
     const theme = new MutationObserver(update);
     theme.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });

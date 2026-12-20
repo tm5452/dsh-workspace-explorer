@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, visibleFloatRect, dockKitFloatRect, placePreviewFloat } from '../src/client/preview-float-size.js';
 const viewport = { width: 1400, height: 900, top: 44 };
+test('a new audio window uses the compact visible size regardless of the area preference', () => {
+  for (const percent of [20, 40, 80]) {
+    const size = previewFloatSize(viewport, percent, undefined, true);
+    assert.deepEqual(size, { width: 380, height: 140 });
+    assert.deepEqual(visibleFloatRect(dockKitFloatRect(size, viewport), viewport), size);
+  }
+  assert.deepEqual(previewFloatSize({width:320,height:192,top:32},40,undefined,true), {width:320,height:128});
+});
 test('side-button baseline keeps 40% and accounts for the 44px media header', () => {
   assert.equal(previewFloatBlurPercent, 40);
   for (const aspect of [16/9, 9/16, 1/50, 50]) {

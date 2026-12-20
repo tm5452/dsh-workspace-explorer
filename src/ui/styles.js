@@ -1,9 +1,10 @@
+import { panelStyles } from './panel-styles.js';
 export const explorerCss = `
 body {
   --dwe-panel-inset: 10px;
   --dwe-ui-radius: 8px;
   --dwe-tool-size: 28px;
-  --dwe-fullscreen-rail: calc(var(--dwe-tool-size) + 28px);
+  --dwe-fullscreen-rail: calc(88 * var(--dwe-u));
   --dwe-tool-background: #fff;
   --dwe-backdrop-rgb: 255 255 255;
   --dwe-tool-hover: #e1e3e8;
@@ -11,7 +12,6 @@ body {
   --dwe-toolbar-icon: #61666b;
   --dwe-toolbar-icon-disabled: #adb2b8;
   --dwe-file-shortcut-background: #fff;
-  --dwe-file-shortcut-marker: #c7cbd4;
   --dwe-file-shortcut-active: #e1e3e8;
   --dwe-preview-loading-surface: #fff;
   --dwe-file-shortcut-border: #e0e0e0;
@@ -65,7 +65,6 @@ body[data-ds-dark-theme] {
   --dwe-toolbar-icon-disabled: #64696e;
   /* Reflect the light palette's OKLab lightness differences around the dark surface. */
   --dwe-file-shortcut-background: #222225;
-  --dwe-file-shortcut-marker: #676b74;
   --dwe-file-shortcut-active: #35373e;
   --dwe-preview-loading-surface: #222225;
   --dwe-file-shortcut-border: #39393c;
@@ -173,6 +172,9 @@ body[data-ds-dark-theme] :is(.dwe-path-field, .dwe-file-menu, .dwe-file-dialog) 
   position: absolute; top: 0; left: 0; overflow: clip;
   width: var(--dwe-parked-width, 1px); height: var(--dwe-parked-height, 1px);
 }
+/* A parked folder retains its scroll state and DOM without participating
+   in layout for other groups. Keep media and standalone readers live. */
+.dwe-parked-hosts > .dwe-host > .dwe > .dwe-folder { content-visibility: hidden; }
 .dwe-path-drop-frame {
   position: fixed; z-index: calc(var(--dsh-dockkit-float-layer, 60) - 1);
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -280,12 +282,6 @@ body[data-ds-dark-theme] :is(.dwe-path-field, .dwe-file-menu, .dwe-file-dialog) 
 [data-dwe-click-motion], [data-dwe-click-motion] * { pointer-events: none !important; }
 [data-dwe-click-motion]:not([data-dwe-retracting]) > .dwe-preview-bar
   :is([data-dwe-float-action="float-minimize"], [data-dwe-float-action="close"]) { pointer-events: auto !important; }
-/* Avoid sampling the moving background three times per frame. */
-.dwe-preview-collection[data-dwe-click-motion] > .dwe-preview-bar::before,
-.dwe-preview-collection[data-dwe-click-motion] > .dwe-preview-bar::after,
-.dwe-preview-collection[data-dwe-click-motion] > .dwe-preview-bar .dwe-header-blur {
-  backdrop-filter: none;
-}
 .dwe-preview-collection[data-dwe-docked-preview] {
   background-color: var(--dsw-alias-bg-base, var(--dwe-preview-loading-surface));
 }
@@ -508,37 +504,87 @@ body:has(.dwe-sidebar-header-controls:not([hidden]) > [data-dwe-sidebar-toggle-p
   padding-inline-end: var(--dwe-tool-size);
   margin-inline-end: -20px;
 }
+/* Let the title use its intrinsic width so the native utilities follow it.
+   Long breadcrumbs still shrink before the buttons do. */
+header div:has(> nav):has(+ div + [data-conversation-header-corner]) {
+  flex: 0 1 auto;
+  --title-cluster-fade: 10px;
+}
+header div:has(> nav) + div:has(+ [data-conversation-header-corner]) {
+  margin-inline-start: 10px;
+}
+header div:has(> [data-conversation-header-corner][data-dwe-shortcut-offset]) {
+  padding-inline-end: calc(1.5 * var(--dwe-rail-size));
+}
+/* Keep DockKit's panel as the containing box. A transform, filter or
+   stacking context here would trap the independent fixed preview windows. */
+[data-rightbar-col] {
+  --dwe-panel-top: 0px;
+  background: var(--dsw-alias-bg-base, Canvas);
+}
+html[data-platform="darwin"]:not([data-fullscreen]) [data-rightbar-col] {
+  --dwe-panel-top: var(--dsh-frame-top-clearance, 48px);
+}
+[data-rightbar-col] [data-sidebar-right-panel] [data-dockkit-host="dock"][data-dockkit-column="0"] > [data-dockkit-pane] {
+  border-left: none;
+}
+[data-rightbar-col] [data-sidebar-right-panel="push"] [data-dockkit-strip] {
+  --dsh-dockkit-strip-inline-start: 15px;
+  padding-inline-end: 12px;
+}
+[data-rightbar-col] [data-sidebar-right-panel="fullscreen"] {
+  max-width: calc(100vw - var(--dsh-windows-sidebar-width, var(--dwe-left-column, 0px))) !important;
+  top: var(--dwe-panel-top);
+}
+html[data-platform="darwin"] [data-sidebar-right-panel="fullscreen"] [data-dockkit-column="0"] [data-dockkit-strip] {
+  --dsh-dockkit-strip-inline-start: 10px;
+}
+/* Extend only the scrollport. Its content width, composer and turn
+   navigator stay in the conversation column. */
+[data-dwe-scroll-extension] {
+  overflow: visible !important; position: relative; isolation: isolate;
+}
+/* Paint the gutter behind the native scrollport. Keep the panel shadow
+   in front of it without creating a stacking context around DockKit. */
+[data-dwe-scroll-extension]::after {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  inset: 0 auto 0 100%; width: var(--dwe-scroll-extension);
+  background: var(--dsw-alias-bg-base, Canvas);
+}
+[data-dwe-scroll-extension] + [data-rightbar-col] {
+  pointer-events: none; background: transparent !important;
+}
+[data-dwe-scroll-extension] > :has(> [data-phase]),
+[data-dwe-scroll-extension] [data-phase="active"]:has([data-conversation-content]) {
+  overflow: visible; border-top-left-radius: inherit;
+}
+[data-dwe-scroll-extension] [data-phase] [data-conversation-content] [data-conversation-scroll] {
+  margin-right: calc(2px - var(--dwe-scroll-extension));
+  padding-right: var(--dwe-scroll-extension);
+}
+[data-dwe-scroll-extension] [data-phase] [data-conversation-scroll]:has([data-conversation-composer-overlay]) > [data-composer-seat] {
+  right: calc(var(--dsh-scrollbar-width, 5px) + var(--dwe-scroll-extension));
+}
 .dwe-sidebar-header-controls {
   position: fixed; z-index: calc(var(--dsh-dockkit-float-layer, 60) - 1);
-  top: var(--dwe-shortcut-top, 8px); right: var(--dwe-shortcut-right, 10px); width: var(--dwe-tool-size);
+  top: var(--dwe-shortcut-top, calc(var(--dwe-window-content-top, 0px) + 48 * var(--dwe-u))); right: var(--dwe-shortcut-right, calc(40 * var(--dwe-u))); width: var(--dwe-tool-size);
   display: flex; flex-direction: column; align-items: center; gap: 3px;
 }
-.dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before,
-.dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::after {
+.dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before {
   content: ''; position: fixed; z-index: -1; pointer-events: none;
   left: var(--dwe-shortcut-backdrop-left, auto); right: var(--dwe-shortcut-backdrop-edge, var(--dwe-shortcut-backdrop-right));
   top: var(--dwe-shortcut-backdrop-top);
   height: var(--dwe-shortcut-backdrop-height);
-  width: var(--dwe-shortcut-backdrop-available);
+  width: var(--dwe-shortcut-backdrop-available); backdrop-filter: blur(6px);
   opacity: var(--dwe-shortcut-backdrop-opacity, 0); visibility: var(--dwe-shortcut-backdrop-visibility, hidden);
 }
-.dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before {
-  backdrop-filter: blur(6px);
-}
-:is(.dwe-sidebar-header-controls, .dwe-preview-float-backdrop) {
+.dwe-preview-float-backdrop {
   --dwe-shortcut-tint: #fff;
   --dwe-shortcut-tint-near: var(--dsw-specific-sidebar-fill, var(--dwe-shortcut-tint));
   --dwe-shortcut-tint-strength: .4;
 }
-body[data-ds-dark-theme] :is(.dwe-sidebar-header-controls, .dwe-preview-float-backdrop) {
+body[data-ds-dark-theme] .dwe-preview-float-backdrop {
   --dwe-shortcut-tint: var(--dwe-conversation-backdrop-color, var(--dsw-alias-bg-base, #151517));
-}
-.dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::after {
-  width: min(var(--dwe-shortcut-backdrop-available), clamp(220px, 30vw, 420px));
-  background: linear-gradient(var(--dwe-shortcut-backdrop-direction, to right) in srgb,
-    rgb(from var(--dwe-shortcut-tint) r g b / 1), rgb(from var(--dwe-shortcut-tint-near) r g b / 1));
-  mask-image: linear-gradient(var(--dwe-shortcut-backdrop-direction, to right), transparent,
-    rgb(from var(--dwe-shortcut-tint) 0 0 0 / calc(alpha * var(--dwe-shortcut-tint-strength))));
 }
 .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]:is(
   :has(> .dwe-preview-float-dock[data-dwe-shortcut-labels-open]), :has(> .dwe-preview-float-dock > [data-dwe-shortcut-keyboard-focus])
@@ -550,12 +596,11 @@ body[data-ds-dark-theme] :is(.dwe-sidebar-header-controls, .dwe-preview-float-ba
   --dwe-shortcut-backdrop-hide-delay: 0s;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before,
-  .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::after {
+  .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before {
     transition: opacity 220ms ease-out, visibility 0s var(--dwe-shortcut-backdrop-hide-delay, 220ms);
   }
 }
-.dwe-sidebar-header-controls[data-dwe-shortcuts-detached] { top: calc(var(--dwe-window-content-top, 0px) + 8px); right: 10px; }
+
 [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open] {
   box-sizing: border-box; padding-left: var(--dwe-fullscreen-rail);
 }
@@ -565,19 +610,18 @@ body[data-ds-dark-theme] :is(.dwe-sidebar-header-controls, .dwe-preview-float-ba
 [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]::before {
   content: ''; position: absolute; inset: 0 auto 0 0; width: var(--dwe-fullscreen-rail);
   box-sizing: border-box; background: var(--dsw-alias-bg-base, Canvas);
-  border-right: .5px solid var(--dwe-line); pointer-events: none;
+  pointer-events: auto; z-index: calc(var(--dsh-dockkit-dock-layer, 40) - 1);
 }
 .dwe-sidebar-header-controls[data-dwe-shortcuts-fullscreen] {
-  --dwe-rail-top: calc(var(--dwe-window-content-top, 0px) + 8px);
+  --dwe-rail-top: calc(var(--dwe-window-content-top, 0px) + 48 * var(--dwe-u));
   --dwe-shortcut-backdrop-left: var(--dwe-shortcut-panel-left, 0px);
   --dwe-shortcut-backdrop-edge: auto;
-  --dwe-shortcut-backdrop-direction: to left;
-  left: calc(var(--dwe-shortcut-panel-left, 0px) + (var(--dwe-fullscreen-rail) - var(--dwe-tool-size)) / 2);
+  left: calc(var(--dwe-shortcut-panel-left, 0px) + 32 * var(--dwe-u));
   right: auto; top: var(--dwe-rail-top);
   max-height: calc(100dvh - var(--dwe-rail-top) - 8px);
 }
 html[data-platform="darwin"]:not([data-fullscreen]) .dwe-sidebar-header-controls[data-dwe-shortcuts-fullscreen] {
-  --dwe-rail-top: 40px;
+  --dwe-rail-top: calc(var(--dsh-frame-top-clearance, 48px) + 48 * var(--dwe-u));
 }
 [data-dwe-sidebar-fullscreen-enter]::before,
 [data-dwe-sidebar-fullscreen-enter]::after {
@@ -597,8 +641,8 @@ body:has([data-dwe-sidebar-fullscreen-enter]) .dwe-sidebar-header-controls[data-
   to { translate: 0 0; }
 }
 @keyframes dwe-fullscreen-rail-enter {
-  from { left: calc(var(--dwe-shortcut-panel-left, 0px) + (var(--dwe-fullscreen-rail) - var(--dwe-tool-size)) / 2 + var(--dwe-fullscreen-rail-offset)); }
-  to { left: calc(var(--dwe-shortcut-panel-left, 0px) + (var(--dwe-fullscreen-rail) - var(--dwe-tool-size)) / 2); }
+  from { left: calc(var(--dwe-shortcut-panel-left, 0px) + 32 * var(--dwe-u) + var(--dwe-fullscreen-rail-offset)); }
+  to { left: calc(var(--dwe-shortcut-panel-left, 0px) + 32 * var(--dwe-u)); }
 }
 .dwe-sidebar-header-controls[hidden] { display: none; }
 .dwe-sidebar-header-controls[data-dwe-shortcuts-detached]:not([data-dwe-shortcuts-fullscreen]) .dwe-shortcut-extensions { display: none; }
@@ -739,8 +783,6 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is([data-dwe-file-preview-fl
   --dwe-float-shortcut-surface: var(--dwe-file-shortcut-active);
 }
 .dwe-float-dock-button {
-  --dwe-file-shortcut-current-marker: var(--dwe-file-shortcut-marker);
-  --dwe-file-shortcut-stroke: 1.35px;
   position: absolute; z-index: 1; right: 0; top: 0; display: grid; place-items: center;
   width: var(--dwe-tool-size); overflow: hidden;
   background-color: var(--dwe-float-shortcut-surface); border-color: var(--dwe-file-shortcut-border);
@@ -857,25 +899,8 @@ body[data-ds-dark-theme] .dwe-shortcut-progress > span { background: rgb(255 75 
   opacity: var(--dwe-tile-opacity, 0); scale: var(--dwe-tile-scale, .92);
   transition-delay: var(--dwe-tile-delay, 0s);
 }
-.dwe-float-dock-outline {
-  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
-  color: var(--dwe-file-shortcut-current-marker);
-  fill: none; stroke: currentColor; stroke-width: var(--dwe-file-shortcut-stroke);
-}
-[data-dwe-preview-mode="sidebar"] .dwe-float-dock-outline { transform: scaleX(-1); }
 .dwe-float-dock-button:focus-visible { outline: 2px solid var(--dwe-accent); outline-offset: -2px; }
-.dwe-float-dock-button:is([aria-pressed="true"], [data-dwe-shortcut-retracting]),
-.dwe-float-dock-slot[data-dwe-float-collapsing] > .dwe-float-dock-button {
-  --dwe-file-shortcut-current-marker: var(--dwe-file-shortcut-background);
-  --dwe-file-shortcut-stroke: 2px;
-}
 .dwe-float-dock-button { transform: scale(var(--dwe-float-label-scale, 1)); }
-[data-dwe-preview-mode="sidebar"] > .dwe-float-dock-button:active {
-  background-color: var(--dwe-file-shortcut-active); transition: none;
-}
-[data-dwe-preview-mode="sidebar"] > .dwe-float-dock-button:active .dwe-float-dock-file-icon {
-  opacity: .72;
-}
 .dwe-float-dock-more:is(:hover, :focus-visible, :active, [aria-expanded="true"]) {
   --dwe-tool-state-background: var(--dwe-tool-hover);
 }
@@ -891,7 +916,7 @@ body[data-ds-dark-theme] .dwe-shortcut-progress > span { background: rgb(255 75 
   :root:not([data-dwe-motion-off]) :is(.dwe-sidebar-header-controls > button, .dwe-sidebar-header-controls .dwe-extension-button) {
     transition: opacity 150ms ease-out, box-shadow 160ms ease-out;
   }
-  .dwe-float-dock-outline { transition: color 100ms ease-out, stroke-width 100ms ease-out; }
+
   .dwe-shortcut-thumbnail {
     transition: opacity var(--dwe-shortcut-zoom-duration) ease-out, scale var(--dwe-shortcut-zoom-duration) ease-out;
   }
@@ -903,10 +928,9 @@ body[data-ds-dark-theme] .dwe-shortcut-progress > span { background: rgb(255 75 
   .dwe-float-dock-more { transition: opacity 150ms ease-out, box-shadow 160ms ease-out; }
 }
 :root[data-dwe-motion-off] .dwe-float-dock-slot { --dwe-float-slot-hover-scale: 1; }
-:root[data-dwe-motion-off] :is(.dwe-float-dock-button, .dwe-float-dock-outline, .dwe-float-dock-label,
+:root[data-dwe-motion-off] :is(.dwe-float-dock-button, .dwe-float-dock-label,
   .dwe-float-dock-label-actions, .dwe-float-dock-more, .dwe-shortcut-thumbnail),
-:root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before,
-:root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::after {
+:root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before {
   transition: none;
 }
 :root[data-dwe-motion-off] .dwe-sidebar-header-controls[data-dwe-shortcut-backdrop]::before { backdrop-filter: none; }
@@ -1301,6 +1325,14 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 .dwe-list > :is(.dwe-head, .dwe-entries, .dwe-new-folder) { padding-inline: min(var(--dwe-file-gutter), 20%); }
 .dwe-list > .dwe-entries[data-dwe-search-results] { padding-inline: min(calc(2 * var(--dwe-tool-size)), 20%); }
 .dwe-entries > li { min-width: 0; overflow: clip; }
+/* A parked folder is moved as a single connected tree. Defer offscreen
+   descendants while retaining every list item for selection and focus. */
+.dwe-entries[data-dwe-long-list] > li {
+  content-visibility: auto; contain-intrinsic-block-size: auto var(--dwe-file-row-size);
+}
+.dwe-grid[data-dwe-long-list] > li {
+  contain-intrinsic-block-size: auto max(99px, calc(77px + 2lh));
+}
 .dwe-list[data-dwe-selecting] { user-select: none; cursor: default; }
 .dwe-marquee {
   position: absolute; pointer-events: none; z-index: 3; box-sizing: border-box;
@@ -1324,7 +1356,7 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
 }
 .dwe-row { width: 100%; text-align: start; padding: 0; min-height: var(--dwe-file-row-size); user-select: none; }
 .dwe-row.dwe-columns > .dwe-name { padding-inline-start: var(--dwe-file-icon-inset); }
-.dwe .dwe-tile { min-height: 99px; height: 100%; padding: 6px 5px; text-align: center; }
+.dwe .dwe-tile { border-radius: var(--dwe-ui-radius); min-height: 99px; height: 100%; padding: 6px 5px; text-align: center; }
 .dwe-tile .dwe-name { flex-direction: column; gap: 5px; }
 .dwe-thumbnail {
   position: relative; display: grid; place-items: center; inline-size: 100%; max-inline-size: 110px;
@@ -1496,34 +1528,16 @@ body[data-ds-dark-theme] .dwe-preferences select { color-scheme: dark; }
   border-bottom: 0; pointer-events: none;
 }
 :is(.dwe-head, .dwe-preview-bar) {
-  /* Uniform tint, independent of the three feathered backdrop layers. */
-  --dwe-header-rgb: 255 255 255;
-  background-color: rgb(var(--dwe-header-rgb) / 40%);
+  background-color: var(--dwe-tool-background, #fff);
   --dwe-header-rule-top: rgb(255 255 255 / 60%);
   --dwe-header-rule-bottom: rgb(128 128 128 / 10%);
   --dwe-header-rule-inset: var(--dwe-rule-inset);
 }
 body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
-  --dwe-header-rgb: 21 21 23;
+  background-color: var(--dwe-tool-background, #151517);
   --dwe-header-rule-top: rgb(255 255 255 / 10%);
   --dwe-header-rule-bottom: rgb(35 35 37 / 30%);
   --dwe-header-rule-inset: 0px;
-}
-:is(.dwe-head, .dwe-preview-bar)::before, :is(.dwe-head, .dwe-preview-bar)::after,
-:is(.dwe-head, .dwe-preview-bar) .dwe-header-blur {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-}
-:is(.dwe-head, .dwe-preview-bar)::before {
-  z-index: -4; backdrop-filter: blur(3px);
-}
-/* Stacked Gaussian variances add. The feathered layers raise 3px to 10px, then to 20px. */
-:is(.dwe-head, .dwe-preview-bar) .dwe-header-blur {
-  z-index: -3; backdrop-filter: blur(9.54px);
-  mask-image: linear-gradient(to bottom, #000 75%, transparent);
-}
-:is(.dwe-head, .dwe-preview-bar)::after {
-  z-index: -2; backdrop-filter: blur(17.32px);
-  mask-image: linear-gradient(to bottom, #000 50%, transparent 75%);
 }
 :is(.dwe-head, .dwe-preview-bar) .dwe-header-tint {
   position: absolute; z-index: -1; inset: 0; pointer-events: none;
@@ -1533,23 +1547,9 @@ body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
     linear-gradient(var(--dwe-header-rule-bottom), var(--dwe-header-rule-bottom))
       center bottom / calc(100% - 2 * var(--dwe-header-rule-inset)) 1px no-repeat;
 }
-/* Two live readers should not keep six masked backdrop filters active.
-   Retain the light blur at rest and the same theme tint while moving. */
-[data-dwe-preview-split] [data-dwe-docked-preview] > .dwe-preview-bar::after,
-[data-dwe-preview-split] [data-dwe-docked-preview] > .dwe-preview-bar .dwe-header-blur {
-  display: none;
-}
-[data-dwe-preview-split] [data-dwe-docked-preview] > .dwe-preview-bar {
-  background-color: rgb(var(--dwe-header-rgb) / 82%);
-}
-/* Worksheets start below a solid bar in both inline and docked readers.
-   Keep the separator, but skip all three backdrop samples even in a split. */
 .dwe-preview > .dwe-preview-bar[data-dwe-sheet-header] {
-  background-color: rgb(var(--dwe-header-rgb));
+  background-color: var(--dwe-tool-background);
 }
-.dwe-preview-bar[data-dwe-sheet-header]::before,
-.dwe-preview-bar[data-dwe-sheet-header]::after,
-.dwe-preview-bar[data-dwe-sheet-header] > .dwe-header-blur { display: none; }
 .dwe-preview-bar > .dwe-preview-tabs { pointer-events: auto; }
 /* Label and pin share a single hover surface but have independent hit areas. */
 .dwe-preview-bar:has(> .dwe-inline-file) {
@@ -1559,9 +1559,6 @@ body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
 .dwe-inline-file {
   display: flex; align-items: center; flex: 0 1 auto; min-width: 0; gap: 0; pointer-events: auto;
   height: var(--dwe-file-row-size); border-radius: var(--dwe-ui-radius);
-}
-.dwe-inline-file:is(:hover, :has(:focus-visible)) {
-  background: var(--dwe-preview-header-hover, var(--dwe-tool-hover));
 }
 .dwe-inline-file > .dwe-preview-tabs { flex: 0 1 auto; padding-inline: 0; height: 100%; }
 .dwe-inline-file .dwe-preview-name { min-width: 0; flex-shrink: 1; gap: 0; }
@@ -1576,23 +1573,21 @@ body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
 .dwe-inline-file .dwe-preview-filename {
   display: block; line-height: var(--dwe-file-icon-size); align-self: center; padding: 0; margin: 0;
 }
-.dwe .dwe-inline-file button[data-dwe-float-action="preview-add-shortcut"] {
-  opacity: 0; background: transparent; cursor: pointer;
+.dwe-inline-file > .dwe-preview-float-controls {
+  flex: none; width: 0; opacity: 0; pointer-events: none;
 }
-.dwe .dwe-inline-file:is(:hover, :has(:focus-visible)) button[data-dwe-float-action="preview-add-shortcut"] { opacity: 1; }
-.dwe .dwe-inline-file button[data-dwe-float-action="preview-add-shortcut"]:is(:hover, :focus-visible):not(:disabled) {
-  background-color: var(--dwe-preview-header-hover, var(--dwe-tool-hover));
+.dwe-inline-file > .dwe-preview-float-controls button { flex: none; cursor: pointer; }
+.dwe-inline-file:is(:hover, :has(:focus-visible)) > .dwe-preview-float-controls {
+  width: var(--dwe-tool-size); opacity: 1; pointer-events: auto;
 }
-.dwe-inline-file [data-dwe-float-action="preview-add-shortcut"]:is(:hover, :focus-visible) > svg { transform: scale(1.3); }
+.dwe-inline-file > .dwe-preview-tabs { min-width: 0; }
 @media (hover: none) {
-  .dwe .dwe-inline-file button[data-dwe-float-action="preview-add-shortcut"] { opacity: 1; }
+  .dwe-inline-file > .dwe-preview-float-controls { width: var(--dwe-tool-size); opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-dwe-motion-off]) .dwe-inline-file { transition: background-color 120ms ease-out; }
-  :root:not([data-dwe-motion-off]) .dwe-inline-file [data-dwe-float-action="preview-add-shortcut"] {
-    transition: opacity 150ms ease-out, background-color 120ms ease-out;
+  :root:not([data-dwe-motion-off]) .dwe-inline-file > .dwe-preview-float-controls {
+    transition: width 150ms ease-out, opacity 150ms ease-out;
   }
-  :root:not([data-dwe-motion-off]) .dwe-inline-file [data-dwe-float-action="preview-add-shortcut"] > svg { transition: transform 130ms ease-out; }
 }
 [data-dwe-docked-preview] > .dwe-preview-bar > .dwe-header-tint::before {
   content: ''; position: absolute; inset: 0 0 auto;
@@ -1617,12 +1612,9 @@ body[data-ds-dark-theme] [data-sidebar-right-panel] [data-dockkit-pane] [data-do
     transition: opacity 160ms linear;
   }
 }
-/* Only the inline Office reader scrolls behind its frosted bar. Its frame
-   reserves the overlap for controls. A docked Office frame starts below it. */
-.dwe-preview-pane-host .dwe-preview-bar:not([data-dwe-sheet-header]) + .dwe-preview-body:has(
-  > .dwe-preview-anchor > .dwe-preview-surface > .dwe-office-preview
-),
-.dwe-preview-bar + .dwe-preview-body:has(
+/* Standalone dock readers still use the old overlap. Inline readers
+   reserve a stable full-height surface in panel-styles. */
+.dwe-preview-collection > .dwe-preview-bar + .dwe-preview-body:has(
   > .dwe-preview-anchor > .dwe-preview-surface > :is(.dwe-image-scroll, .dwe-pdf-scroll),
   > .dwe-preview-anchor > .dwe-preview-surface > .dwe-text-file > .dwe-text,
   > .dwe-preview-anchor > .dwe-preview-surface > .dwe-markdown-file > .dwe-markdown-scroll,
@@ -1662,7 +1654,6 @@ html[data-dwe-preview-dragging] iframe { pointer-events: none !important; }
 .dwe-preview-anchor, .dwe-preview-surface { height: 100%; min-height: 0; }
 .dwe-preview-anchor { display: contents; }
 .dwe-preview-anchor:empty { display: none; }
-.dwe-preview-anchor:not(:empty) + .dwe-reader-elsewhere { display: none; }
 .dwe-preview-placeholder { position: absolute; inset: 0; }
 .dwe-preview-collection { position: relative; }
 .dwe-preview-loading-cover {
@@ -1673,6 +1664,9 @@ html[data-dwe-preview-dragging] iframe { pointer-events: none !important; }
 .dwe-preview-loading-cover[data-ready] { opacity: 0; visibility: hidden; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-dwe-motion-off]) .dwe-preview-loading-cover[data-ready] { transition: opacity 180ms ease-out, visibility 0s 180ms; }
+  :root:not([data-dwe-motion-off]) .dwe-preview-pane-host .dwe-preview-loading-cover[data-ready] {
+    transition: opacity 100ms ease-out, visibility 0s 100ms;
+  }
 }
 .dwe-preview-body:has(.dwe-preview-media-action, .dwe-office-preview[data-dwe-outline]) { --dwe-extra-slot: var(--dwe-preview-action-step); }
 .dwe button.dwe-preview-media-action {
@@ -1896,7 +1890,7 @@ video.dwe-video-frame:not([data-ready]) { visibility: hidden; }
 }
 .dwe-floating-preview:has(.dwe-music-viewport) { container-type: size; }
 .dwe-floating-preview .dwe-music-viewport {
-  padding-block: clamp(12px, 29cqh, 44px); padding-inline: clamp(28px, 10cqw, 48px);
+  padding-block: clamp(12px, 29cqh, 44px) clamp(12px, 10cqh, 44px); padding-inline: clamp(28px, 10cqw, 48px);
 }
 .dwe-floating-preview > .dwe-preview-body:has(.dwe-music-viewport) { --dwe-preview-top-inset: 44px; }
 .dwe-music-card {
@@ -2232,4 +2226,4 @@ button.dwe-message-quote:hover { text-decoration: underline; }
 .dwe-apply-width { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .9em; }
 .dwe-apply-width > span { color: var(--dwe-preference-ink); }
 .dwe-preferences .dwe-preference-description { color: color-mix(in srgb, currentColor 73%, transparent); }
-`;
+` + panelStyles;

@@ -65,17 +65,16 @@ function restore(group, address, sessionId) {
       stack = appendStackPreview(stack, target.file, target.root);
       if (item.id === data.active) active = stack.active;
     }
-    const { maximized, dockOrder, restoreToSidebar, restoreToInline, minimizedFromInline } = data.window ?? {};
+    const { maximized, dockOrder, restoreToInline, minimizedFromInline } = data.window ?? {};
     return {
       stack: { ...stack, active: active ?? stack.active },
       window: { maximized: maximized === true, dockOrder: Number.isSafeInteger(dockOrder) ? dockOrder : undefined,
-        restoreToSidebar: maximized === true && restoreToSidebar === true,
         restoreToInline: maximized === true && restoreToInline === true,
         minimizedFromInline: minimizedFromInline === true,
         shortcutOrder: Number.isSafeInteger(data.window?.shortcutOrder) ? data.window.shortcutOrder
           : Number.isSafeInteger(dockOrder) ? dockOrder : undefined },
       needsOpen: Boolean(stack.tabs.length),
-      shortcut: typeof data.floating === 'boolean' ? { floating: data.floating, displayed: false } : undefined,
+      shortcut: { floating: true, displayed: false },
     };
   } catch {
     return;
@@ -156,12 +155,14 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
         const tabs = stack.tabs.map(({ file, root }) => ({ file: { absolute: file.absolute,
           origin: file.origin, originFolder: file.originFolder, originWorkspace: file.originWorkspace,
           originOutsideFolder: file.originOutsideFolder }, root }));
-        const { maximized, restoreToSidebar, minimizedFromInline, shortcutOrder } = entry.window ?? {};
+        const { maximized, minimizedFromInline, shortcutOrder } = entry.window ?? {};
         localStorage.setItem(entry.key, JSON.stringify({ tabs, floating: entry.shortcut?.floating,
-          window: { maximized, restoreToSidebar, minimizedFromInline, shortcutOrder } }));
+          window: { maximized, minimizedFromInline, shortcutOrder } }));
       }
       const index = new Set(shortcutAddresses(entry.group));
-      if (stack.tabs.length && !entry.unpinned) index.add(entry.address);
+      const pinned = Boolean(stack.tabs.length && !entry.unpinned);
+      if (index.has(entry.address) === pinned) return;
+      if (pinned) index.add(entry.address);
       else index.delete(entry.address);
       saveShortcutIndex(entry.group, [...index]);
     } catch { /* The current window still retains the tabs. */ }
@@ -293,16 +294,32 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
   return {
     record, open, find, remove, discard, persistWindow: persist, entries: () => allEntries, revision: () => revision,
     restoreShortcuts(group, sessionId, placement) {
-      const floating = new Set(placement?.floats.flatMap(pane => pane.tabs));
       const old = [...(placement?.panes ?? []), ...(placement?.floats ?? [])].flatMap(pane => pane.tabs);
-      for (const address of new Set([...shortcutAddresses(group), ...old.filter(isCollectionAddress)])) {
+      // Loading existing shortcuts is read-only. Only migrate missing
+      // legacy addresses and prune stale ones, with a single index write.
+      const index = new Set(shortcutAddresses(group));
+      const stale = new Set();
+      let changed = false;
+      for (const address of new Set([...index, ...old.filter(isCollectionAddress)])) {
         const entry = record(group, sessionId, address);
         if (!entry.stack.tabs.length) {
-          discard(entry);
+          if (!entry.tabId) {
+            records.delete(entry.key);
+            stale.add(entry);
+            try { localStorage.removeItem(entry.key); } catch { /* unavailable */ }
+          }
+          if (index.delete(address)) changed = true;
           continue;
         }
-        entry.shortcut ??= { floating: floating.has(address), displayed: false };
-        persist(entry);
+        entry.shortcut ??= { floating: true, displayed: false };
+        if (!entry.unpinned && !index.has(address)) {
+          index.add(address);
+          changed = true;
+        }
+      }
+      if (stale.size) allEntries = allEntries.filter(entry => !stale.has(entry));
+      if (changed) {
+        try { saveShortcutIndex(group, [...index]); } catch { /* keep in memory */ }
       }
     },
     pin(entry, target) { change(entry, storeShortcut(entry.stack, target)); },

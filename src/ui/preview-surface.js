@@ -1,5 +1,3 @@
-import { resourceAddress } from './navigation.js';
-import { disks } from './workspace.js';
 import { audioType } from '../audio-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
 
@@ -18,13 +16,4 @@ export function movePreview(host, destination) {
     destination.moveBefore(host, null);
   } else destination.appendChild(host);
   if (host.isConnected) host.dispatchEvent(new Event(previewMovedEvent, { bubbles: true }));
-}
-
-export async function openNativePreview(file, root, target, isCurrent, openDocument) {
-  if (!target?.sessionId || !file) return;
-  if (root) await disks.locate(file.absolute, undefined, root);
-  if (!isCurrent()) return;
-  openDocument(resourceAddress(file.absolute, target.sessionId), {
-    paneId: target.paneId, params: file.line ? { line: file.line } : undefined,
-  });
 }

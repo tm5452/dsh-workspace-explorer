@@ -24,6 +24,36 @@
     /* Large blurred shadows and backdrop sampling are costly when Chromium
        scales two live document frames. Keep the controls on a solid edge. */
     #office-view :is(.de-zoom, .de-outline-toggle, .de-find, .de-outline) { box-shadow: none; }
+    #office-view .de-zoom {
+      --unit: .6153846154px;
+      --outline: #e4e4e4;
+      --ink: #61666b;
+      --offset: calc(18.5 * var(--unit));
+      display: flex; align-items: center; gap: calc(5 * var(--unit));
+      right: var(--offset); bottom: var(--offset); padding: 0;
+      overflow: visible; border: none; background: transparent; box-shadow: none;
+    }
+    #office-view :is(button, .de-zoom > span) { border-radius: 9999px !important; corner-shape: round !important; }
+    html[data-theme="dark"] #office-view .de-zoom { --outline: #434346; --ink: #d7dae1; }
+    #office-view .de-zoom > :is(button, span) {
+      box-sizing: border-box; position: relative; display: grid; place-items: center;
+      color: var(--ink); background: var(--dwe-tool-background);
+      height: calc(55 * var(--unit)); width: calc(55 * var(--unit));
+      padding: 0; border: none; border-radius: 999px;
+      box-shadow: inset 0 0 0 var(--unit) var(--outline), 0 var(--unit) calc(20 * var(--unit)) rgb(0 0 0 / 8%);
+    }
+    #office-view .de-zoom > span {
+      font: 500 calc(22 * var(--unit))/1 Inter, system-ui, sans-serif;
+      min-width: calc(94.875 * var(--unit)); width: auto; padding-inline: 4px;
+    }
+    #office-view .de-zoom > :is(button, span):hover { background: var(--dwe-tool-hover); }
+    #office-view .de-zoom > :is(button, span):active { background: var(--dwe-tool-active); }
+    #office-view .de-zoom button svg { display: none; }
+    #office-view .de-zoom button::before, #office-view .de-zoom button:last-child::after {
+      content: ""; position: absolute; width: calc(22 * var(--unit)); height: calc(2.0625 * var(--unit));
+      border-radius: 1px; background: currentColor;
+    }
+    #office-view .de-zoom button:last-child::after { transform: rotate(90deg); }
     #office-view :is(.de-page, .de-page-skeleton) { box-shadow: 0 0 0 1px var(--de-border); }
     #office-view .de-outline-toggle {
       top: calc(var(--dwe-office-outline-top, 10px) + var(--dwe-office-inset, 0px));
@@ -31,6 +61,10 @@
       border-radius: 8px;
       background: color-mix(in srgb, var(--dwe-tool-state-background, var(--dwe-tool-background)) var(--dwe-preview-tool-fill, 50%), transparent);
       --dwe-preview-tool-fill: 90%;
+    }
+    @media (hover: hover) {
+      #office-view .de-outline-toggle { transition: opacity 120ms ease-out; }
+      #office-view:not(:hover, :focus-within) .de-outline-toggle:not([aria-pressed="true"]) { opacity: 0; }
     }
     #office-view .de-outline-toggle[aria-pressed="true"] { --dwe-tool-state-background: var(--dwe-tool-active); }
     #office-view .de-outline { top: calc(12px + var(--dwe-office-inset, 0px)); max-height: calc(100% - 24px - var(--dwe-office-inset, 0px)); }

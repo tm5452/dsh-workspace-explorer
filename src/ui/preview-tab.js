@@ -6,7 +6,7 @@ import { fileIcon } from './file-icon.js';
 import { headerBackdrop, PreviewFileLabel } from './preview-tabs.js';
 import { audioType } from '../audio-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
-import { attachReader } from './reading-state.js';
+import { attachReader, retainReaderHome, observeReaderReady } from './reading-state.js';
 import { PreviewExtensionButtons } from './extension-controls.js';
 import { PreviewWindowButtons } from './preview-float-dock.js';
 
@@ -24,6 +24,15 @@ export function readLegacyPreviewAddress(address) {
     if (!name || (segments[1] && !underPath(absolute, root))) return;
     return { root, absolute, name };
   } catch { return; }
+}
+
+function useReaderReady(surface) {
+  const subscribe = react.useCallback(listener => observeReaderReady(surface, listener), [surface]);
+  return react.useSyncExternalStore(subscribe, () => Boolean(surface?.ready));
+}
+
+export function InlinePreviewLoadingCover({ file, surface }) {
+  return h(PreviewLoadingCover, { file, ready: useReaderReady(surface) });
 }
 
 // Mount a cover only for readers that actually had to load in this presentation.
@@ -50,20 +59,24 @@ function PreviewLoadingCover({ file, ready, sidebar }) {
 }
 
 export function FilePreviewTab({
-  sessionId, address, paneId, stack, ready, visible, reading = visible, floating, floatTitle, startPreviewDrag,
-  surfaceFor, parkSurface, openFloat, returnInline, openLocal, openNative, send, renamed, preferences,
+  sessionId, address, paneId, stack, visible, reading = visible, floating, floatTitle, startPreviewDrag,
+  surfaceFor, parkSurface, openFloat, returnInline, openLocal, send, renamed, preferences,
   minimizeSidebar, maximizeSidebar, closeSidebar, pinSidebar,
 }) {
   const item = stack.suspended ? undefined : stack.tabs.find(tab => tab.id === stack.active);
   const file = item?.file;
   const media = file && (audioType(file.name) || thumbnailType(file.name)?.startsWith('video/'));
   const surface = item && surfaceFor(item);
+  const ready = useReaderReady(surface);
   const anchor = react.useRef(null);
+  react.useLayoutEffect(() => {
+    if (surface && floating && visible) return retainReaderHome(surface, anchor.current, parkSurface, true);
+  }, [surface, floating, visible, parkSurface]);
   react.useLayoutEffect(() => {
     if (!surface || !reading) return;
     return attachReader(surface, anchor.current, true, parkSurface);
   }, [surface, reading, parkSurface]);
-  const menu = usePreviewFileMenu(sessionId, { openLocal, openNative, send, renamed });
+  const menu = usePreviewFileMenu(sessionId, { openLocal, send, renamed });
   function openPreferred(_file, _source, doubleClick = false) {
     switch (preferences.get().fileDoubleClick) {
       case 'native': return menu.openSystem(item);
@@ -71,7 +84,6 @@ export function FilePreviewTab({
       case 'preview': return openFloat(doubleClick);
       case 'fullscreen': return maximizeSidebar(doubleClick);
       case 'shortcut': return pinSidebar();
-      case 'sidebar': return; // The active reader already occupies this pane.
     }
   }
   react.useEffect(() => {

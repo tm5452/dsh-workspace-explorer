@@ -6,7 +6,7 @@ import { fileManagerLabel } from './platform.js';
 
 const h = react.createElement;
 
-export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, renamed }) {
+export function usePreviewFileMenu(sessionId, { openLocal, send, renamed }) {
   const [menu, setMenu] = react.useState();
   const [renaming, setRenaming] = react.useState();
   const [error, setError] = react.useState('');
@@ -39,7 +39,6 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
     try {
       if (id === 'reveal') await reveal(item);
       else if (id === 'system') await openSystemFile(file.absolute, root, openLocal);
-      else if (id === 'native') await openNative(file, root);
       else if (id === 'path') {
         await navigator.clipboard.writeText(file.absolute);
         window.dispatchEvent(new Event('dwe-clipboard-change'));
@@ -49,20 +48,23 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
     } catch (error) { setError(error?.message || String(error)); }
   }
 
-  return { show, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
-    menu && h(FileMenu, { menu, close, invoke, groups: [
+  function actions(item) {
+    return { invoke: id => invoke(id, item), groups: [
       { label: '对话框操作', items: [
         { id: 'composer-path', label: '引用到会话', icon: icon('path') },
         { id: 'composer-attach', label: '添加为附件', icon: icon('copy') },
       ] },
       { label: '文件管理', items: [
         { id: 'system', label: '用默认应用打开', icon: icon('external') },
-        { id: 'native', label: '在 DSH 文档预览中打开', icon: icon('preview-native') },
         { id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal') },
         { id: 'path', label: '复制路径', icon: icon('path') },
         { id: 'rename', label: '重命名', icon: icon('edit') },
       ] },
-    ] }),
+    ] };
+  }
+
+  return { show, actions, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
+    menu && h(FileMenu, { menu, close, ...actions(menu.item) }),
     renaming && h(RenameDialog, {
       entry: { ...renaming.file, type: 'file' }, close: () => setRenaming(undefined),
       async rename(name) {

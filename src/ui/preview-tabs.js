@@ -96,7 +96,5 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
 }
 
 export function headerBackdrop() {
-  return h(react.Fragment, null,
-    h('div', { className: 'dwe-header-blur', 'aria-hidden': true }),
-    h('div', { className: 'dwe-header-tint', 'aria-hidden': true }));
+  return h('div', { className: 'dwe-header-tint', 'aria-hidden': true });
 }

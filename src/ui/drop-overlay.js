@@ -46,7 +46,8 @@ export function createDropFrame(kind) {
   const overlay = createDropHint(frame);
 
   return {
-    show({ left, top, right, bottom }, active) {
+    show({ left, top, right, bottom, chatGutter = 0 }, active) {
+      if (kind === 'conversation') frame.style.setProperty?.('--dwe-chat-gutter', chatGutter + 'px');
       frame.style.inset = [top, innerWidth - right, innerHeight - bottom, left].map(edge => Math.max(0, edge) + 'px').join(' ');
       overlay.show(labels[kind], active);
     },
@@ -68,14 +69,23 @@ export function createSidebarDropOverlay() {
   }
 
   return {
-    layout(fallback) {
+    layout(fallback, lower) {
       const rightbar = document.querySelector('[data-rightbar-col]');
       const center = rightbar?.previousElementSibling ?? fallback;
       const centerBounds = center.getBoundingClientRect();
       const left = Math.max(0, centerBounds.left);
       const right = rightbar?.getBoundingClientRect();
-      frame.style.top = Math.max(0, centerBounds.top) + 'px';
-      frame.style.left = (right?.width && right.left > left ? right.left : (left + innerWidth) / 2) + 'px';
+      const panel = [...(rightbar?.querySelectorAll?.('[data-sidebar-right-panel][data-sidebar-right-open]') ?? [])]
+        .find(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'));
+      const box = (lower ?? panel)?.getBoundingClientRect();
+      const visible = box?.width && box.height;
+      const inset = visible && !lower ? Number.parseFloat(getComputedStyle(panel).paddingLeft) || 0 : 0;
+      const fallbackLeft = right?.width && right.left > left ? right.left : (left + innerWidth) / 2;
+      frame.style.top = Math.max(0, visible ? box.top : centerBounds.top) + 'px';
+      frame.style.left = (visible ? box.left + inset : fallbackLeft) + 'px';
+      frame.style.right = (visible ? Math.max(0, innerWidth - box.right) : 0) + 'px';
+      frame.style.bottom = (visible ? Math.max(0, innerHeight - box.bottom) : 0) + 'px';
+      frame.style.padding = visible ? '6px' : '';
       bounds = undefined;
     },
     show(x, y, { label = '拖到此处打开文件', covered = false } = {}) {

@@ -7,21 +7,21 @@ function drop(x, y, panes = [], shelf = { left: 600, right: 628, top: 100, botto
   return shortcutDropTarget({ x, y, width: 1200, height: 800, shelf, panes, fullscreen });
 }
 
-test('a shortcut drop distinguishes reorder from the two opening directions', () => {
+test('a shortcut drop distinguishes reordering from window opening on either side', () => {
   assert.deepEqual(drop(614, 210), { mode: 'reorder' });
   assert.deepEqual(drop(450, 530), { mode: 'window', x: 450, y: 530 });
-  assert.deepEqual(drop(704, 530), { mode: 'sidebar', x: 704, y: 530 });
+  assert.deepEqual(drop(704, 530), { mode: 'window', x: 704, y: 530 });
   assert.equal(drop(620, 500), undefined);
   assert.equal(drop(1200, 250), undefined);
 });
 
-test('split panes receive the shortcut in the exact pane under the release point', () => {
+test('a split pane never consumes a shortcut as a docked reader', () => {
   const panes = [
     { id: 'left', rect: { left: 250, right: 550, top: 0, bottom: 800 } },
     { id: 'right', rect: { left: 660, right: 1100, top: 0, bottom: 800 } },
   ];
-  assert.equal(drop(540, 200, panes).paneId, 'left');
-  assert.equal(drop(680, 200, panes).paneId, 'right');
+  assert.equal(drop(540, 200, panes).mode, 'window');
+  assert.equal(drop(680, 200, panes).mode, 'window');
   assert.equal(drop(100, 200, panes).mode, 'window');
   assert.equal(drop(614, 210, panes).mode, 'reorder');
 });
@@ -34,17 +34,17 @@ test('the fullscreen rail keeps reorder separate from either split pane', () => 
   ];
   assert.equal(drop(8, 180, panes, shelf, true).mode, 'window');
   assert.equal(drop(28, 180, panes, shelf, true).mode, 'reorder');
-  assert.equal(drop(55, 180, panes, shelf, true).paneId, 'left');
-  assert.equal(drop(900, 180, panes, shelf, true).paneId, 'right');
+  assert.equal(drop(55, 180, panes, shelf, true).mode, 'window');
+  assert.equal(drop(900, 180, panes, shelf, true).mode, 'window');
 });
 
-test('the padded reorder zone does not cover either visible split pane', () => {
+test('the padded reorder zone stays usable next to split panes', () => {
   const panes = [
     { id: 'left', rect: { left: 300, right: 600, top: 0, bottom: 800 } },
     { id: 'right', rect: { left: 628, right: 1200, top: 0, bottom: 800 } },
   ];
-  assert.equal(drop(596, 190, panes).paneId, 'left');
-  assert.equal(drop(630, 190, panes).paneId, 'right');
+  assert.equal(drop(596, 190, panes).mode, 'reorder');
+  assert.equal(drop(630, 190, panes).mode, 'reorder');
   assert.equal(drop(614, 190, panes).mode, 'reorder');
 });
 

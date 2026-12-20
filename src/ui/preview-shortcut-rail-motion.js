@@ -43,8 +43,8 @@ function expandedBounds(slot, rect, fullscreen) {
   const labelStyle = getComputedStyle(label);
   const closeStyle = getComputedStyle(close);
   const inset = fullscreen
-    ? parseFloat(labelStyle.borderLeftWidth) + parseFloat(closeStyle.marginLeft)
-    : parseFloat(labelStyle.borderRightWidth) + parseFloat(closeStyle.marginRight);
+    ? parseFloat(labelStyle.borderLeftWidth) + parseFloat(labelStyle.paddingLeft || 0) + parseFloat(closeStyle.marginLeft)
+    : parseFloat(labelStyle.borderRightWidth) + parseFloat(labelStyle.paddingRight || 0) + parseFloat(closeStyle.marginRight);
   const width = close.offsetWidth * scale;
   const height = close.offsetHeight * scale;
   const closeLeft = fullscreen ? labelLeft + inset * scale : right - inset * scale - width;

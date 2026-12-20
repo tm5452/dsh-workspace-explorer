@@ -93,6 +93,7 @@ export function usePreviewZoom(viewport, renderAtZoom, position) {
 }
 
 function topBar(viewport) {
+  if (viewport.matches('.dwe-image-scroll') && viewport.closest('.dwe-preview-pane-host')) return null;
   const header = viewport.closest('.dwe-preview-body')?.previousElementSibling;
   return header?.matches('.dwe-preview-bar') ? header : null;
 }

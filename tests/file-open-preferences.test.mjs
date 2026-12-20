@@ -35,20 +35,30 @@ test('fresh settings match the first window preset while browse still opens file
   assert.equal(matchingFileOpenPreset(preferences.get()), first);
   assert.equal(first.label, '默认');
   assert.equal(first.description, '适合大多数工作和文件内容都在dsh中完成的用户。');
-  assert.deepEqual(first.settings, { conversationFileView: 'window', fileDoubleClick: 'preview', bottomPreviewMode: 'click' });
+  assert.deepEqual(first.settings, { conversationFileView: 'window', fileDoubleClick: 'preview' });
   assert.equal(browse.label, '浏览后细看');
   assert.equal(browse.description, '适合大多数文件内容不需要在dsh里查看的用户。');
   assert.deepEqual(fileOpenPresets.map(preset => preset.settings.fileDoubleClick),
-    ['preview', 'native', 'sidebar', 'fullscreen']);
+    ['preview', 'native', 'fullscreen']);
 });
 
 test('saved file behavior stays unchanged until the user selects the updated preset', t => {
   const preferences = openPreferences(t, { fileDoubleClick: 'preview', bottomPreviewMode: 'closed', inlinePreviewAction: 'maximized' });
   assert.equal(preferences.get().fileDoubleClick, 'preview');
-  assert.equal(preferences.get().bottomPreviewMode, 'closed');
+  assert.equal(preferences.get().bottomPreviewMode, undefined);
   assert.equal(Object.hasOwn(preferences.get(), 'inlinePreviewAction'), false);
   const browse = fileOpenPresets.find(preset => preset.label === '浏览后细看');
   preferences.update(browse.settings);
   assert.equal(preferences.get().fileDoubleClick, 'native');
-  assert.equal(preferences.get().bottomPreviewMode, 'click');
+  assert.equal(preferences.get().bottomPreviewMode, undefined);
+});
+
+test('1.x sidebar readers fall back to a window and ignore obsolete pane settings', t => {
+  const prefs = openPreferences(t, { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'closed' });
+  assert.equal(prefs.get().conversationFileView, 'window');
+  assert.equal(prefs.get().fileDoubleClick, 'preview');
+  assert.equal(prefs.get().bottomPreviewMode, undefined);
+  prefs.update({ conversationFileView: 'split', fileDoubleClick: 'shortcut' });
+  assert.equal(prefs.get().conversationFileView, 'split');
+  assert.equal(prefs.get().fileDoubleClick, 'shortcut');
 });

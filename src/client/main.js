@@ -1,3 +1,4 @@
+import { createPanelStack } from './panel-stack.js';
 import { HiddenPreviewTabs } from '../ui/preview-pin.js';
 import { PreviewFloatControls, PreviewFloatDock } from '../ui/preview-float-dock.js';
 import { createPreviewFloatDock } from './preview-float-dock.js';
@@ -5,7 +6,7 @@ import { dockKitFloatRect, visibleFloatRect, watchFloatHeight, placePreviewFloat
 import { Preview, PreviewBoundary } from '../ui/preview.js';
 import { removeStackPreviews } from '../ui/preview-stack.js';
 import { loadSidebarLayout, saveSidebarLayout, savedBrowserState } from './sidebar-layout-state.js';
-import { distinctName, openSystemFile } from '../ui/file-commands.js';
+import { distinctNames, openSystemFile } from '../ui/file-commands.js';
 import { RecoveryContext } from '../ui/preview-unavailable.js';
 import { Explorer, ExplorerTitle } from '../ui/explorer.js';
 import { ExplorerPreferences } from '../ui/preferences.js';
@@ -15,23 +16,24 @@ import { localPath, parentOf, pathKey, pathName, resourceAddress, samePath, sess
 import { localHomeLabel, supportedPlatform } from '../ui/platform.js';
 import { isDesktopFilesPage } from '../desktop-capability.js';
 import { renameFavorites } from '../ui/favorites.js';
-import { beginPreviewTabDrag, insertPaths, sendComposerFiles, installConversationPathDrop } from '../ui/composer-drop.js';
+import { sendComposerFiles, installConversationPathDrop } from '../ui/composer-drop.js';
 import { insertPreviewQuote } from '../ui/preview-quote.js';
 import { MessageQuote, quoteNodeId, quoteRule } from '../ui/quote-message.js';
 import { disks } from '../ui/workspace.js';
 import { FilePreviewTab, FilePreviewTitle, readLegacyPreviewAddress } from '../ui/preview-tab.js';
-import { isPlaybackFile, movePreview, openNativePreview } from '../ui/preview-surface.js';
-import { watchReader, parkHost, rememberFolderScroll, pauseFolder, restoreFolderScroll } from '../ui/reading-state.js';
+import { isPlaybackFile, movePreview } from '../ui/preview-surface.js';
+import { watchReader, setReaderReady, firstReaderPaint, parkHost, rememberFolderScroll, pauseFolder, restoreFolderScroll } from '../ui/reading-state.js';
+import { audioType } from '../audio-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
 import { stopMusic } from '../ui/music-player.js';
 import { installSidebarMotion } from './sidebar-motion.js';
 import { installSidebarWidth } from './sidebar-width.js';
-import { createPreviewGuideGuard, installEmptySidebarRecovery, installSidebarClose, ordinaryTabs, protectedGuides } from './sidebar-close.js';
+import { installEmptySidebarRecovery, installSidebarClose, ordinaryTabs, protectedGuides } from './sidebar-close.js';
 import { installSidebarFade } from './sidebar-fade.js';
 import { installSidebarTabInteractions } from './sidebar-tab-drag.js';
 import { installSidebarHeaderControls } from './sidebar-header-controls.js';
 import { mergeSidebarPane } from './sidebar-split.js';
-import { beginNativePreviewDockDrag, captureSidebarPlacement, isFloatingPane, restoreSidebarPlacement } from './preview-windows.js';
+import { captureSidebarPlacement, isFloatingPane, matchFolderTabs, restoreSidebarPlacement } from './preview-windows.js';
 import { canReturnToBrowser, collectionKey, createPreviewCollections, isCollectionAddress, isPreviewTab, newCollectionAddress, normalizePreviewFile, PREVIEW_KIND } from './preview-collections.js';
 import { installDesktopPreviewDrop } from './preview-drop.js';
 import { installMouseGestures } from './mouse-gestures.js';
@@ -107,9 +109,8 @@ function apply(ctx) {
     let sidebarWidth;
     const bindings = new Map();
     const folderTabs = new Map();
-    const locatedPreviews = new WeakSet();
     const previousDockedTabs = new Map();
-    const ensurePreviewGuide = createPreviewGuideGuard(sidebar);
+
     const inactiveGroups = new Map();
     const listeners = new Set();
     const previews = createPreviewCollections(sidebar, openNextToActive, notify);
@@ -125,22 +126,6 @@ function apply(ctx) {
     parking.setAttribute('aria-hidden', 'true');
     const floatDock = createPreviewFloatDock({
       parking,
-      // A folder in the parking area can stay under the incoming reader
-      // in the same slot. Neither a snapshot nor a full-screen layer is needed.
-      showFolder(entry) {
-        const folder = bindings.get(previousDockedTabs.get(entry.target?.paneId))?.host;
-        const slot = entry.previewSlot;
-        if (!slot?.isConnected || !slot.moveBefore || folder?.parentNode !== parking) return;
-        slot.setAttribute('data-dwe-opening-slot', '');
-        folder.inert = true;
-        slot.moveBefore(folder, null);
-        return () => {
-          // The folder already has its saved dimensions from the original park.
-          if (folder.parentNode === slot && parking.isConnected) movePreview(folder, parking);
-          folder.inert = false;
-          slot.removeAttribute('data-dwe-opening-slot');
-        };
-      },
       focus: entry => {
         if (entry.sessionId === sidebar.mounted.getSnapshot()) sidebar.focus(entry.tabId);
       },
@@ -160,20 +145,42 @@ function apply(ctx) {
     let sidebarPlacement;
     let placingPreview = false;
     let previewSurfacesRevision = 0;
+    const surfaceListeners = new Set();
+    function subscribeSurfaces(listener) {
+      surfaceListeners.add(listener);
+      return () => surfaceListeners.delete(listener);
+    }
+    function refreshSurfaces() {
+      previewSurfacesRevision++;
+      for (const listener of surfaceListeners) listener();
+    }
     const surfaceParking = document.createElement('div');
     surfaceParking.className = 'dwe-parked-preview-surfaces';
     surfaceParking.inert = true;
     surfaceParking.setAttribute('aria-hidden', 'true');
     let viewList = [];
+    let labeledViews;
+    const folderLabels = new WeakMap();
+    function folderLabel(view) {
+      if (!view) return '';
+      if (labeledViews !== viewList) {
+        const labels = distinctNames(viewList.map(item => item.path));
+        viewList.forEach((item, index) => folderLabels.set(item, labels[index]));
+        labeledViews = viewList;
+      }
+      return folderLabels.get(view) ?? '';
+    }
     let activeView;
     let presentedSession;
     let presentedGroup;
+    const panelStack = createPanelStack(() => sidebarWidth, () => presentedGroup);
     let workspace;
     let expanded;
     let fileFocused = false;
     let projecting = false;
     let detached = false;
     let captureQueued = false;
+    let notificationQueued = false;
     let legacyMigrationQueued = false;
     let saveTimer;
     let handoffFrame;
@@ -203,6 +210,7 @@ function apply(ctx) {
     }
 
     function saveLayout() {
+      clearTimeout(saveTimer);
       if (projecting || detached) return;
       saveSidebarLayout(presentedGroup, { viewList, activeView, sidebarPlacement, expanded, fileFocused });
     }
@@ -215,6 +223,20 @@ function apply(ctx) {
 
     function notify(save = true) {
       if (save) scheduleLayoutSave();
+      // Rebuilding a split emits one native callback per tab. Subscribers
+      // should see one coherent snapshot, never a half-projected group.
+      if (projecting || detached) {
+        if (!notificationQueued) {
+          notificationQueued = true;
+          queueMicrotask(() => {
+            if (!notificationQueued) return;
+            notificationQueued = false;
+            for (const listener of listeners) listener();
+          });
+        }
+        return;
+      }
+      notificationQueued = false;
       for (const listener of listeners) listener();
     }
 
@@ -223,7 +245,7 @@ function apply(ctx) {
     }
 
     function viewPreviewOpen(view) {
-      return view?.saved.state?.previewOpen ?? view?.initialPreviewOpen ?? (preferences.get().bottomPreviewMode === 'open');
+      return view?.saved.visiblePreview ?? view?.saved.state?.previewOpen ?? false;
     }
 
     function createView(initialPath, initialWorkspaceRoot = null, savedAddress) {
@@ -232,10 +254,18 @@ function apply(ctx) {
       const address = savedAddress ?? (initialPath === null ? computerPrefix : instancePrefix) + crypto.randomUUID();
       const previewPane = document.createElement('div');
       previewPane.className = 'dwe-preview-pane-host';
-      const initialPreviewOpen = preferences.get().bottomPreviewMode === 'open';
-      const view = { host, address, path: initialPath ?? null, initialPath, initialPreviewOpen,
+      const view = { host, address, path: initialPath ?? null, initialPath,
         initialWorkspaceRoot, workspaceRoot: initialWorkspaceRoot, saved: {},
         previewPane, save: scheduleLayoutSave };
+      const targetListeners = new Set();
+      view.subscribeTarget = listener => {
+        targetListeners.add(listener);
+        return () => targetListeners.delete(listener);
+      };
+      view.setTarget = target => {
+        view.target = target;
+        for (const listener of targetListeners) listener();
+      };
       view.getTarget = () => view.target;
       view.withOrigin = file => {
         if (file.origin) return file;
@@ -251,6 +281,7 @@ function apply(ctx) {
         if (view.path === path && view.workspaceRoot === root) return;
         view.workspaceRoot = root;
         view.path = path;
+        labeledViews = undefined;
         notify();
       };
       view.bindFileActions = actions => {
@@ -270,8 +301,7 @@ function apply(ctx) {
       view.bindInlinePreview = preview => {
         view.inlinePreview = preview;
         preview.item.surface.inlineOwner = view;
-        previewSurfacesRevision++;
-        notify();
+        refreshSurfaces();
         const returned = previews.entries().find(entry => entry.returningTo === view
           && entry.stack.tabs.some(item => item.surface === preview.item.surface));
         if (returned) queueMicrotask(() => {
@@ -283,8 +313,7 @@ function apply(ctx) {
         return () => {
           if (preview.item.surface.inlineOwner === view) delete preview.item.surface.inlineOwner;
           view.inlinePreview = undefined;
-          previewSurfacesRevision++;
-          notify();
+          refreshSurfaces();
         };
       };
       return view;
@@ -305,9 +334,6 @@ function apply(ctx) {
       expanded = sidebar.isExpanded();
       if (wasExpanded !== expanded) notify(false);
       const layout = sidebar.mountedSurface?.()?.layout;
-      if (layout && layout.nodes[layout.rootId]?.kind !== 'split') {
-        for (const entry of previews.entries()) if (entry.sessionId === presentedSession) entry.preferredPaneId = undefined;
-      }
       for (const pane of Object.values(layout?.nodes ?? {})) {
         const active = layout.tabs[pane.activeTabId];
         if (pane.host === 'dock' && active && !isPreviewTab(active)) previousDockedTabs.set(pane.id, active.id);
@@ -320,6 +346,7 @@ function apply(ctx) {
     }
 
     function rememberOrder(sessionId) {
+      if (viewList.length < 2) return;
       const selector = '[data-sidebar-right-session="' + CSS.escape(sessionId) + '"] [data-dockkit-tab]';
       const ordered = new Set();
       for (const chip of document.querySelectorAll(selector)) {
@@ -334,7 +361,7 @@ function apply(ctx) {
     }
 
     function capturePresentation(sessionId) {
-      if (captureQueued) return;
+      if (sessionId !== presentedSession || detached || projecting || captureQueued) return;
       captureQueued = true;
       queueMicrotask(() => {
         captureQueued = false;
@@ -366,7 +393,7 @@ function apply(ctx) {
         try {
           for (const target of legacy) {
             const entry = previews.record(presentedGroup, sessionId, newCollectionAddress());
-            if (previews.open(entry, sessionId, [target], undefined, { focus: false })) {
+            if (previews.open(entry, sessionId, [target], undefined, { focus: false, floating: true })) {
               if (target.id === active) sidebar.focus(entry.tabId);
               sidebar.closeIn?.(sessionId, target.id);
             }
@@ -378,15 +405,15 @@ function apply(ctx) {
             const activeFile = source.stack.active;
             for (const item of source.stack.tabs.filter(tab => tab.id !== activeFile)) {
               const destination = previews.record(presentedGroup, sessionId, newCollectionAddress());
-              const floating = pane.host === 'float';
-              if (floating) destination.window = { dockOrder: source.window?.dockOrder ?? Date.now() };
-              if (previews.open(destination, sessionId, [], pane.id, { focus: false, floating, allowEmpty: true })) {
+              destination.window = { dockOrder: source.window?.dockOrder ?? Date.now() };
+              if (previews.open(destination, sessionId, [], undefined, { focus: false, floating: true, allowEmpty: true })) {
                 previews.transfer(source, destination, item.id);
               }
             }
           }
         } finally { placingPreview = false; }
-        if (legacy.length || sidebar.active()?.id !== active) {
+        if (legacy.length || sidebar.active()?.id !== active || previews.entries().some(entry =>
+          entry.sessionId === sessionId && previewPaneFor(entry)?.host === 'dock')) {
           if (sidebar.mountedSurface?.()?.layout.tabs[active]) sidebar.focus(active);
           previews.sync(presentedGroup, sessionId);
           notify();
@@ -446,15 +473,27 @@ function apply(ctx) {
       captureDepartingViews();
       saveLayout();
       detached = true;
+      if (expanded) beginHandoff();
+      panelStack.park();
       floatDock.clearShortcutFlights();
       for (const entry of previews.entries()) {
         if (entry.sessionId !== presentedSession) continue;
         const id = previews.unbind(entry);
         if (id) sidebar.closeIn?.(presentedSession, id);
       }
-      if (expanded && viewList.length) beginHandoff();
-      // The old native store is still adopted before React commits the session change.
-      for (const tab of filesIn(presentedSession)) sidebar.closeIn?.(presentedSession, tab.tabId);
+      // Leave the native slot in its session. The actual folder host stays
+      // owned by the current scope, even when shared across sessions.
+      for (const tab of filesIn(presentedSession)) {
+        const view = bindings.get(tab.tabId);
+        if (view && !view.target?.isFloating) {
+          // Resource-backed slots match by address. Only guide-created
+          // slots need their per-session identity remembered separately.
+          if (tab.contentId !== view.address) {
+            view.nativeSlots ??= new Map();
+            view.nativeSlots.set(presentedSession, { tabId: tab.tabId, contentId: tab.contentId });
+          } else view.nativeSlots?.delete(presentedSession);
+        } else sidebar.closeIn?.(presentedSession, tab.tabId);
+      }
     }
 
     function captureDepartingViews() {
@@ -513,7 +552,7 @@ function apply(ctx) {
       const restored = state.views.filter(spec => typeof spec.address === 'string' && spec.address.startsWith(instancePrefix)).map(spec => {
         const { path, root, preview, scroll, limit } = savedBrowserState(spec);
         const view = createView(path, root, spec.address);
-        view.saved.state = { previewOpen: view.initialPreviewOpen, previewStack: preview };
+        view.saved.state = { previewOpen: false, previewStack: preview };
         view.saved.checkPath = Boolean(path);
         view.saved.scroll = view.saved.folderScroll = scroll;
         view.saved.limit = limit;
@@ -553,6 +592,8 @@ function apply(ctx) {
       workspace = nextWorkspace;
       for (const view of viewList) view.lastWorkspace = cwd;
       if (first || sessionId !== presentedSession || detached || groupChanged) {
+        // Reacquire the frame if the incoming session mounted asynchronously.
+        if (!first && (sessionId !== presentedSession || groupChanged) && expanded) beginHandoff();
         presentedSession = sessionId;
         detached = false;
         bindings.clear();
@@ -567,16 +608,28 @@ function apply(ctx) {
           try {
             for (const entry of previews.entries()) if (entry.sessionId === sessionId) previews.unbind(entry);
             for (const tab of previews.find(sessionId)) sidebar.close(tab.tabId ?? tab.id);
-            for (const tab of filesIn(sessionId)) sidebar.close(tab.tabId);
-            const replaceTab = fileFocused && sidebar.active()?.kind === 'guide' ? sidebar.active()?.id : undefined;
-            viewList.forEach((view, index) => placeView(view, index === 0 ? { replaceTab } : undefined));
+            const incoming = filesIn(sessionId);
+            const { matches, remaining } = matchFolderTabs(viewList, incoming, sidebar.mountedSurface?.()?.layout, sessionId);
+            for (const tab of incoming) {
+              const view = matches.get(tab.tabId);
+              if (view) bindings.set(tab.tabId, view);
+              else sidebar.close(tab.tabId);
+            }
+            let replaceTab = fileFocused && sidebar.active()?.kind === 'guide' ? sidebar.active()?.id : undefined;
+            for (const view of remaining) {
+              placeView(view, replaceTab ? { replaceTab } : undefined);
+              replaceTab = undefined;
+            }
+            const ids = new Map();
+            for (const [id, view] of bindings) ids.set(view.address, id);
             if (viewList.length) {
               const restoreTab = !fileFocused && nativeActive?.kind !== tabKind ? nativeActive?.id
-                : [...bindings].find(([, view]) => view === activeView)?.[0];
-              if (restoreTab) sidebar.focus(restoreTab);
+                : ids.get(activeView?.address);
+              if (restoreTab && restoreTab !== sidebar.active()?.id && !ids.has(sidebarPlacement?.active)) {
+                sidebar.focus(restoreTab);
+              }
             }
-            restoreSidebarPlacement(sidebar, sessionId, sidebarPlacement,
-              key => [...bindings].find(([, view]) => view.address === key)?.[0]);
+            restoreSidebarPlacement(sidebar, sessionId, sidebarPlacement, key => ids.get(key));
             if ((viewList.length || sidebarPlacement?.hasPreview || groupChanged) && preserveExpansion !== undefined
                 && sidebar.isExpanded() !== preserveExpansion) sidebar.toggleExpanded();
           } finally {
@@ -622,25 +675,23 @@ function apply(ctx) {
       const previousPlacing = placingPreview;
       placingPreview = true;
       try {
+        // Only docked legacy files can need migration. Do not walk every
+        // native pane for every pinned file on normal folder tab switches.
+        const docked = new Set();
+        for (const pane of Object.values(sidebar.mountedSurface()?.layout?.nodes ?? {})) {
+          if (pane.host === 'dock') for (const id of pane.tabs ?? []) docked.add(id);
+        }
         for (const entry of previews.entries()) {
-          if (entry.sessionId !== presentedSession || entry.returningTo) continue;
+          if (entry.sessionId !== presentedSession || entry.returningTo || !docked.has(entry.tabId)) continue;
           const layout = sidebar.mountedSurface()?.layout;
           const pane = previewPaneFor(entry);
           if (!layout || pane?.host !== 'dock') continue;
-          if (previews.isRetained(entry, layout, pane)) continue;
-          const active = pane.activeTabId === entry.tabId;
-          // A location tab can cover a docked reader. Keep its original viewer alive until reactivated.
-          if (!active && (entry.unpinned || locatedPreviews.has(entry)) && layout.expanded) continue;
-          locatedPreviews.delete(entry);
-          if (active && layout.expanded && entry.dockSelected && !entry.needsOpen) {
-            if (ensurePreviewGuide(entry, layout, pane)) sidebar.focus(entry.tabId);
-            continue;
-          }
-          if (active && !layout.expanded && !ordinaryTabs(layout, pane).length) continue;
-          const flight = floatDock.shortcutFlightState(entry);
-          if (flight === 'opening' || flight === 'retracting') floatDock.cancelShortcutFlight(entry);
-          if (active && layout.expanded) hideSidebarPreview(pane);
-          previews.park(entry);
+          // A 1.x workspace can still contain a docked reader. Return its
+          // file to the rail without replacing the user's folder or split.
+          if (entry.stack.tabs.length !== 1) continue;
+          if (pane.activeTabId === entry.tabId && layout.expanded) hideSidebarPreview(pane);
+          previews.setPinned(entry, true);
+          previews.park(entry, true);
         }
       } finally {
         placingPreview = previousPlacing;
@@ -658,47 +709,23 @@ function apply(ctx) {
       else sidebar.openTab('guide', { paneId: pane.id });
     }
 
-    function shortcutPresentation(entry) {
+    function shortcutPresentation(entry, panes) {
       if (detached || projecting || !entry.sessionId || entry.sessionId !== sidebar.mounted.getSnapshot()) return;
-      const pane = previewPaneFor(entry);
+      const pane = panes ? panes.get(entry.tabId) : previewPaneFor(entry);
       if (!pane) return;
-      const floating = pane.host === 'float';
-      const displayed = !entry.needsOpen && !entry.stack.suspended && entry.stack.tabs.length > 0 && (floating
-        ? entry.window?.dockOrder === undefined : sidebar.isExpanded() && pane.activeTabId === entry.tabId);
-      return { floating, displayed };
+      const displayed = pane.host === 'float' && !entry.needsOpen && !entry.stack.suspended
+        && entry.stack.tabs.length > 0 && entry.window?.dockOrder === undefined;
+      return { floating: true, displayed };
     }
 
     function closePreviewShortcut(entry) {
       floatDock.cancelShortcutFlight(entry);
       if (!entry.tabId) return previews.discard(entry);
       entry.explicitClose = true;
-      entry.host?.querySelector('[data-dwe-docked-preview]')?.toggleAttribute('data-dwe-retracting', true);
       sidebar.close(entry.tabId);
     }
 
-    function minimizeDockedPreview(entry) {
-      const pane = previewPaneFor(entry);
-      if (pane?.host !== 'dock' || pane.activeTabId !== entry.tabId) return;
-      previews.setPinned(entry, true);
-      floatDock.retractPreviewToShortcut(entry, () => parkDockedPreview(entry));
-    }
-
-    function parkDockedPreview(entry) {
-      const active = previewPaneFor(entry);
-      if (active?.host !== 'dock' || active.activeTabId !== entry.tabId || detached
-          || entry.sessionId !== sidebar.mounted.getSnapshot()) return;
-      const previousPlacing = placingPreview;
-      placingPreview = true;
-      try {
-        hideSidebarPreview(active);
-        entry.preferredPaneId = active.id;
-        if (!previews.retainDocked(entry, active.id)) previews.park(entry);
-      } finally {
-        placingPreview = previousPlacing;
-      }
-    }
-
-    function rebindShortcut(entry, floating, paneId, point) {
+    function rebindShortcut(entry, point) {
       if (previewPaneFor(entry)) return true;
       const sessionId = sidebar.mounted.getSnapshot();
       if (!sessionId || presentedSession !== sessionId || detached || projecting
@@ -706,165 +733,75 @@ function apply(ctx) {
       const previousPlacing = placingPreview;
       placingPreview = true;
       try {
-        if (!previews.open(entry, sessionId, [], paneId, {
-          focus: false, allowEmpty: true, floating, rebind: true,
+        if (!previews.open(entry, sessionId, [], undefined, {
+          focus: false, allowEmpty: true, floating: true, rebind: true,
         })) return false;
-        if (floating) positionPreviewFloat(entry, point, true);
+        positionPreviewFloat(entry, point, true);
         if (entry.window) {
           entry.window = { ...entry.window, dockOrder: undefined, minimizedFromInline: false };
           floatDock.refresh(entry);
           previews.persistWindow(entry);
         }
-        if (floating) prepareInitialPreviewFloat(entry, point);
+        prepareInitialPreviewFloat(entry, point);
       } finally {
         placingPreview = previousPlacing;
       }
       return Boolean(previewPaneFor(entry));
     }
 
-    function togglePreview(entry, shortcutSource) {
+    function togglePreview(entry, button) {
       if (!previews.entries().includes(entry) || entry.group !== presentedGroup) return;
-      const park = () => parkDockedPreview(entry);
-      const expanded = sidebar.isExpanded();
-      if (expanded && floatDock.toggleSidebarReader(entry, park)) return;
-      if (previews.afterPark(entry, () => togglePreview(entry, shortcutSource), true)) return;
-      const current = shortcutPresentation(entry);
-      const floating = entry.window?.minimizedFromInline
-        ? preferences.get().fileDoubleClick === 'preview' : (current ?? entry.shortcut)?.floating;
-      const sessionId = sidebar.mounted.getSnapshot();
-      const layout = sidebar.mountedSurface?.()?.layout;
-      const paneId = !floating ? [previewPaneFor(entry)?.id, entry.preferredPaneId, layout?.activePaneId]
-        .find(id => id && layout?.nodes[id]?.host === 'dock') : undefined;
-      function open() {
-        if (!sessionId || sessionId !== sidebar.mounted.getSnapshot() || entry.group !== presentedGroup
-            || detached || !previews.entries().includes(entry)) return false;
-        if (!previewPaneFor(entry) && !rebindShortcut(entry, floating, paneId)) return false;
-        activatePreview(entry);
-        return true;
-      }
+      if (previews.afterPark(entry, () => togglePreview(entry, button), true)) return;
       floatDock.cancelShortcutFlight(entry);
-      if (current?.displayed) {
-        if (current.floating) floatDock.minimize(entry);
-        else minimizeDockedPreview(entry);
+      const presentation = shortcutPresentation(entry);
+      if (presentation?.displayed) return floatDock.minimize(entry);
+      if (presentation && entry.target?.floating && entry.window?.dockOrder !== undefined) {
+        if (entry.needsOpen || entry.stack.suspended) previews.select(entry, entry.stack.active);
+        floatDock.restore(entry, { minimizedFromInline: false });
         return;
       }
-      // When collapsed, mount directly in the dock and let DSH move the
-      // sidebar and its content as one. Only fly into an existing pane.
-      if (expanded && !floating && shortcutSource && sessionId
-          && floatDock.expandSidebarShortcut(entry, shortcutSource, paneId, open,
-            () => getShortcutDropPreview(entry, { mode: 'sidebar', paneId }, true),
-            () => prepareShortcutLoad(entry, { waitForLanding: false }))) return;
-      open();
+      // A shortcut can exist before its native tab. Snapshot the rail before
+      // DockKit lays out the new float and consume the bounds on its first mount.
+      const origin = floatDock.shortcutOrigin(entry, button);
+      if (rebindShortcut(entry) && showPreviewWindow(entry) && origin) {
+        floatDock.animateFileOpen(entry, true, origin);
+      }
     }
 
     function activatePreview(entry) {
-      if (entry.sessionId !== sidebar.mounted.getSnapshot()) return;
+      if (entry.sessionId !== sidebar.mounted.getSnapshot() || previewPaneFor(entry)?.host !== 'float') return;
       if (entry.needsOpen || entry.stack.suspended) previews.select(entry, entry.stack.active);
-      const pane = previewPaneFor(entry);
-      if (pane?.host === 'float' && entry.window?.dockOrder !== undefined) {
-        if (entry.window.minimizedFromInline) {
-          if (preferences.get().fileDoubleClick === 'preview') {
-            floatDock.restore(entry, { maximized: false, restoreToInline: false, minimizedFromInline: false });
-          } else {
-            movePreviewEntry(entry, false);
-          }
-          return;
-        }
-        floatDock.restore(entry);
+      if (entry.window?.dockOrder !== undefined) {
+        floatDock.restore(entry, { minimizedFromInline: false });
         return;
       }
-      const scroller = pane?.host === 'dock' && '[data-sidebar-right-panel] [data-dockkit-strip="' + CSS.escape(pane.id)
-        + '"] [data-dockkit-strip-tabs]';
-      const left = scroller && document.querySelector(scroller)?.scrollLeft;
-      const previousPlacing = placingPreview;
-      placingPreview = true;
-      try {
-        if (pane?.host === 'dock') {
-          const layout = sidebar.mountedSurface()?.layout;
-          if (layout) ensurePreviewGuide(entry, layout, pane);
-          const reused = previews.isRetained(entry, layout, pane);
-          previews.forgetDock(entry);
-          entry.dockSelected = true;
-          entry.shortcut = { floating: false, displayed: true };
-          if (!reused) previews.persistWindow(entry);
-          if (!sidebar.isExpanded()) sidebar.toggleExpanded();
-        } else if (pane?.host === 'float') {
-          entry.dockSelected = false;
-          entry.shortcut = { floating: true, displayed: true };
-          previews.persistWindow(entry);
-        }
-        sidebar.focus(entry.tabId);
-      } finally {
-        placingPreview = previousPlacing;
-      }
+      entry.shortcut = { floating: true, displayed: true };
+      previews.persistWindow(entry);
+      sidebar.focus(entry.tabId);
       notify();
       capturePresentation(entry.sessionId);
-      if (left) {
-        requestAnimationFrame(() => {
-          const current = document.querySelector(scroller);
-          if (current && previewPaneFor(entry)?.activeTabId === entry.tabId) current.scrollLeft = left;
-        });
-      }
     }
 
-    function movePreviewEntry(entry, floating, paneId, focus = true, point) {
+    // DockKit can restore a 1.x tab before the shortcut has been migrated.
+    // Only convert that tab to a window, never dock a file in a folder pane.
+    function showPreviewWindow(entry, focus = true, point) {
       const sessionId = sidebar.mounted.getSnapshot();
       if (!sessionId || entry.sessionId !== sessionId || presentedSession !== sessionId || !entry.stack.tabs.length) return false;
       const pane = previewPaneFor(entry);
       if (!pane) return false;
-      const layout = sidebar.mountedSurface()?.layout;
-      const targetPane = !floating && layout?.nodes[paneId]?.host === 'dock' ? layout.nodes[paneId] : undefined;
-      if ((pane.host === 'float') !== floating || (targetPane && targetPane.id !== pane.id)) {
-        previews.forgetDock(entry);
-        const actions = sidebar.actionsFor?.(sessionId);
-        if (floating) {
-          entry.preferredPaneId = layout.nodes[layout.rootId]?.kind === 'split' ? pane.id : undefined;
-          if (pane.activeTabId === entry.tabId && pane.tabs.length === 1) hideSidebarPreview(pane);
-          const rect = point && previewFloatPlacement(undefined, point, true, activeFloatItem(entry)?.surface?.mediaAspect);
-          actions?.floatTab?.(sessionId, entry.tabId, rect && dockKitFloatRect(rect, previewFloatViewport()));
-        } else {
-          const target = targetPane ?? [entry.preferredPaneId, layout.activePaneId]
-            .map(id => layout.nodes[id]).find(node => node?.host === 'dock')
-            ?? Object.values(layout.nodes).find(node => node.host === 'dock');
-          if (!target) return false;
-          if (pane.host === 'dock' && pane.activeTabId === entry.tabId && pane.tabs.length === 1) hideSidebarPreview(pane);
-          const previousPlacing = placingPreview;
-          placingPreview = true;
-          try {
-            actions?.dropTab?.(sessionId, entry.tabId, target.id, 'center');
-          } finally {
-            placingPreview = previousPlacing;
-          }
-          if (previewPaneFor(entry)?.id !== target.id) return false;
-        }
-        if (previewPaneFor(entry)?.host !== (floating ? 'float' : 'dock')) return false;
-        if (floating) {
+      if (pane.host !== 'float') {
+        const before = placingPreview;
+        placingPreview = true;
+        try {
+          const rect = point && previewFloatPlacement(undefined, point, true, activeFloatItem(entry));
+          sidebar.actionsFor?.(sessionId)?.floatTab?.(sessionId, entry.tabId, rect && dockKitFloatRect(rect, previewFloatViewport()));
+          if (previewPaneFor(entry)?.host !== 'float') return false;
           if (!point) positionPreviewFloat(entry, undefined, true);
           prepareInitialPreviewFloat(entry, point);
-          if (!point) rememberPresentation();
-        } else {
-          initialFloatFits.delete(entry);
-        }
-        if (!floating && entry.window) {
-          entry.window = { ...entry.window, dockOrder: undefined, maximized: false,
-            restoreToSidebar: false, restoreToInline: false, minimizedFromInline: false };
-          previews.persistWindow(entry);
-        }
+        } finally { placingPreview = before; }
       }
       if (focus) activatePreview(entry);
       return true;
-    }
-
-    function maximizeDockedPreview(entry) {
-      if (previewPaneFor(entry)?.host !== 'dock') return false;
-      const previous = entry.window;
-      entry.window = { ...previous, maximized: true, restoreToSidebar: true, restoreToInline: false };
-      if (movePreviewEntry(entry, true)) {
-        previews.persistWindow(entry);
-        return true;
-      }
-      entry.window = previous;
-      return false;
     }
 
     function activeFloatItem(entry) {
@@ -923,6 +860,7 @@ function apply(ctx) {
     }
 
     function syncPreviewSidebar({ sessionId, panel, conversation, push, fullscreenPanel, rightGap }) {
+      panelStack.sync(panel);
       floatDock.updateBackdropSidebar(rightGap, fullscreenPanel, conversation);
       const rightWidth = push ? previewFloatSidebarWidth(panel) : 0;
       const previous = previewSidebarFrame;
@@ -963,8 +901,10 @@ function apply(ctx) {
       return true;
     }
 
-    function previewFloatPlacement(rect, point, initial = false, aspect, viewport = previewFloatViewport()) {
-      const size = initial ? previewFloatSize(viewport, preferences.get().previewFloatPercent, aspect) : visibleFloatRect(rect, viewport);
+    function previewFloatPlacement(rect, point, initial = false, item, viewport = previewFloatViewport()) {
+      const size = initial
+        ? previewFloatSize(viewport, preferences.get().previewFloatPercent, item?.surface?.mediaAspect, Boolean(audioType(item?.file.name ?? '')))
+        : visibleFloatRect(rect, viewport);
       return placePreviewFloat(size, viewport, point ?? (initial ? defaultPreviewFloatCenter(viewport) : undefined));
     }
 
@@ -972,7 +912,7 @@ function apply(ctx) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || !pane.rect) return;
       const viewport = previewFloatViewport();
-      const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry)?.surface?.mediaAspect, viewport);
+      const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry), viewport);
       placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter().x });
       const actions = sidebar.actionsFor?.(entry.sessionId);
       if (initial) actions?.resizeFloat?.(entry.sessionId, pane.id, dockKitFloatRect(rect, viewport));
@@ -985,15 +925,15 @@ function apply(ctx) {
 
     function openSmallPreview(entry, point) {
       const floating = previewPaneFor(entry)?.host === 'float';
-      if (!movePreviewEntry(entry, true, undefined, false, point)) return false;
+      if (!showPreviewWindow(entry, false, point)) return false;
       if (point && floating) positionPreviewFloat(entry, point);
       if (entry.window?.dockOrder !== undefined) {
         if (entry.needsOpen || entry.stack.suspended) previews.select(entry, entry.stack.active);
-        floatDock.restore(entry, { maximized: false, restoreToSidebar: false, restoreToInline: false, minimizedFromInline: false },
+        floatDock.restore(entry, { maximized: false, restoreToInline: false, minimizedFromInline: false },
           { animate: !point, positionProvided: Boolean(point) });
       } else {
         if (entry.window?.maximized) {
-          entry.window = { ...entry.window, maximized: false, restoreToSidebar: false, restoreToInline: false };
+          entry.window = { ...entry.window, maximized: false, restoreToInline: false };
           floatDock.refresh(entry);
           previews.persistWindow(entry);
         }
@@ -1002,91 +942,37 @@ function apply(ctx) {
       return true;
     }
 
-    function estimateShortcutDropPreview(entry, destination, panel) {
-      const pane = previewPaneFor(entry);
-      const container = panel?.parentElement;
-      if (destination.mode === 'window') {
-        const existing = pane?.rect;
-        const { x, y, width, height } = previewFloatPlacement(existing, destination, !existing,
-          activeFloatItem(entry)?.surface?.mediaAspect);
-        return { container, floating: true, movesSurface: pane?.host !== 'float' || Boolean(entry.window?.maximized),
-          bounds: { left: x, top: y, width, height } };
-      }
-      const movesSurface = pane?.host !== 'dock' || !sidebar.isExpanded()
-        || Boolean(destination.paneId && destination.paneId !== pane.id);
-      const layout = sidebar.mountedSurface()?.layout;
-      const active = layout?.nodes[layout.activePaneId];
-      const preferred = destination.paneId ?? entry.preferredPaneId ?? (active?.host === 'dock' ? active.id : null);
-      const node = destination.node ?? (preferred && panel?.querySelector('[data-dockkit-pane="' + CSS.escape(preferred) + '"]'));
-      if (node?.isConnected && panel?.hasAttribute('data-sidebar-right-open')) {
-        const element = node.getBoundingClientRect();
-        const strip = node.querySelector('[data-dockkit-strip]');
-        const content = node.querySelector('.dwe-host')?.getBoundingClientRect();
-        if (content?.width && content.height && content.top >= element.top && content.bottom <= element.bottom + 1) {
-          return { container, movesSurface, strip, bounds: content, stripBounds: strip?.getBoundingClientRect() };
-        }
-        const stripBounds = strip?.getBoundingClientRect();
-        const top = Math.max(element.top, stripBounds?.bottom ?? element.top);
-        if (element.width && element.bottom > top) {
-          return { container, movesSurface, strip, bounds: { left: element.left, top, width: element.width, height: element.bottom - top }, stripBounds };
-        }
-      }
-      const root = document.documentElement;
-      const rect = panel?.getBoundingClientRect();
-      const width = rect?.width || root.clientWidth * .3;
-      const left = rect?.width ? rect.left : root.clientWidth - width;
-      const top = rect?.top ?? 0;
-      const strip = panel?.querySelector('[data-dockkit-strip]')?.getBoundingClientRect();
-      const bottom = Math.max(top + 1, strip?.bottom ?? top + 34);
-      return { container, movesSurface, bounds: { left, top: bottom, width, height: Math.max(1, (rect?.bottom || root.clientHeight) - bottom) },
-        stripBounds: { left, right: left + width, top, bottom, width, height: bottom - top } };
-    }
-
     function getShortcutDropPreview(entry, destination, estimate = false) {
       const sessionId = sidebar.mounted.getSnapshot();
       const panel = sessionId && document.querySelector(
         '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(sessionId) + '"]');
-      if (estimate) return estimateShortcutDropPreview(entry, destination, panel);
-      if (!sessionId || entry.sessionId !== sessionId) return;
       const pane = previewPaneFor(entry);
-      const floating = destination.mode === 'window';
-      if (!pane || pane.activeTabId !== entry.tabId || (pane.host === 'float') !== floating
-          || (destination.paneId && pane.id !== destination.paneId)) return;
-      if (!panel || (!floating && !panel.hasAttribute('data-sidebar-right-open'))) return;
-      const id = CSS.escape(pane.id);
-      const element = panel.querySelector(floating ? '[data-dockkit-float="' + id + '"]' : '[data-dockkit-pane="' + id + '"]');
-      const page = entry.host?.querySelector('[data-dwe-preview-page]');
+      if (estimate) {
+        const existing = pane?.rect;
+        const { x, y, width, height } = previewFloatPlacement(existing, destination, !existing,
+          activeFloatItem(entry));
+        return { container: panel?.parentElement, floating: true,
+          movesSurface: pane?.host !== 'float' || Boolean(entry.window?.maximized),
+          bounds: { left: x, top: y, width, height } };
+      }
+      if (!panel || entry.sessionId !== sessionId || pane?.host !== 'float' || pane.activeTabId !== entry.tabId) return;
+      const element = panel.querySelector('[data-dockkit-float="' + CSS.escape(pane.id) + '"]');
       if (!element || !entry.host?.isConnected || !element.contains(entry.host)
           || entry.host.closest('[hidden], [inert], [aria-hidden="true"]')
-          || !page) return;
-      if (floating && element.hasAttribute('data-dwe-float-maximized')) return;
-      const rect = element.getBoundingClientRect();
-      const strip = floating ? null : element.querySelector('[data-dockkit-strip="' + id + '"]');
-      const stripBounds = strip?.getBoundingClientRect();
-      const top = Math.max(rect.top, stripBounds?.bottom ?? rect.top);
-      if (rect.bottom <= top || !rect.width) return;
-      return { element: floating ? element : page, stripBounds,
-        bounds: { left: rect.left, top, width: rect.width, height: rect.bottom - top } };
+          || !entry.host.querySelector('[data-dwe-preview-page]') || element.hasAttribute('data-dwe-float-maximized')) return;
+      const { left, top, width, height } = element.getBoundingClientRect();
+      if (width && height) return { element, bounds: { left, top, width, height } };
     }
 
     function openShortcutAt(entry, destination) {
       if (!previews.entries().includes(entry) || entry.group !== presentedGroup) return false;
       if (previews.afterPark(entry, () => openShortcutAt(entry, destination))) return true;
-      // The drop animation is registered before its own open callback.
-      if (floatDock.shortcutFlightState(entry) !== 'sidebar') floatDock.cancelShortcutFlight(entry);
-      const floating = destination.mode === 'window';
-      const point = floating && Number.isFinite(destination.x) ? destination : undefined;
-      const previousPlacing = placingPreview;
-      placingPreview = true;
-      try {
-        if (!rebindShortcut(entry, floating, destination.paneId, point)) return false;
-        if (floating) return openSmallPreview(entry, point);
-        if (!movePreviewEntry(entry, false, destination.paneId, false)) return false;
-        activatePreview(entry);
-        return true;
-      } finally {
-        placingPreview = previousPlacing;
-      }
+      floatDock.cancelShortcutFlight(entry);
+      const point = Number.isFinite(destination.x) ? destination : undefined;
+      if (!rebindShortcut(entry, point)) return false;
+      if (!destination.maximized) return openSmallPreview(entry, point);
+      floatDock.maximize(entry, true);
+      return showPreviewWindow(entry);
     }
 
     function findPreviewFile(sessionId, file) {
@@ -1141,7 +1027,7 @@ function apply(ctx) {
       return surface;
     }
 
-    function replaceSmallPreview(entry, target, sessionId) {
+    function replaceWindowFile(entry, target, sessionId) {
       const wasEmpty = !entry.stack.tabs.length;
       const existing = findPreviewFile(sessionId, target.file);
       const preview = existing?.stack.tabs.find(tab => samePath(tab.file.absolute, target.file.absolute));
@@ -1161,46 +1047,8 @@ function apply(ctx) {
       return true;
     }
 
-    function openPreviewTargets(targets, sessionId, paneId, address) {
-      if (!targets.length || !sessionId || sessionId !== presentedSession || sidebar.mounted.getSnapshot() !== sessionId) return false;
-      const hit = address && previews.entries().find(entry => entry.sessionId === sessionId && entry.address === collectionKey(address));
-      if (address && !hit) return false;
-      const floating = Boolean(hit && previewPaneFor(hit)?.host === 'float');
-      if (floating && !hit.window?.maximized) return replaceSmallPreview(hit, targets[0], sessionId);
-      let activated;
-      placingPreview = true;
-      try {
-        for (const target of targets) {
-          const owners = inlineMediaOwners(target.file);
-          const surface = inlineReader(target) ?? owners.find(owner => owner.item.surface)?.item.surface;
-          const next = surface ? { ...target, surface } : target;
-          const existing = findPreviewFile(sessionId, target.file);
-          const targetPane = dockedPane(paneId);
-          if (existing && (!rebindShortcut(existing, floating, targetPane)
-              || !movePreviewEntry(existing, floating, targetPane, false))) continue;
-          const entry = existing ?? (floating && !hit.stack.tabs.length
-            ? hit : previews.record(presentedGroup, sessionId, newCollectionAddress()));
-          if (previews.open(entry, sessionId, [next], targetPane, { floating, focus: false })) {
-            if (floating && !existing) {
-              positionPreviewFloat(entry, undefined, true);
-              prepareInitialPreviewFloat(entry);
-            }
-            activated = entry;
-            clearInlineMedia(owners);
-          }
-        }
-        if (activated && hit?.keepEmptyFloat && hit !== activated) sidebar.close(hit.tabId);
-      } finally { placingPreview = false; }
-      previews.sync(presentedGroup, sessionId);
-      if (!activated) return false;
-      activatePreview(activated);
-      notify();
-      rememberPresentation();
-      return true;
-    }
-
     function openPreviewFloat(sessionId, {
-      file, root, maximized = false, fromInline, minimized = false, paneId, shortcutSource, point, fromConversationClick,
+      file, root, maximized = false, fromInline, minimized = false, shortcutSource, point, fromConversationClick,
     } = {}) {
       if (!sessionId || sessionId !== presentedSession || sidebar.mounted.getSnapshot() !== sessionId) return false;
       const target = file && normalizePreviewFile(file, root);
@@ -1216,34 +1064,31 @@ function apply(ctx) {
       };
       const existing = target && findPreviewFile(sessionId, target.file);
       if (existing) {
-        if (minimized || !rebindShortcut(existing, true, undefined, point)) return false;
+        if (minimized || !rebindShortcut(existing, point)) return false;
         if (target.file.line) previews.replace(existing, target);
         if (fromInline && maximized) {
-          if (previewPaneFor(existing)?.host === 'dock' && !movePreviewEntry(existing, true, undefined, false)) return false;
-          existing.window = { ...existing.window, maximized, restoreToSidebar: false, restoreToInline: true,
+          if (previewPaneFor(existing)?.host === 'dock' && !showPreviewWindow(existing, false)) return false;
+          existing.window = { ...existing.window, maximized, restoreToInline: true,
             minimizedFromInline: false, dockOrder: undefined };
-          if (paneId) existing.preferredPaneId ??= paneId;
           floatDock.refresh(existing);
           previews.persistWindow(existing);
           notify();
           activatePreview(existing);
           return finish(true, existing);
         }
-        if (maximized && previewPaneFor(existing)?.host === 'dock') return finish(maximizeDockedPreview(existing), existing);
         if (point) positionPreviewFloat(existing, point);
         if (existing.window?.minimizedFromInline) {
           floatDock.restore(existing, { maximized, restoreToInline: false, minimizedFromInline: false });
         } else if (existing.window?.maximized !== maximized) floatDock.maximize(existing, maximized);
-        return finish(movePreviewEntry(existing, true, undefined, true, point), existing);
+        return finish(showPreviewWindow(existing, true, point), existing);
       }
       const entry = previews.record(presentedGroup, sessionId, newCollectionAddress());
       if (maximized || minimized) entry.window = { maximized, restoreToInline: fromInline && maximized,
         minimizedFromInline: minimized, dockOrder: minimized ? Date.now() : undefined };
       if (minimized) {
-        entry.shortcut = { floating: preferences.get().fileDoubleClick === 'preview', displayed: false };
+        entry.shortcut = { floating: true, displayed: false };
         floatDock.flyShortcut(entry, shortcutSource, 'shortcut');
         previews.pin(entry, target);
-        entry.preferredPaneId = paneId;
         return finish(true, entry);
       }
       entry.shortcut = { floating: true, displayed: true };
@@ -1259,7 +1104,6 @@ function apply(ctx) {
       positionPreviewFloat(entry, point, true);
       prepareInitialPreviewFloat(entry, point);
       previews.sync(presentedGroup, sessionId);
-      if (fromInline) entry.preferredPaneId = paneId;
       finish(true, entry);
       notify();
       rememberPresentation();
@@ -1267,7 +1111,7 @@ function apply(ctx) {
     }
 
     function openInlinePreviewAs(view, file, root, mode, shortcutSource) {
-      const { sessionId, paneId, tabId } = view.target ?? {};
+      const { sessionId, tabId } = view.target ?? {};
       const minimized = mode === 'minimized';
       if (minimized && sessionId && sessionId === presentedSession && sessionId === sidebar.mounted.getSnapshot()) {
         const existing = findPreviewFile(sessionId, file);
@@ -1287,24 +1131,27 @@ function apply(ctx) {
           return true;
         }
       }
-      const layout = sidebar.mountedSurface?.()?.layout;
-      const splitPane = layout?.nodes[layout.rootId]?.kind === 'split' ? dockedPane(paneId) : undefined;
-      if (mode === 'sidebar') {
-        const target = normalizePreviewFile(view.withOrigin(file), root);
-        return target && openPreviewTargets([target], sessionId, dockedPane(paneId));
-      }
       const opened = openPreviewFloat(sessionId, { file: view.withOrigin(file), root, fromInline: true,
-        paneId: splitPane, maximized: mode === 'maximized', minimized, shortcutSource });
+        maximized: mode === 'maximized', minimized, shortcutSource });
       if (opened && minimized) sidebar.focus(tabId);
       return opened;
     }
 
-    function openPreviewFiles(files, root, paneId, sessionId, address) {
-      return openPreviewTargets(files.map(file => normalizePreviewFile(file, root)).filter(Boolean), sessionId, paneId, address);
-    }
-
-    function openPreviewTab(file, root, paneId, sessionId, address) {
-      return openPreviewFiles([file], root, paneId, sessionId, address);
+    // Only an explicit window under the pointer can receive a replacement.
+    // Dropping on a browser pane follows the same window path as opening a file.
+    function openPreviewFiles(files, root, _paneId, sessionId, address) {
+      if (!sessionId || presentedSession !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) return false;
+      if (address) {
+        const entry = previews.entries().find(item => item.sessionId === sessionId && item.address === collectionKey(address));
+        if (!entry || previewPaneFor(entry)?.host !== 'float') return false;
+        const target = files.map(file => normalizePreviewFile(file, root)).find(Boolean);
+        return Boolean(target && replaceWindowFile(entry, target, sessionId));
+      }
+      let opened = false;
+      for (const file of files) {
+        if (openPreviewFloat(sessionId, { file, root })) opened = true;
+      }
+      return opened;
     }
 
     async function statFile(sessionId, file, signal) {
@@ -1332,36 +1179,42 @@ function apply(ctx) {
       return bindings.get(tabId) ?? activeView ?? viewList[0];
     }
 
-    function revealInExplorer(file, origin, locateOnly = false) {
+    function revealInExplorer(file, origin, locateOnly = false, drop) {
       const sessionId = sidebar.mounted.getSnapshot();
       if (!sessionId) return false;
-      const existing = viewList.includes(origin) ? origin : currentExplorer();
-      const tab = filesIn(sessionId).find(item => bindings.get(item.tabId) === existing);
+      let existing = viewList.includes(origin) ? origin : currentExplorer();
+      let pane;
+      if (drop) {
+        const layout = sidebar.mountedSurface?.()?.layout;
+        const panes = Object.values(layout?.nodes ?? {}).filter(node => node.host === 'dock' && node.tabs);
+        pane = panes.find(node => node.id === drop.paneId)
+          ?? panes.find(node => node.id === layout.activePaneId) ?? panes[0];
+        if (pane) existing = bindings.get(pane.activeTabId) ?? pane.tabs.map(id => bindings.get(id)).find(Boolean);
+      }
+      const tab = existing && filesIn(sessionId).find(item => bindings.get(item.tabId) === existing);
       if (tab) {
         sidebar.focus(tab.tabId);
         if (!sidebar.isExpanded() && !existing.target?.isFloating) sidebar.toggleExpanded();
       }
-      const target = tab ? existing : openFolderTab(parentOf(file.absolute));
+      const target = tab ? existing : openFolderTab(parentOf(file.absolute), pane?.id);
       if (!target) return false;
+      if (drop && !tab && !sidebar.isExpanded()) sidebar.toggleExpanded();
       if (!locateOnly) revealFile(target, file, file.line);
       else if (target.fileActions) target.fileActions.locate(file.absolute, file.name);
       else target.pendingLocation = file;
       return true;
     }
 
-    function locateInNewTab(file, sourcePaneId, sourceEntry) {
+    function locateInNewTab(file, sourcePaneId) {
       const layout = sidebar.mountedSurface?.()?.layout;
       const panes = Object.values(layout?.nodes ?? {}).filter(pane => pane.host === 'dock' && pane.tabs);
       const pane = panes.find(pane => pane.id !== sourcePaneId && pane.id === layout.activePaneId)
         ?? panes.find(pane => pane.id !== sourcePaneId) ?? panes[0];
-      const keep = sourceEntry && pane?.id === sourcePaneId;
-      if (keep) locatedPreviews.add(sourceEntry);
       const previousPlacing = placingPreview;
       placingPreview = true;
       try {
         // The new browser follows the selection using its bottom preview preference.
         const view = openFolderTab(parentOf(file.absolute), pane?.id, file);
-        if (!view && keep) locatedPreviews.delete(sourceEntry);
         if (view && !sidebar.isExpanded()) sidebar.toggleExpanded();
         return Boolean(view);
       } finally {
@@ -1374,7 +1227,7 @@ function apply(ctx) {
       if (!item || !entry.target) return;
       const { file } = item;
       const { sessionId, paneId } = entry.target;
-      if (forceNew) return locateInNewTab(file, paneId, entry);
+      if (forceNew) return locateInNewTab(file, paneId);
       const source = [...bindings].find(([, view]) => file.origin && canReturnToBrowser(file, view));
       let view;
       if (source && filesIn(sessionId).some(tab => tab.tabId === source[0])) {
@@ -1399,7 +1252,6 @@ function apply(ctx) {
 
     function showConversationFile(file, sessionId) {
       switch (preferences.get().conversationFileView) {
-        case 'full': return openPreviewTab(file, null, undefined, sessionId);
         case 'maximized': return openPreviewFloat(sessionId, { file, maximized: true });
         case 'window': {
           return openPreviewFloat(sessionId, { file, fromConversationClick: true });
@@ -1441,17 +1293,14 @@ function apply(ctx) {
       const host = react.useRef(null);
       const entry = react.useSyncExternalStore(subscribe, () => sessionId === presentedSession && isCollectionAddress(address)
         ? previews.entries().find(item => item.group === presentedGroup && item.address === collectionKey(address)) : null);
-      const dockSelected = react.useSyncExternalStore(subscribe, () => Boolean(entry?.dockSelected));
       react.useLayoutEffect(() => {
-        if (!tab.visible || !entry || (!floating && !dockSelected)) return;
+        if (!tab.visible || !entry || !floating) return;
         entry.host ??= document.createElement('div');
-        const flying = entry.host.hasAttribute('data-dwe-window-flight');
-        if (!flying) entry.host.className = 'dwe-host';
+        entry.host.className = 'dwe-host';
         const destination = host.current;
         const target = { sessionId, address, paneId: panel.id, floating, tabId: tab.id };
         entry.target = target;
-        if (!floating) entry.previewSlot = destination;
-        if (!flying) movePreview(entry.host, destination);
+        movePreview(entry.host, destination);
         const float = target.floating ? destination.closest('[data-dockkit-float]') : null;
         const header = float?.querySelector('[data-dockkit-float-grip]');
         const windowClose = header?.querySelector(':scope > [data-dockkit-float-close]');
@@ -1488,7 +1337,6 @@ function apply(ctx) {
           });
           fitInitialPreviewFloat(entry);
         }
-        if (!target.floating) sidebarWidth?.initialize();
         floatDock.fileOpenMounted(entry);
         notify();
         capturePresentation(sessionId);
@@ -1502,12 +1350,11 @@ function apply(ctx) {
           controls?.remove();
           if (header?.contains(entry.floatTitle)) entry.floatTitle = undefined;
           if (entry.host.parentNode === destination && parking.isConnected) parkHost(entry.host, parking);
-          if (entry.previewSlot === destination) entry.previewSlot = undefined;
           if (entry.target === target) entry.target = undefined;
           notify();
           capturePresentation(sessionId);
         };
-      }, [tab.visible, tab.id, address, panel.id, floating, sessionId, entry, dockSelected]);
+      }, [tab.visible, tab.id, address, panel.id, floating, sessionId, entry]);
       return h('div', { ref: host, className: 'dwe-host' });
     }
 
@@ -1529,7 +1376,7 @@ function apply(ctx) {
       if (surfaceParking.isConnected) parkHost(surface.host, surfaceParking);
     }
 
-    function prepareShortcutLoad(entry, { waitForLanding = true } = {}) {
+    function prepareShortcutLoad(entry) {
       const item = entry.stack.tabs.find(tab => tab.id === entry.stack.active);
       if (!item) return;
       const surface = surfaceFor(item);
@@ -1537,15 +1384,11 @@ function apply(ctx) {
       let barrier;
       let start;
       if (!surface.ready) {
-        // A drag can change which host owns the reader. For a sidebar click
-        // the document can become ready at any time, even before arrival.
-        if (waitForLanding) {
-          barrier = new Promise(done => { resolve = done; });
-          surface.presentation = barrier;
-        }
-        previewSurfacesRevision++;
+        // Begin loading during the drag, then attach to the final window.
+        barrier = new Promise(done => { resolve = done; });
+        surface.presentation = barrier;
         // Start the reader independently of the window's animation clock.
-        start = setTimeout(() => notify(false), 0);
+        start = setTimeout(() => refreshSurfaces(), 0);
       }
       let transfer;
       return {
@@ -1569,7 +1412,7 @@ function apply(ctx) {
     }
 
     function PreviewSurfaces({ views }) {
-      react.useSyncExternalStore(subscribe, () => previewSurfacesRevision);
+      react.useSyncExternalStore(subscribeSurfaces, () => previewSurfacesRevision);
       react.useSyncExternalStore(subscribe, previews.revision);
       const entries = react.useSyncExternalStore(subscribe, previews.entries);
       const surfaces = new Map();
@@ -1596,17 +1439,20 @@ function apply(ctx) {
       const [, updateReader] = react.useState(0);
       react.useLayoutEffect(() => watchReader(surface, () => {
         updateReader(value => value + 1);
-        notify(false);
       }), [surface]);
       react.useLayoutEffect(() => () => surface.host.remove(), [surface]);
+      const firstPaint = react.useRef(null);
+      react.useLayoutEffect(() => {
+        if (surface.ready || surface.expired) return;
+        const paint = firstReaderPaint();
+        firstPaint.current = paint.painted;
+        return paint.finish;
+      }, [surface, surface.generation, surface.expired]);
       const beforePresent = react.useCallback(async () => {
         while (surface.presentation) await surface.presentation;
+        if (!surface.ready) await firstPaint.current;
       }, [surface]);
-      const onReady = react.useCallback(() => {
-        if (surface.ready) return;
-        surface.ready = true;
-        notify();
-      }, [surface]);
+      const onReady = react.useCallback(() => setReaderReady(surface, true), [surface]);
       const owner = react.useRef(entry);
       owner.current = entry;
       const onMediaSize = react.useCallback((width, height) => {
@@ -1648,9 +1494,7 @@ function apply(ctx) {
       const stack = react.useSyncExternalStore(subscribe, () => entry.stack);
       const target = react.useSyncExternalStore(subscribe, () => entry.target);
       const needsOpen = react.useSyncExternalStore(subscribe, () => Boolean(entry.needsOpen));
-      const expandedNow = react.useSyncExternalStore(subscribe, () => sidebar.isExpanded());
       const transfer = react.useSyncExternalStore(subscribe, () => entry.shortcutTransfer);
-      const ready = react.useSyncExternalStore(subscribe, () => Boolean(entry.stack.tabs.find(tab => tab.id === entry.stack.active)?.surface?.ready));
       react.useEffect(() => {
         if (!target || needsOpen || !entry.checkFiles) return;
         const controller = new AbortController();
@@ -1660,56 +1504,21 @@ function apply(ctx) {
       react.useEffect(() => () => {
         if (!previews.entries().includes(entry)) entry.host?.remove();
       }, [entry]);
-      // Mount the same portal for both the first moving frame and the docked
-      // state. A ready surface can attach before DockKit has selected its tab.
-      const flying = react.useSyncExternalStore(floatDock.subscribe,
-        () => Boolean(entry.host?.hasAttribute('data-dwe-window-flight')));
       const { sessionId = entry.sessionId, paneId, floating, address } = target ?? {};
       const minimized = react.useSyncExternalStore(floatDock.subscribe, () => entry.window?.dockOrder !== undefined);
-      const selected = react.useSyncExternalStore(subscribe, () => Boolean(entry.dockSelected));
-      const dockReading = Boolean(target && !needsOpen && (floating ? !minimized : expandedNow && selected));
-      react.useLayoutEffect(() => {
-        if (dockReading && !floating) floatDock.sidebarReaderMounted(entry);
-      }, [entry, target, dockReading, floating]);
+      const reading = Boolean(target && floating && !needsOpen && !minimized);
       if (!entry.host) return null;
       const returnInline = forceNew => returnPreviewToBrowser(entry, forceNew);
       const openFloat = doubleClick => {
         if (openSmallPreview(entry) && doubleClick === true) floatDock.animateFileOpen(entry, true);
       };
-      return h(react.Fragment, null, floating && h(PreviewFloatControls, { dock: floatDock, entry,
-        dockFile: () => movePreviewEntry(entry, false), openFloat, returnInline }),
+      return h(react.Fragment, null, floating && h(PreviewFloatControls, { dock: floatDock, entry, openFloat, returnInline }),
         reactDom.createPortal(h(FilePreviewTab, {
-        sessionId, address, paneId, visible: flying || Boolean(target), floating: !flying && floating, floatTitle: entry.floatTitle,
-        reading: flying || dockReading, stack: flying && stack.suspended ? { ...stack, suspended: false } : stack,
-        ready, preferences, openLocal, parkSurface,
-        surfaceFor: item => transfer && item.surface === transfer.surface ? undefined
-          : flying && !dockReading ? item.surface : standaloneSurfaceFor(entry, item), openFloat, returnInline,
-        pinSidebar: () => previews.setPinned(entry, true),
-        minimizeSidebar: () => minimizeDockedPreview(entry),
-        maximizeSidebar: doubleClick => {
-          if (maximizeDockedPreview(entry) && doubleClick === true) floatDock.animateFileOpen(entry, true);
-        },
-        closeSidebar: () => closePreviewShortcut(entry),
+        sessionId, address, paneId, visible: Boolean(target), floating: true, floatTitle: entry.floatTitle,
+        reading, stack, preferences, openLocal, parkSurface,
+        surfaceFor: item => transfer && item.surface === transfer.surface ? undefined : standaloneSurfaceFor(entry, item),
         renamed: updateRenamedPath,
         send: (items, mode, root) => sendComposerFiles(sessionId, getInput, items, mode, root),
-        startPreviewDrag: (source, file, pointer) => {
-          const dock = beginNativePreviewDockDrag(source, entry.tabId, pointer);
-          const reference = beginPreviewTabDrag(sessionId,
-            () => insertPaths(getInput(sessionId), [{ path: file.absolute, name: file.name }]));
-          return {
-            move: reference.move,
-            finish(x, y) {
-              if (dock?.finish(x, y)) {
-                entry.dockSelected = true;
-                reference.cancel();
-                notify();
-                capturePresentation(sessionId);
-              } else reference.finish(x, y);
-            },
-            cancel() { dock?.cancel(); reference.cancel(); },
-          };
-        },
-        openNative: (file, root) => openNativePreview(file, root, target, () => entry.target === target, openDocument),
       }), entry.host));
     });
 
@@ -1722,7 +1531,7 @@ function apply(ctx) {
       if (origin.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       const visibleViews = viewList.filter(isVisibleExplorer);
       const pane = origin.closest('[data-dockkit-pane]');
-      const view = visibleViews.find(view => view.host.contains(origin))
+      const view = visibleViews.find(view => view.host.contains(origin) || view.previewPane.contains(origin))
         ?? (pane ? visibleViews.find(view => view.target.paneId === pane.dataset.dockkitPane)
           : [bindings.get(sidebar.active()?.id), activeView, ...visibleViews].find(isVisibleExplorer));
       if (!view) return;
@@ -1735,8 +1544,10 @@ function apply(ctx) {
     }
 
     function gestureBadgeBounds() {
-      const sidebarColumn = document.querySelector('[data-rightbar-col]');
-      const bounds = sidebarColumn?.getBoundingClientRect();
+      const session = sidebar.mounted.getSnapshot();
+      const panel = session && document.querySelector('[data-sidebar-right-panel][data-sidebar-right-open][data-sidebar-right-session="'
+        + CSS.escape(session) + '"]');
+      const bounds = panel?.getBoundingClientRect();
       if (bounds && bounds.width >= 112 && bounds.height >= 112) return bounds;
     }
 
@@ -1750,7 +1561,8 @@ function apply(ctx) {
         return;
       }
       const preview = { ...metadata, line: params?.line };
-      if (destination) openPreviewTab(preview, null, destination.paneId, sessionId, destination.address);
+      if (destination?.address) openPreviewFiles([preview], null, destination.paneId, sessionId, destination.address);
+      else if (destination) revealInExplorer(preview, undefined, false, destination);
       else showConversationFile(preview, sessionId);
     }
 
@@ -1770,7 +1582,7 @@ function apply(ctx) {
       menuScope.effect(() => installConversationFileMenu(menuScope, {
         current: currentConversation, changedPath: changedFilePath, statFile, openLocal,
         locate: file => revealInExplorer(file, undefined, true),
-        openPreviewTab, openPreviewFloat, findPreviewFile, pin: entry => previews.setPinned(entry, true),
+        openPreviewFloat, findPreviewFile, pin: entry => previews.setPinned(entry, true),
       }));
     });
 
@@ -1841,9 +1653,10 @@ function apply(ctx) {
       const stopDrop = installConversationDrop(sidebar.mounted, readDragSource, (request, paneId, previewAddress) => {
         const { sessionId, review } = request;
         if (sidebar.mounted.getSnapshot() !== sessionId) return;
-        if (review) sidebar.openResource(review.address, { paneId: dockedPane(paneId), params: review.params });
-        else openFile(request, () => openDocument(request.address, { paneId, params: request.params }),
-          { paneId, address: previewAddress });
+        openFile(request, () => {
+          if (review) sidebar.openResource(review.address, { paneId: dockedPane(paneId), params: review.params });
+          else openDocument(request.address, { paneId, params: request.params });
+        }, { paneId, address: previewAddress });
       });
       document.addEventListener('click', clickChangedFile, true);
       const cancel = () => {
@@ -1883,18 +1696,33 @@ function apply(ctx) {
       const anchor = react.useRef(null);
       const view = react.useSyncExternalStore(subscribe, () => boundView(sessionId, tab.id));
       const navigation = tab.navigation;
+      // A collapsed drawer still owns its active folder. Only park it on
+      // a real tab/session change, not when the shell marks it invisible.
+      const layout = sidebar.mountedSurface?.()?.layout;
+      const attached = tab.visible || (!floating && layout?.expanded === false &&
+        sidebar.mounted.getSnapshot() === sessionId && layout.nodes[panel.id]?.activeTabId === tab.id);
+      // DockKit keeps visited folder bodies connected. Leave the list in
+      // its native cell while hidden; only park on actual slot teardown.
       react.useLayoutEffect(() => {
-        if (!tab.visible || !view) return;
+        if (!view) return;
+        const element = anchor.current;
+        return () => {
+          if (view.host.parentNode === element && parking.isConnected) parkHost(view.host, parking, view.lastBounds);
+        };
+      }, [view, sessionId, tab.id]);
+      react.useLayoutEffect(() => {
+        if (!attached || !view) return;
         const element = anchor.current;
         const target = { sessionId, paneId: panel.id, isFloating: floating, tabId: tab.id };
         if (!floating) sidebarWidth?.initialize();
-        view.target = target;
         movePreview(view.host, element);
-        restoreFolderScroll(view);
-        const sizes = new ResizeObserver(() => {
-          if (view.target !== target || !view.host.clientHeight || !view.host.clientWidth) return;
-          view.host.style.setProperty('--dwe-parked-width', view.host.clientWidth + 'px');
-          view.host.style.setProperty('--dwe-parked-height', view.host.clientHeight + 'px');
+        view.setTarget(target);
+        // A late first measurement can restore a previously hidden list
+        // without a forced layout during the native tab switch.
+        const sizes = new ResizeObserver(([record]) => {
+          const { width, height } = record.contentRect;
+          if (view.target !== target || !height || !width) return;
+          view.lastBounds = { width, height };
           if (view.saved.scroll) restoreFolderScroll(view);
         });
         sizes.observe(view.host);
@@ -1905,19 +1733,20 @@ function apply(ctx) {
           }
         };
         view.host.addEventListener('scroll', trackList, { capture: true, passive: true });
-        notify();
         capturePresentation(sessionId);
         return () => {
           sizes.disconnect();
           view.host.removeEventListener('scroll', trackList, true);
           if (view.target !== target) return;
-          pauseFolder(view);
-          view.target = undefined;
-          if (view.host.parentNode === element && parking.isConnected) parkHost(view.host, parking);
-          notify();
+          // Reading clientHeight on a tab DockKit already hid would force
+          // layout of the incoming folder in the middle of React's commit.
+          if (element.closest('[data-dockkit-host][hidden]')) {
+            view.saved.scroll ??= view.saved.lastScroll;
+          } else pauseFolder(view);
+          view.setTarget(undefined);
           capturePresentation(sessionId);
         };
-      }, [view, sessionId, tab.id, tab.visible, panel.id, floating]);
+      }, [view, sessionId, tab.id, attached, panel.id, floating]);
       // The native actions object can change when the other pane receives
       // focus. Refresh its command binding without moving the folder DOM.
       react.useLayoutEffect(() => {
@@ -1959,9 +1788,9 @@ function apply(ctx) {
       const autoCollapse = react.useSyncExternalStore(preferences.subscribe, () => preferences.get().workspaceTabsAutoCollapse);
       react.useLayoutEffect(() => {
         if (tab.visible) capturePresentation(sessionId);
-      });
+      }, [sessionId, tab.visible, tab.id]);
       const label = react.useSyncExternalStore(subscribe, () =>
-        distinctName(path, viewList.map(view => view.path), viewList.indexOf(boundView(sessionId, tab.id))));
+        folderLabel(boundView(sessionId, tab.id)));
       async function tabAction(id) {
         const view = boundView(sessionId, tab.id);
         if (!path || view?.path !== path) return;
@@ -1977,7 +1806,7 @@ function apply(ctx) {
     }
 
     const View = react.memo(function View({ view, cwd, followWorkspace }) {
-      const target = react.useSyncExternalStore(subscribe, view.getTarget);
+      const target = react.useSyncExternalStore(view.subscribeTarget, view.getTarget);
       const expandedNow = react.useSyncExternalStore(subscribe, () => sidebar.isExpanded());
       react.useEffect(() => () => { if (!view.target) view.host.remove(); }, [view]);
       const sessionId = target?.sessionId;
@@ -1989,9 +1818,9 @@ function apply(ctx) {
         initialPath: view.initialPath, initialWorkspaceRoot: view.initialWorkspaceRoot,
         favoritesDisplay, workspaceButtonDisplay, preferences,
         getTarget: view.getTarget, bindFileActions: view.bindFileActions,
-        onPath: view.onPath, openLocal, openDocument, openFolderTab, refreshDirectories, updateRenamedPath, getInput,
+        onPath: view.onPath, openLocal, openFolderTab, refreshDirectories, updateRenamedPath, getInput,
         openFileTab: file => locateInNewTab(file, target?.paneId),
-        previewPane: view.previewPane, saveLayout: view.save,
+        previewPane: view.previewPane, panelStack, saveLayout: view.save,
         surfaceFor, parkSurface, bindInlinePreview: view.bindInlinePreview,
         subscribePreviewShortcuts: subscribe,
         previewShortcutStatus: file => {
@@ -2002,7 +1831,6 @@ function apply(ctx) {
         openInlinePreviewAs: (file, root, mode, source) => openInlinePreviewAs(view, file, root, mode, source),
         openPreviewFiles: view.openPreviewFiles,
         onDoubleClickPreview: (file, floating) => floatDock.animateFileOpen(findPreviewFile(sessionId, file), floating),
-        promotePreview: (file, root) => view.openPreviewFiles([file], root, target?.paneId, sessionId),
         floatPreview: (file, root) => openPreviewFloat(sessionId, { file: view.withOrigin(file), root }),
         fullscreenPreview: (file, root) => openPreviewFloat(sessionId, { file: view.withOrigin(file), root, maximized: true }),
       }), view.host);
@@ -2096,22 +1924,28 @@ function apply(ctx) {
         }, h(CardIcon, { computer: true })));
     }
 
+    function shortcutRows(entries, group) {
+      if (!group || !entries.length) return [];
+      const panes = new Map();
+      for (const pane of Object.values(sidebar.mountedSurface?.()?.layout?.nodes ?? {})) {
+        for (const id of pane.tabs ?? []) panes.set(id, pane);
+      }
+      return entries.filter(entry => entry.group === group && entry.stack.tabs.length && !entry.unpinned)
+        .map(entry => ({ entry, ...(shortcutPresentation(entry, panes) ?? entry.shortcut) }));
+    }
+
     function Keeper({ useSessions }) {
       const sessionId = react.useSyncExternalStore(sidebar.mounted.subscribe, sidebar.mounted.getSnapshot);
       react.useSyncExternalStore(sidebar.openTabs.subscribe, sidebar.openTabs.getSnapshot);
       react.useSyncExternalStore(floatDock.subscribe, floatDock.getWindowSnapshot);
-      react.useSyncExternalStore(subscribe, () => previews.entries().filter(entry => entry.group === presentedGroup)
-        .map(entry => {
-          const current = shortcutPresentation(entry) ?? entry.shortcut;
-          return current ? String(Number(current.floating)) + Number(current.displayed) : '';
-        }).join(','));
+      react.useSyncExternalStore(subscribe, () => shortcutRows(previews.entries(), presentedGroup)
+        .map(({ entry, floating, displayed }) => entry.address + ':' + Number(floating) + Number(displayed)).join(','));
       const currentViews = react.useSyncExternalStore(subscribe, () => viewList);
       const entries = react.useSyncExternalStore(subscribe, previews.entries);
       const currentGroup = react.useSyncExternalStore(subscribe, () => presentedGroup);
       const currentWorkspace = react.useSyncExternalStore(subscribe, () => workspace);
       const cwd = useSessions(state => sessionId ? state.byId[sessionId]?.cwd : undefined);
       const tabScope = react.useSyncExternalStore(preferences.subscribe, () => preferences.get().tabScope);
-      const inlineShortcutWindow = react.useSyncExternalStore(preferences.subscribe, () => preferences.get().fileDoubleClick === 'preview');
       const motionEnabled = react.useSyncExternalStore(preferences.subscribe, () => preferences.get().motionEnabled);
       const followsWorkspace = currentGroup !== undefined && currentGroup !== 'global';
       // A departing group must finish with its own workspace before the incoming views mount.
@@ -2120,26 +1954,29 @@ function apply(ctx) {
       react.useLayoutEffect(() => {
         if (sessionId && sidebar.mounted.getSnapshot() === sessionId) present(sessionId, cwd, tabScope);
       }, [sessionId, cwd, tabScope]);
-      const shortcuts = currentGroup === undefined ? [] : entries
-        .filter(entry => entry.group === currentGroup && entry.stack.tabs.length && !entry.unpinned)
-        .map(entry => ({ entry, ...(shortcutPresentation(entry) ?? entry.shortcut) }));
+      const shortcuts = shortcutRows(entries, currentGroup);
       react.useLayoutEffect(() => {
         for (const { entry, floating, displayed } of shortcuts) {
           if (floating !== undefined) entry.shortcut = { floating, displayed };
         }
       }, [shortcuts]);
-      const views = [...new Set([...currentViews, ...[...inactiveGroups.values()].flatMap(group => group.viewList)])];
+      const currentSet = react.useMemo(() => new Set(currentViews), [currentViews]);
+      const views = react.useMemo(() => [...new Set([...currentViews,
+        ...[...inactiveGroups.values()].flatMap(group => group.viewList)])], [currentViews, currentGroup]);
+      const folders = react.useMemo(() => views.map(view =>
+        h(View, { key: view.address, view,
+          cwd: currentSet.has(view) ? viewCwd : view.lastWorkspace,
+          followWorkspace: currentSet.has(view) && followsWorkspace })),
+        [views, currentSet, viewCwd, followsWorkspace]);
+      const readers = react.useMemo(() => entries.map(entry =>
+        h(PreviewPresentation, { key: entry.key, entry })), [entries]);
       return h(react.Fragment, null,
-        h(PreviewFloatDock, { dock: floatDock, host: floatDockHost, shortcuts, activate: togglePreview, inlineShortcutWindow,
+        h(PreviewFloatDock, { dock: floatDock, host: floatDockHost, shortcuts, activate: togglePreview,
           getSessionId: sidebar.mounted.getSnapshot, drop: openShortcutAt, getDropPreview: getShortcutDropPreview, prepareShortcutLoad, motionEnabled,
-          move: (entry, floating) => openShortcutAt(entry, { mode: floating ? 'window' : 'sidebar' }),
+          switchPreview: (entry, maximized) => openShortcutAt(entry, { maximized }),
           openEmpty: sessionId ? () => openPreviewFloat(sessionId) : undefined }),
         h(HiddenPreviewTabs, { tabs: previews.find(sessionId), guides: protectedGuides(sidebar.mountedSurface()?.layout) }),
-        views.map(view =>
-          h(View, { key: view.address, view,
-            cwd: currentViews.includes(view) ? viewCwd : view.lastWorkspace,
-            followWorkspace: currentViews.includes(view) && followsWorkspace })),
-        entries.map(entry => h(PreviewPresentation, { key: entry.key, entry })), h(PreviewSurfaces, { views }));
+        folders, readers, h(PreviewSurfaces, { views }));
     }
 
     scope.effect(() => {
@@ -2180,10 +2017,10 @@ function apply(ctx) {
       syncInteractionPreferences();
       const disposePreferences = preferences.subscribe(syncInteractionPreferences);
       window.addEventListener('storage', preferences.onStorage);
-      const disposeMotion = installSidebarMotion(sidebar);
+      const disposeMotion = installSidebarMotion(sidebar, panelStack.sync);
       const disposeSidebarClose = installSidebarClose(sidebar, () => projecting || detached);
       const disposeSidebarRecovery = installEmptySidebarRecovery(sidebar, () => projecting || detached);
-      const disposeSidebarFade = installSidebarFade(sidebar);
+      const disposeSidebarFade = installSidebarFade(sidebar, tabKind);
       const disposeSidebarTabInteractions = installSidebarTabInteractions(sidebar.mounted, preferences);
       const disposeSidebarHeaderControls = installSidebarHeaderControls(sidebar, preferences, floatDockHost, (sessionId, paneId) => {
         if (projecting || detached) return false;
@@ -2210,12 +2047,14 @@ function apply(ctx) {
       let resizePointer;
       const trackResize = event => {
         if (event.target.closest?.('[data-side="rightbar"], [data-dockkit-divider], [data-dockkit-float-grip], [data-dockkit-float-resize], [data-dockkit-tab]')) {
-          resizePointer = event.pointerId;
+          resizePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }
       };
       const snapshotAfterResize = event => {
-        if (resizePointer === undefined || event.pointerId !== resizePointer) return;
+        if (event.pointerId !== resizePointer?.id) return;
+        const { x, y } = resizePointer;
         resizePointer = undefined;
+        if (Math.abs(event.clientX - x) < 4 && Math.abs(event.clientY - y) < 4) return;
         capturePresentation(presentedSession);
       };
       window.addEventListener('pointerdown', trackResize, true);
@@ -2237,6 +2076,7 @@ function apply(ctx) {
         disposeSidebarFade();
         disposeSidebarTabInteractions();
         disposeSidebarHeaderControls();
+        panelStack.dispose();
         disposeFloatQuickMinimize();
         disposeFloatBackdrop();
         floatDock.clearShortcutFlights();
@@ -2250,6 +2090,7 @@ function apply(ctx) {
         window.removeEventListener('pagehide', saveLayout);
         clearTimeout(saveTimer);
         disposeSwitch();
+        notificationQueued = false;
         detached = false;
         finishHandoff();
         document.removeEventListener('wheel', wheel, true);
@@ -2299,7 +2140,7 @@ function apply(ctx) {
       // The tab strip and the guide row both read 电脑文件资源管理器.
       const label = () => '电脑文件资源管理器';
       const dispose = scope.sidebarRightTabs.register({
-        id, kind: OWN_KIND, priority: 'extension', multiple: true, title: label,
+        id, kind: OWN_KIND, priority: 'extension', multiple: true, keepMounted: true, title: label,
         guide: [{
           // Guide entries sort by this number alone (registry `guide()` sorts `left.order - right.order`),
           // so a large negative value puts ours first whether or not a sibling sidebar plugin

@@ -42,6 +42,26 @@ export function affectedSearch(root, changed, moved) {
   return Boolean(root && (changed.some(path => underPath(path, root)) || moved.some(path => underPath(root, path))));
 }
 
+// Most folders and shortcuts have unique names. Only compare parent
+// paths within the small groups that actually share a basename.
+export function distinctNames(paths) {
+  const groups = new Map();
+  const labels = paths.map((path, index) => {
+    const name = pathName(path);
+    if (!name) return '';
+    const key = pathKey(name);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+    return name;
+  });
+  for (const indices of groups.values()) {
+    if (indices.length === 1) continue;
+    const peers = indices.map(index => paths[index]);
+    indices.forEach((index, i) => { labels[index] = distinctName(paths[index], peers, i); });
+  }
+  return labels;
+}
+
 export function distinctName(path, paths, index) {
   const name = pathName(path);
   if (!name) return '';

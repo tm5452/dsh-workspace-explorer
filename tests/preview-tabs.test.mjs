@@ -76,9 +76,16 @@ test('standalone previews keep one file per entry and survive rebinding across s
   assert.equal(serialized.tabs[0].file.line, undefined);
   assert.equal(serialized.tabs[0].id, undefined);
   assert.deepEqual(serialized.window, { maximized: true, shortcutOrder: 25 });
+  // A 1.x maximized preview could still remember a docked return target.
+  serialized.floating = false;
+  serialized.window.restoreToSidebar = true;
+  stored.set(shared.key, JSON.stringify(serialized));
   const second = createPreviewCollections(sidebar, openNative, () => {});
   const restoredEntry = second.record('global');
   assert.equal(restoredEntry.needsOpen, true);
+  assert.deepEqual(restoredEntry.shortcut, { floating: true, displayed: false });
+  assert.equal(restoredEntry.window.maximized, true);
+  assert.equal(restoredEntry.window.restoreToSidebar, undefined);
   assert.equal(restoredEntry.window.shortcutOrder, 25);
   assert.equal(restoredEntry.stack.tabs[0].surface, undefined);
   const restored = restoredEntry.stack;
