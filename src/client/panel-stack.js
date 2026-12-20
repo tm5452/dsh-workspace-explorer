@@ -1,3 +1,4 @@
+import { sidebarTrackWidth } from './sidebar-width.js';
 import { movePreview } from '../ui/preview-surface.js';
 
 // The reference frame is exported at 13/8 pixels per logical pixel.
@@ -241,7 +242,8 @@ export function createPanelStack(getWidth, getGroup) {
     const options = { signal: controller.signal };
     measure();
     drag = { name, axis, controller, id: event.pointerId, startX: event.clientX, startY: event.clientY,
-      x: event.clientX, y: event.clientY, width: panel.getBoundingClientRect().width + 51 * unit, ...sizes };
+      x: event.clientX, y: event.clientY, ...sizes,
+      width: sidebarTrackWidth(panel) || panel.getBoundingClientRect().width + 51 * unit };
     document.documentElement.setAttribute('data-dwe-stack-resizing', '');
     handle.addEventListener('pointermove', move => {
       if (move.pointerId !== drag.id) return;

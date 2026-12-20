@@ -2,9 +2,9 @@
 
 在 DeepSeek Harness 桌面端浏览本机文件、整理资料和预览文档。
 
-## 2.0.0-beta.10 右侧栏探索版
+## 2.0.0-beta.11 右侧栏探索版
 
-在 DSH 的「插件 → 添加插件」中使用 npm 包名 `dsh-workspace-explorer@beta`，或选择本地安装包 `dsh-workspace-explorer-2.0.0-beta.10.tgz`，安装后完全退出并重新启动 DSH。此版本基于 1.4.2，仍在试验侧栏布局。[版本记录](CHANGELOG.md)
+在 DSH 的「插件 → 添加插件」中使用 npm 包名 `dsh-workspace-explorer@beta`，或选择本地安装包 `dsh-workspace-explorer-2.0.0-beta.11.tgz`，安装后完全退出并重新启动 DSH。此版本基于 1.4.2，仍在试验侧栏布局。[版本记录](CHANGELOG.md)
 
 - 文件浏览窗从右边缘滑入和收回，右上角固定。打开预览后，下方出现同宽的独立预览窗。会话滚动条位于窗口最右侧。
 - 拖动任意窗口的左边缘同时调宽两窗。预览展开时，拖动两窗间的空隙分配高度，预览窗底边保持不动。拖动最下方的边缘可调节总高度，拖动左下角可同时调整宽高。

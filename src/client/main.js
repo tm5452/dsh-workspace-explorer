@@ -27,7 +27,7 @@ import { audioType } from '../audio-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
 import { stopMusic } from '../ui/music-player.js';
 import { installSidebarMotion } from './sidebar-motion.js';
-import { installSidebarWidth } from './sidebar-width.js';
+import { installSidebarWidth, sidebarTrackWidth } from './sidebar-width.js';
 import { installEmptySidebarRecovery, installSidebarClose, ordinaryTabs, protectedGuides } from './sidebar-close.js';
 import { installSidebarFade } from './sidebar-fade.js';
 import { installSidebarTabInteractions } from './sidebar-tab-drag.js';
@@ -856,7 +856,7 @@ function apply(ctx) {
     function previewFloatSidebarWidth(panel) {
       if (!panel || panel.dataset.sidebarRightPanel === 'fullscreen') return 0;
       // Use the settled sidebar width while the shell is sliding its column.
-      return Number.parseFloat(panel.style.getPropertyValue('--dsh-sidebar-width')) || panel.getBoundingClientRect().width;
+      return sidebarTrackWidth(panel) || panel.getBoundingClientRect().width;
     }
 
     function syncPreviewSidebar({ sessionId, panel, conversation, push, fullscreenPanel, rightGap }) {

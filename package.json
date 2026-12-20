@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-explorer",
-  "version": "2.0.0-beta.10",
+  "version": "2.0.0-beta.11",
   "license": "MIT",
   "description": "File browsing, file operations and persistent preview in DeepSeek Harness Desktop on Windows, macOS and Linux.",
   "type": "module",

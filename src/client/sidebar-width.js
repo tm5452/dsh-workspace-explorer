@@ -1,3 +1,13 @@
+// Read the host's settled track width, including the outer right gutter.
+// NEXT only exposes the older variable while the drawer is moving.
+export function sidebarTrackWidth(panel) {
+  const style = panel?.style;
+  return Number.parseFloat(style?.getPropertyValue('--dsh-sidebar-right-panel-width'))
+    || Number.parseFloat(style?.getPropertyValue('--dsh-sidebar-width')) || 0;
+}
+
+const pushPanel = '[data-sidebar-right-panel="push"]:not([hidden] *)';
+
 export function installSidebarWidth(layout, document, preferences, getGroup) {
   const window = document.defaultView;
   const controller = new AbortController();
@@ -18,8 +28,8 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     try { ratio = Number(localStorage.getItem(prefix + group)); } catch { /* Storage unavailable. */ }
     applied = group;
     const width = Math.round(root.clientWidth * (ratio || preferences.get().initialSidebarPercent / 100));
-    const panel = root.querySelector('[data-sidebar-right-panel="push"]:not([hidden] *)');
-    if (parseFloat(panel?.style.getPropertyValue('--dsh-sidebar-width')) !== width) {
+    const panel = root.querySelector(pushPanel);
+    if (sidebarTrackWidth(panel) !== width) {
       layout?.panels?.setRightbar?.(width);
     }
   }
@@ -40,7 +50,8 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     cancelAnimationFrame(frameRequest);
     frameRequest = requestAnimationFrame(() => {
       const root = frame();
-      const width = root?.querySelector('[data-rightbar-col]')?.getBoundingClientRect().width;
+      const width = sidebarTrackWidth(root?.querySelector(pushPanel))
+        || root?.querySelector('[data-rightbar-col]')?.getBoundingClientRect().width;
       if (group !== getGroup() || !width || !root.clientWidth || root.hasAttribute('data-rightbar-fullscreen')) return;
       applied = group;
       try { localStorage.setItem(prefix + group, String(width / root.clientWidth)); } catch { /* Storage unavailable. */ }

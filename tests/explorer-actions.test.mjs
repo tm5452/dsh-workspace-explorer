@@ -1063,3 +1063,31 @@ test('direct file clicks replace the preview label and cover together outside th
     assert.equal(control('preview').pressed,true);
   }
 });
+
+test('inline label waits two seconds, cancels on re-entry and resets for the next file', async t => {
+  const { watchPreviewLabel } = await import('../src/ui/preview-tabs.js');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let folded = false, active = false;
+  const label = Object.assign(new EventTarget(), {
+    matches: () => active,
+    setAttribute: key => { assert.equal(key, 'data-dwe-label-folded'); folded = true; },
+    removeAttribute: key => { assert.equal(key, 'data-dwe-label-folded'); folded = false; },
+  });
+  const send = (name, state) => { active = state; label.dispatchEvent(new Event(name)); };
+  const tick = ms => t.mock.timers.tick(ms);
+  const stop = watchPreviewLabel(label);
+  tick(1999); assert.equal(folded, false);
+  tick(1); assert.equal(folded, true);
+  send('pointerenter', true); assert.equal(folded, false);
+  send('pointerleave', false); tick(1800);
+  send('pointerenter', true); tick(2400); assert.equal(folded, false);
+  send('pointerleave', false); tick(1500);
+  stop();
+  const dispose = watchPreviewLabel(label);
+  tick(500); assert.equal(folded, false);
+  tick(1500); assert.equal(folded, true);
+  send('focusin', true); tick(3000); assert.equal(folded, false);
+  send('focusout', false); tick(2000); assert.equal(folded, true);
+  dispose();
+  send('pointerleave', false); tick(3000); assert.equal(folded, false);
+});

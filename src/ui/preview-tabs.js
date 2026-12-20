@@ -3,6 +3,34 @@ import { createTabDragIcon } from './drag-icon.js';
 
 const { createElement: h, useEffect, useRef } = react;
 
+// Only the inline capsule folds. Keep the label and its click/drag target
+// mounted, and avoid re-rendering the Explorer when the idle timer fires.
+export function watchPreviewLabel(label) {
+  let timer;
+  const active = ':hover, :has(:focus-visible)';
+  function expand() {
+    clearTimeout(timer);
+    label.removeAttribute('data-dwe-label-folded');
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!label.matches(active)) label.setAttribute('data-dwe-label-folded', '');
+    }, 2000);
+  }
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  label.addEventListener('pointerenter', expand, options);
+  label.addEventListener('focusin', expand, options);
+  label.addEventListener('pointerleave', schedule, options);
+  label.addEventListener('focusout', schedule, options);
+  if (!label.matches(active)) schedule();
+  return () => {
+    controller.abort();
+    expand();
+  };
+}
+
 export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMenu, labelRef, onLocate, onOpen }) {
   const strip = useRef(null);
   const dragging = useRef(null);

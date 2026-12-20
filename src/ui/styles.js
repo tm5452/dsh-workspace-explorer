@@ -1585,6 +1585,8 @@ body[data-ds-dark-theme] :is(.dwe-head, .dwe-preview-bar) {
   .dwe-inline-file > .dwe-preview-float-controls { width: var(--dwe-tool-size); opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: no-preference) {
+  :root:not([data-dwe-motion-off]) .dwe-inline-file > .dwe-preview-tabs,
+  :root:not([data-dwe-motion-off]) .dwe-inline-file .dwe-preview-filename,
   :root:not([data-dwe-motion-off]) .dwe-inline-file > .dwe-preview-float-controls {
     transition: width 150ms ease-out, opacity 150ms ease-out;
   }

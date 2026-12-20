@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sidebarTrackWidth, installSidebarWidth } from '../src/client/sidebar-width.js';
+import { panelStyles } from '../src/ui/panel-styles.js';
 import { nativeResizeClass, panelHeights, resizePanels, unit } from '../src/client/panel-stack.js';
 
 test('opening a document preserves the design height and gap', () => {
@@ -58,4 +60,45 @@ test('corner grips use the DockKit class even before the first float opens', () 
   assert.equal(nativeResizeClass(doc), '_floatResize_ab_1');
   doc.querySelector = () => ({classList:['other', '_floatResize_new_7']});
   assert.equal(nativeResizeClass(doc), '_floatResize_new_7');
+});
+
+test('the open drawer uses the persistent host width with a legacy fallback', () => {
+  const props = new Map([['--dsh-sidebar-right-panel-width','608px'], ['--dsh-sidebar-width','380px']]);
+  const panel = { style: {getPropertyValue: key => props.get(key) ?? ''} };
+  assert.equal(sidebarTrackWidth(panel),608);
+  props.delete('--dsh-sidebar-width');
+  assert.equal(sidebarTrackWidth(panel),608);
+  props.clear();
+  props.set('--dsh-sidebar-width','432px');
+  assert.equal(sidebarTrackWidth(panel),432);
+  assert.equal(sidebarTrackWidth(null),0);
+  assert.match(panelStyles,/--dwe-drawer-width:\s*var\(--dsh-sidebar-right-panel-width,\s*var\(--dsh-sidebar-width,\s*100%\)\)/);
+  assert.match(panelStyles,/width:\s*max\(0px, var\(--dwe-drawer-width\) - 51 \* var\(--dwe-u\)\)/);
+});
+
+test('a short tab or a moving grid track cannot override the stored panel width', t => {
+  const saved = new Map();
+  const frames = [];
+  for (const [name, value] of Object.entries({
+    localStorage: { getItem: key => saved.get(key), setItem: (key,v) => saved.set(key,v) },
+    requestAnimationFrame: cb => frames.push(cb), cancelAnimationFrame: () => {},
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{configurable:true,value});
+    t.after(() => original ? Object.defineProperty(globalThis,name,original) : delete globalThis[name]);
+  }
+  const panel = { style: { getPropertyValue: key => key === '--dsh-sidebar-right-panel-width' ? '600px' : '' } };
+  const col = {getBoundingClientRect: () => ({width:117})};
+  col.parentElement = {clientWidth:1500, hasAttribute:()=>false,
+    querySelector: selector => selector === '[data-rightbar-col]' ? col : panel};
+  const doc = { defaultView: new EventTarget(), addEventListener:()=>{}, querySelector:()=>col };
+  const updates = [];
+  const width = installSidebarWidth({panels:{setRightbar:w=>updates.push(w)}}, doc,
+    {get:()=>({initialSidebarPercent:40})}, ()=>'demo');
+  width.initialize();
+  assert.deepEqual(updates,[]);
+  width.remember('demo');
+  frames.shift()();
+  assert.equal(saved.get('dsh-workspace-explorer.width:demo'),'0.4');
+  width.dispose();
 });

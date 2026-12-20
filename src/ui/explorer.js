@@ -16,7 +16,7 @@ import { Thumbnail, setTileListActive } from './thumbnail.js';
 import { DeleteDialog, FileMenu, RenameDialog } from './file-menu.js';
 import { Favorites, toggleFavorite, useFavorites } from './favorites.js';
 import { InlinePreviewLoadingCover } from './preview-tab.js';
-import { headerBackdrop, PreviewFileLabel } from './preview-tabs.js';
+import { headerBackdrop, PreviewFileLabel, watchPreviewLabel } from './preview-tabs.js';
 import { icon } from './interface-icon.js';
 import { fileIcon } from './file-icon.js';
 import { audioType } from '../audio-types.js';
@@ -540,6 +540,10 @@ export function Explorer({
   // tab loses its session and playback still follows the visibility policy.
   const inlineVisible = dockedPreview && (reading || Boolean(panelStack && sessionId && shownPreview && !isPlaybackFile(shownPreview.name)));
   const previewLabel = useRef(null);
+  const inlineLabel = useRef(null);
+  useLayoutEffect(() => {
+    if (previewOpen && reading && inlineLabel.current) return watchPreviewLabel(inlineLabel.current);
+  }, [previewOpen, reading, shownPreview?.absolute]);
   const retainInline = keepMounted && shownPreview && !isPlaybackFile(shownPreview.name);
   useLayoutEffect(() => {
     if (retainInline && inlineSurface && previewAnchor.current) {
@@ -1638,7 +1642,7 @@ export function Explorer({
     keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
       h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
         'data-dwe-media-header': Boolean(mediaPreview) || undefined },
-        displayed && h('div', { className: 'dwe-inline-file' },
+        displayed && h('div', { ref: inlineLabel, className: 'dwe-inline-file' },
           canPreview && h('div', { className: 'dwe-preview-float-controls' },
             h('button', {
               type: 'button', title: shortcutLabel, 'aria-label': shortcutLabel, 'aria-pressed': shortcutAdded,

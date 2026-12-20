@@ -28,7 +28,10 @@ div:has(> [data-rightbar-col]) { overflow: clip; }
 /* Only the dock cells and the attached reader travel. The shared parent
    owns fixed floats and stays at the final size and position throughout. */
 [data-rightbar-col] [data-sidebar-right-panel="push"] {
-  --dwe-offscreen: translate3d(calc(var(--dsh-sidebar-width) + 24px), 0, 0);
+  /* NEXT only sets --dsh-sidebar-width during entry/exit. Resolve the
+     non-inherited panel width here before the dock and reader inherit it. */
+  --dwe-drawer-width: var(--dsh-sidebar-right-panel-width, var(--dsh-sidebar-width, 100%));
+  --dwe-offscreen: translate3d(calc(var(--dwe-drawer-width) + 24px), 0, 0);
   --dwe-slide: var(--dwe-offscreen);
   --dwe-duration: 0ms;
   --dwe-ease: cubic-bezier(.22,.75,.24,1);
@@ -37,7 +40,7 @@ div:has(> [data-rightbar-col]) { overflow: clip; }
   --dwe-delay: var(--dwe-duration);
   top: calc(var(--dwe-panel-top) + 48 * var(--dwe-u));
   bottom: auto; right: calc(51 * var(--dwe-u));
-  width: max(0px, var(--dsh-sidebar-width) - 51 * var(--dwe-u)) !important;
+  width: max(0px, var(--dwe-drawer-width) - 51 * var(--dwe-u)) !important;
   height: var(--dwe-upper-height, min(459.69px, 51dvh));
   overflow: visible; border-radius: var(--dwe-window-radius);
   transition: none;
@@ -179,7 +182,21 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
 .dwe-preview-pane-host .dwe-inline-file .dwe-preview-name { height: 100%; }
 .dwe-preview-pane-host .dwe-inline-file button.dwe-preview-drag,
 .dwe-preview-pane-host .dwe-inline-file button.dwe-preview-drag:hover:not(:disabled) {
-  padding-inline: calc(var(--dwe-round-size) * .32) calc(var(--dwe-round-size) * .42);
+  padding-inline: calc((var(--dwe-round-size) - var(--dwe-file-icon-size)) / 2) calc(var(--dwe-round-size) * .42);
+}
+/* Animate the two siblings together. Their combined width paints the
+   capsule, so the pin never changes the filename's animation target. */
+@media (hover: hover) {
+  .dwe-inline-file > .dwe-preview-tabs {
+    interpolate-size: allow-keywords;
+    min-width: var(--dwe-round-size);
+  }
+  .dwe-inline-file[data-dwe-label-folded]:not(:hover, :has(:focus-visible)) > .dwe-preview-tabs {
+    width: var(--dwe-round-size);
+  }
+  .dwe-inline-file[data-dwe-label-folded]:not(:hover, :has(:focus-visible)) .dwe-preview-filename {
+    opacity: 0;
+  }
 }
 .dwe-preview-pane-host > .dwe-preview > .dwe-preview-body {
   margin-block-start: calc(-1 * var(--dwe-preview-bar-height));

@@ -1,3 +1,4 @@
+import { sidebarTrackWidth } from './sidebar-width.js';
 import { unit } from './panel-stack.js';
 import { extensionAreas } from '../extensions/registry.js';
 import { ExtensionButtons } from '../ui/extension-controls.js';
@@ -320,7 +321,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const sidebarLeft = push ? (sidebarColumn ?? panel).getBoundingClientRect().left : undefined;
     // Use the final column width for the drawer target, never its moving
     // grid track. The shortcut buttons can then reverse with the drawer.
-    const settled = push && parseFloat(panel.style.getPropertyValue('--dsh-sidebar-width'));
+    const settled = push && sidebarTrackWidth(panel);
     const railLeft = settled ? document.documentElement.clientWidth - settled : sidebarLeft;
     const panelTop = push ? panel.getBoundingClientRect().top : undefined;
     const viewportRight = document.documentElement.clientWidth;
