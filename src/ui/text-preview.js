@@ -1,3 +1,4 @@
+import { ReviewButton, hasUnifiedDiff, diffKind } from './review-button.js';
 import { disks } from './workspace.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
 import { previewTopInset } from './preview-zoom.js';
@@ -52,7 +53,15 @@ function sourcePosition(text, offset, firstLine, firstColumn) {
   return `第 ${line} 行第 ${column} 列`;
 }
 
-function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine, firstColumn }) {
+function renderChunk(text, colored) {
+  const value = !text || text.endsWith('\n') ? text + '\u200b' : text;
+  if (!colored) return value;
+  const lines = value.split('\n');
+  return lines.map((line, i) => h('span', { key: i, 'data-dwe-diff': diffKind(line) },
+    line + (i < lines.length - 1 ? '\n' : '')));
+}
+
+function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, firstLine, firstColumn }) {
   const viewport = useRef(null);
   const heightCache = useRef(new Map());
   const pendingLine = useRef(null);
@@ -89,7 +98,9 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
   useLayoutEffect(() => {
     const node = viewport.current;
     let width = -1;
+    let settle;
     function resize() {
+      if (!node.clientWidth || !node.clientHeight) return;
       if (width !== node.clientWidth) {
         width = node.clientWidth;
         heightCache.current.clear();
@@ -100,9 +111,15 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
       setSize(previous => previous.columns === columns && previous.height === height ? previous : { columns, height });
     }
     resize();
-    const observer = new ResizeObserver(resize);
+    // CSS already wraps the visible text. Recompute virtual chunk heights
+    // once per settled width instead of scanning the whole file per frame.
+    const observer = new ResizeObserver(() => {
+      clearTimeout(settle);
+      if (width < 0) resize();
+      else settle = setTimeout(resize, 85);
+    });
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); clearTimeout(settle); };
   }, []);
 
   useLayoutEffect(() => {
@@ -146,7 +163,8 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
       const chunk = chunks[target.index];
       const offset = chunk.lengths.slice(0, target.line - chunk.firstLine).reduce((sum, length) => sum + length + 1, 0);
       const range = document.createRange();
-      range.setStart(row.firstChild, Math.min(offset, chunk.value.length));
+      if (colored) range.setStart(row.children[target.line - chunk.firstLine] ?? row, 0);
+      else range.setStart(row.firstChild, Math.min(offset, chunk.value.length));
       range.collapse(true);
       const lineTop = range.getClientRects().length ? range.getBoundingClientRect().top : row.getBoundingClientRect().top;
       node.scrollTop += lineTop - node.getBoundingClientRect().top - padding - previewTopInset(node);
@@ -157,18 +175,22 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
   return h(react.Fragment, null, h('div', { ref: viewport, className: 'dwe-text', tabIndex: 0, 'aria-label': '文本预览',
     onScroll: event => {
       const node = event.currentTarget;
-      setTop(node.scrollTop);
-      if (node.scrollTop > top && node.scrollTop + node.clientHeight >= node.scrollHeight - 4) onReachEnd?.();
+      const y = node.scrollTop;
+      // Both sides of the viewport already have one screen of overscan.
+      // Only reconcile chunks when the remaining buffer gets small.
+      if (Math.abs(y - top) >= Math.max(1, size.height / 2)) setTop(y);
+      if (y > top && y + node.clientHeight >= node.scrollHeight - 4) onReachEnd?.();
     },
   }, h('div', { style: { height: offsets[first] }, 'aria-hidden': true }),
   ...chunks.slice(first, last).map((chunk, index) => h('div', { key: first + index, 'data-text-chunk': first + index },
-    !chunk.value || chunk.value.endsWith('\n') ? chunk.value + '\u200b' : chunk.value)),
+    renderChunk(chunk.value, colored))),
   h('div', { style: { height: offsets.at(-1) - offsets[last] }, 'aria-hidden': true }),
   !eof && h('p', { className: 'dwe-text-limit' }, '… 仅显示文件开头，可在原生预览中继续查看')), quoteButton);
 }
 
 export function TextFilePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
   const surface = useRef(null);
+  const [colored, setColored] = useState(false);
   const [cursors, setCursors] = useState([null]);
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState(null);
@@ -201,7 +223,10 @@ export function TextFilePreview({ file, root, standalone, onQuote, beforePresent
   }
 
   return h('div', { className: 'dwe-text-file', ref: surface },
-    page ? h(TextPreview, {
+    (colored || hasUnifiedDiff(page?.text)) && h(ReviewButton, {
+      label: colored ? '返回原始文本' : '查看补丁红绿对比', active: colored, onClick: () => setColored(!colored),
+    }),
+    page ? h(TextPreview, { colored,
       key: index, text: page.text, eof: page.eof ?? true, file: page.legacy ? file : {},
       firstLine: page.firstLine ?? 1, firstColumn: page.firstColumn ?? 1, onReachEnd: next, surface, onQuote,
     }) : failed ? h(PreviewUnavailable, { standalone, error: result.error })

@@ -1,4 +1,5 @@
 import { PREVIEW_IDS, previewBodies, previewDefinitions } from '../vendor/ui/views.js';
+import { installScrollThumbs } from './scroll-thumbs.js';
 import { officeExtensions } from '../document-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
 import { disks } from './workspace.js';
@@ -74,16 +75,22 @@ function PreviewCover({ file, root, label, start }) {
 
 function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
   const scroll = useRef(null);
-  useMediaViewport(scroll);
-  return h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
-    h('img', {
-      className: 'dwe-image', src: url, alt: name, decoding: 'async', fetchPriority: 'high', draggable: false, 'data-dwe-zoom-surface': '',
-      onLoad: async ({ currentTarget: image }) => {
-        onMediaSize?.(image.naturalWidth, image.naturalHeight);
-        if (image.decode) await image.decode().catch(() => {});
-        if (image.parentNode === scroll.current && scroll.current && image.getAttribute('src') === url) onReady?.();
-      }, onError,
-    }));
+  const { modified, reset } = useMediaViewport(scroll);
+  return h(react.Fragment, null,
+    h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
+      h('img', {
+        className: 'dwe-image', src: url, alt: name, decoding: 'async', fetchPriority: 'high', draggable: false, 'data-dwe-zoom-surface': '',
+        onLoad: async ({ currentTarget: image }) => {
+          onMediaSize?.(image.naturalWidth, image.naturalHeight);
+          if (image.decode) await image.decode().catch(() => {});
+          if (image.parentNode === scroll.current && scroll.current && image.getAttribute('src') === url) onReady?.();
+        }, onError,
+      })),
+    h('div', { className: 'dwe-zoom-controls' },
+      h('button', {
+        type: 'button', className: 'dwe-image-fit', title: '贴合窗口', 'aria-label': '贴合窗口',
+        disabled: !modified, onClick: reset,
+      }, icon('image-fit', 18))));
 }
 
 export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,
@@ -130,7 +137,12 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
           await beforePresent?.();
           if (signal.aborted) return;
           if (isHtml) {
-            objectUrl = URL.createObjectURL(new Blob([data], { type: 'text/html' }));
+            // Keep the original bytes, encoding and opaque-origin iframe.
+            // This local script only paints scrollbars inside the sandbox.
+            const dark = document.body.hasAttribute('data-ds-dark-theme');
+            const thumbs = '<script>document.documentElement.toggleAttribute("data-dwe-dark-scroll",' +
+              dark + ');(' + installScrollThumbs.toString() + ')(document,true)</script>';
+            objectUrl = URL.createObjectURL(new Blob([data, thumbs], { type: 'text/html' }));
             setResult({ kind: 'html', url: objectUrl });
           } else {
             setResult({ kind: 'vendor', Body, data });
@@ -194,7 +206,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
       return h(PdfPreview, { source: result.source, standalone: openImmediately, position: pdfPosition, beforePresent, onReady });
     case 'image':
       return h(ImagePreview, {
-        url: result.source.url, name: file.name, onReady, onMediaSize,
+        key: result.source.url, url: result.source.url, name: file.name, onReady, onMediaSize,
         onError: () => setResult({ kind: 'unavailable' }),
       });
     case 'unavailable':

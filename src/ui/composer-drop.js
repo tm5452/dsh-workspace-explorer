@@ -58,7 +58,8 @@ function conversationFrameBounds(area, sessionId) {
   const column = document.querySelector('[data-rightbar-col]');
   if (column?.previousElementSibling === area && document.documentElement?.clientWidth) {
     const clearance = parseFloat(getComputedStyle(column).getPropertyValue('--dwe-panel-top')) || 0;
-    return { left, top: top + clearance, right: document.documentElement.clientWidth, bottom,
+    const overlay = column.parentElement?.hasAttribute('data-dwe-overlay-frame');
+    return { container: overlay ? column.parentElement : undefined, left, top: top + clearance, right: document.documentElement.clientWidth, bottom,
       chatGutter: Math.max(0, document.documentElement.clientWidth - right) };
   }
   const selector = '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(sessionId) + '"] [data-dockkit-strip]';
@@ -67,20 +68,27 @@ function conversationFrameBounds(area, sessionId) {
   return { left, top: tabs ? tabFrameBounds(tabs).top : top + 4, right, bottom };
 }
 
-// The fixed rail is mounted outside the conversation. Let only its overlap
-// with the visible drop frame count, never a fullscreen sidebar or a float.
+// In overlay mode the panel and rail own their pixels, including transparent gaps.
 function conversationHit(area, sessionId, target, x, y, bounds) {
   if (!area || !target) return false;
-  // Hit-test the uncovered gutter as well as the chat. DockKit panels,
-  // standalone floats and the lower document remain separate targets.
-  if (area.contains(target)) {
-    const rect = bounds ?? conversationFrameBounds(area, sessionId);
-    return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+  const region = bounds ?? conversationFrameBounds(area, sessionId);
+  const { left, right, top, bottom } = region;
+  if (x < left || x >= right || y < top || y >= bottom) return false;
+  if (!area.contains(target)) {
+    if (region.container) return false;
+    const rail = target.closest?.('.dwe-sidebar-header-controls');
+    return Boolean(rail && !rail.hasAttribute('data-dwe-shortcuts-fullscreen'));
   }
-  const rail = target.closest?.('.dwe-sidebar-header-controls');
-  if (!rail || rail.hasAttribute('data-dwe-shortcuts-fullscreen')) return false;
-  const { left, right, top, bottom } = bounds ?? conversationFrameBounds(area, sessionId);
-  return x >= left && x < right && y >= top && y < bottom;
+  if (region.container) {
+    const drawer = region.container.querySelector('[data-dwe-overlay][data-sidebar-right-open]:not([hidden] *)');
+    const lower = drawer?.querySelector('.dwe-panel-lower:not([inert])');
+    for (const node of [drawer, lower, document.querySelector('.dwe-sidebar-header-controls')]) {
+      if (!node || node.hidden) continue;
+      const box = node.getBoundingClientRect();
+      if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) return false;
+    }
+  }
+  return true;
 }
 
 function composerCard(target, sessionId) {

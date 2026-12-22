@@ -100,5 +100,8 @@ test('a short tab or a moving grid track cannot override the stored panel width'
   width.remember('demo');
   frames.shift()();
   assert.equal(saved.get('dsh-workspace-explorer.width:demo'),'0.4');
+  width.commit('demo', 1360);
+  assert.equal(width.requested(), 1360);
+  assert.equal(Number(saved.get('dsh-workspace-explorer.width:demo')), 1360 / 1500);
   width.dispose();
 });

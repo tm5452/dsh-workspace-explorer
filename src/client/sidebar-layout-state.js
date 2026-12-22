@@ -49,3 +49,46 @@ export function savedBrowserState(spec) {
   const limit = Number.isInteger(spec.limit) ? Math.min(10000, Math.max(2000, spec.limit)) : 2000;
   return { path, root: underPath(path, root) ? root : null, preview, scroll, limit };
 }
+
+// The mounted pointer may already name the destination when React cleans up
+// the previous seat. Never take the incoming panel as the source of truth.
+export function sessionExpansion(sidebar, sessionId, fallback) {
+  const store = sidebar.adopted?.get?.(sessionId)?.store;
+  const value = store?.getSnapshot?.()?.bySession?.[sessionId]?.layout?.expanded;
+  if (typeof value === 'boolean') return value;
+  return sidebar.mounted.getSnapshot() === sessionId
+    ? sidebar.mountedSurface?.()?.layout?.expanded ?? fallback : fallback;
+}
+
+export function applyExpansion(sidebar, sessionId, wanted) {
+  if (typeof wanted !== 'boolean' || sidebar.mounted.getSnapshot() !== sessionId ||
+      sidebar.isExpanded() === wanted) return;
+  const actions = sidebar.actionsFor?.(sessionId);
+  if (actions?.setExpanded) actions.setExpanded(sessionId, wanted);
+  else sidebar.toggleExpanded();
+}
+
+// Opening a native resource always expands the dock. On a fresh, closed
+// seat wait for the user's first expansion before creating shared tabs.
+export function waitForSidebarOpen(sidebar, sessionId, resume) {
+  const store = sidebar.adopted?.get?.(sessionId)?.store;
+  if (!store?.subscribe) return;
+  let queued = false, disposed = false;
+  const stop = store.subscribe(() => {
+    if (disposed || queued || !sessionExpansion(sidebar, sessionId, false)) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (!disposed && sidebar.mounted.getSnapshot() === sessionId && sidebar.isExpanded()) {
+        cancel();
+        resume();
+      }
+    });
+  });
+  function cancel() {
+    if (disposed) return;
+    disposed = true;
+    stop();
+  }
+  return cancel;
+}

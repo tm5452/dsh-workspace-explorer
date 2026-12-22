@@ -93,6 +93,7 @@ export function createSidebarSplitControls(mergePane) {
 
   function sync(panel, sessionId, paneIds = [], icon) {
     if (closing && (closing.sessionId !== sessionId || !paneIds.includes(closing.paneId))) resetClose();
+    if (!paneIds.length && !buttons.size) return;
     const strips = new Set([...(panel?.querySelectorAll('[data-dockkit-strip]') ?? [])]
       .filter(strip => paneIds.includes(strip.dataset.dockkitStrip)));
     for (const [strip, button] of buttons) {

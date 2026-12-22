@@ -63,6 +63,94 @@ export function visibleFloatRect(rect, { top }) {
   return { ...rect, height: Math.max(1, rect.height - top) };
 }
 
+// Work in visible pixels. DockKit's extra bottom clearance is added once,
+// when the final rectangle is committed. Keep the opposite edge stationary.
+export function resizePreviewFloat(start, viewport, edge, dx, dy) {
+  const { x, y, width, height } = start;
+  const left = edge === 'left' || edge === 'bottom-left';
+  const bottom = edge === 'bottom' || edge === 'bottom-left';
+  const right = x + width;
+  const nextWidth = edge === 'bottom' ? width : Math.min(left ? right : viewport.width - x,
+    Math.max(Math.min(220, width), width + (left ? -dx : dx)));
+  const nextHeight = !bottom ? height : Math.min(viewport.height - viewport.top - y,
+    Math.max(Math.min(140, height), height + dy));
+  return { x: left ? right - nextWidth : x, y, width: nextWidth, height: nextHeight };
+}
+
+export function installFloatEdges(element, commit) {
+  let drag;
+  const handles = [];
+  function start(event) {
+    if (event.button !== 0 || !event.isPrimary || drag || element.inert ||
+        element.hasAttribute('data-dwe-float-maximized')) return;
+    const handle = event.currentTarget;
+    const edge = handle.dataset.dweFloatResize;
+    const { pointerId, clientX, clientY } = event;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    if (!width || !height) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handle.setPointerCapture(pointerId);
+    const viewport = previewFloatViewport();
+    const origin = { x, y, width, height };
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let frame, next = origin, painted;
+    function paint() {
+      frame = 0;
+      if (painted?.x !== next.x) element.style.setProperty('--dwe-edge-left', next.x + 'px');
+      if (painted?.width !== next.width) element.style.setProperty('--dwe-edge-width', next.width + 'px');
+      if (painted?.height !== next.height) element.style.setProperty('--dwe-edge-height', next.height + 'px');
+      if (!painted) element.setAttribute('data-dwe-edge-sizing', '');
+      painted = next;
+    }
+    function update(e) {
+      next = resizePreviewFloat(origin, viewport, edge, e.clientX - clientX, e.clientY - clientY);
+    }
+    function finish(e) {
+      if (e?.pointerId != null && e.pointerId !== pointerId) return;
+      controller.abort();
+      if (frame) cancelAnimationFrame(frame);
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      drag = undefined;
+      element.removeAttribute('data-dwe-edge-sizing');
+      for (const key of ['left', 'width', 'height']) element.style.removeProperty('--dwe-edge-' + key);
+      if (e?.type === 'pointerup' && !element.inert && !element.hasAttribute('data-dwe-float-maximized')) {
+        update(e);
+        if (next.width !== width || next.height !== height) commit(dockKitFloatRect(next, viewport));
+      }
+    }
+    drag = finish;
+    handle.addEventListener('pointermove', e => {
+      if (e.pointerId !== pointerId) return;
+      update(e);
+      if (!frame) frame = requestAnimationFrame(paint);
+    }, options);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, finish, options);
+    window.addEventListener('blur', finish, options);
+    window.addEventListener('resize', finish, options);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish();
+      }
+    }, { ...options, capture: true });
+  }
+  for (const edge of ['left', 'right', 'bottom', 'bottom-left']) {
+    const handle = document.createElement('div');
+    handle.dataset.dweFloatResize = edge;
+    handle.setAttribute('aria-hidden', 'true');
+    handle.addEventListener('pointerdown', start);
+    element.appendChild(handle);
+    handles.push(handle);
+  }
+  return () => {
+    drag?.();
+    for (const handle of handles) handle.remove();
+  };
+}
+
 // DockKit switches from CSS variables to inline dimensions while moving
 // or resizing. Mirror only height changes. Never overwrite its coordinates.
 export function watchFloatHeight(element, viewport, ensureMinimum) {

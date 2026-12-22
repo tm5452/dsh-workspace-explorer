@@ -8,7 +8,7 @@ export function readPreviewRow(list, row) {
   const height = list.clientHeight - inset;
   const bounds = row.getBoundingClientRect();
   if (height <= 0 || !bounds.height) return;
-  return { row, height, half: bounds.height / 2, center: bounds.top + bounds.height / 2 - top - inset };
+  return { row, height, scrollTop: list.scrollTop, half: bounds.height / 2, center: bounds.top + bounds.height / 2 - top - inset };
 }
 
 export function positionPreviewRow(list, row, before) {
@@ -29,9 +29,9 @@ function alignRow(list, now, before) {
 
 // Keep a fixed fraction across interrupted transitions instead of accumulating
 // pixel rounding. Manual scrolling establishes a new anchor, or opts out.
-export function watchPreviewRow(list, row) {
-  let previous = readPreviewRow(list, row);
-  let scrollTop = list.scrollTop;
+export function watchPreviewRow(list, row, initial) {
+  let previous = initial ?? readPreviewRow(list, row);
+  let scrollTop = previous?.scrollTop ?? list.scrollTop;
   const observer = new ResizeObserver(() => {
     const now = readPreviewRow(list, row);
     if (!now) return;

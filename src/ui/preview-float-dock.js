@@ -19,29 +19,30 @@ import { createShortcutRailMotion } from './preview-shortcut-rail-motion.js';
 const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = react;
 const slotSelector = '[data-dwe-float-dock-slot]';
 export function PreviewWindowButtons({
-  closeLabel = '关闭预览', closeInMenu = false, minimize, openFloat, returnInline, maximize, close, raise, locateNew, openSystem, fileActions,
+  closeLabel = '关闭预览', closeInMenu = false, floating = false, menuPlacement,
+  minimize, openFloat, returnInline, maximize, close, raise, locateNew, openSystem, fileActions,
 }) {
   const closeGlyph = 'dsw-icon-close-outline-regular';
-  const modes = [
-    [previewActions.float, openFloat],
-    [previewActions.fullscreen, maximize],
-  ].map(([[label, glyph], run]) => [glyph, label, run]);
+  const [maximizeLabel, maximizeIcon] = previewActions.fullscreen;
+  const [floatLabel, floatIcon] = previewActions.float;
+  const maximizeAction = [maximizeIcon, maximizeLabel, maximize];
+  const returnAction = ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false)), 'preview-return'];
   const [menu, setMenu] = useState(null);
-  const secondary = modes.filter(action => action[2]);
+  const secondary = (floating ? [returnAction] : [[floatIcon, floatLabel, openFloat], maximizeAction])
+    .filter(action => action[2]);
   if (returnInline || locateNew) secondary.push(['file-folder', '在新标签中定位', locateNew ?? (() => returnInline(true))]);
   if (openSystem) secondary.push(['external', '用默认应用打开', openSystem]);
   if (closeInMenu && close) secondary.push(['close', closeLabel, close]);
   const showMore = event => {
     if (menu) { closeMenu(true); return; }
     const trigger = event.currentTarget;
-    setMenu({ source: 'preview', trigger, focus: trigger });
+    setMenu({ source: 'preview', trigger, focus: trigger, placement: menuPlacement });
   };
-  const actions = [
-    ['float-minimize', '最小化', minimize],
-    ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false)), 'preview-return'],
-    ['more', '更多预览操作', secondary.length && showMore],
-    ['close', closeLabel, !closeInMenu && close],
-  ];
+  const more = ['more', '更多预览操作', secondary.length && showMore];
+  const minimizeAction = ['float-minimize', '最小化', minimize];
+  const windowAction = openFloat ? [floatIcon, '退出全屏', () => openFloat()] : maximizeAction;
+  const actions = floating ? [more, minimizeAction, windowAction] : [minimizeAction, returnAction, more];
+  actions.push(['close', closeLabel, !closeInMenu && close]);
   const contextMenu = event => {
     event.preventDefault();
     event.stopPropagation();
@@ -84,11 +85,13 @@ export function PreviewWindowButtons({
 }
 
 export function PreviewFloatControls({ dock, entry, openFloat, returnInline }) {
-  useSyncExternalStore(dock.subscribe, dock.getWindowSnapshot);
+  useSyncExternalStore(dock.subscribe, () => entry.floatControls);
+  useSyncExternalStore(dock.subscribe, () => Boolean(entry.window?.maximized));
   if (!entry.floatControls) return null;
   const maximized = Boolean(entry.window?.maximized);
   const hasFile = entry.stack.tabs.length > 0;
   return reactDom.createPortal(h(PreviewWindowButtons, {
+    floating: true,
     minimize: hasFile ? () => dock.minimize(entry) : undefined,
     openFloat: maximized && (hasFile ? openFloat : () => dock.maximize(entry, false)),
     returnInline: hasFile && returnInline,

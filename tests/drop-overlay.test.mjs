@@ -206,6 +206,31 @@ test('the detached rail accepts tab and desktop references only inside the conve
   assert.equal(active(body.children[0]), true);
   dispatch('drop');
   assert.deepEqual(paths, ['@/demo/a.xlsx']);
+  const host = new Node();
+  body.append(host);
+  host.hasAttribute = name => name === 'data-dwe-overlay-frame';
+  const panel = new Node();
+  panel.bounds = { left: 550, top: 45, right: 780, bottom: 300 };
+  const lower = new Node();
+  lower.bounds = { left: 550, top: 315, right: 780, bottom: 400 };
+  panel.querySelector = () => lower;
+  host.querySelector = () => panel;
+  rail.bounds = { left: 510, top: 45, right: 540, bottom: 200 };
+  const col = { previousElementSibling: area, parentElement: host };
+  document.querySelector = selector => selector === '[data-rightbar-col]' ? col : rail;
+  document.documentElement.clientWidth = 800;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0px' });
+  t.after(() => { delete globalThis.getComputedStyle; });
+  for (const [element, x, y, accept] of [[button,520,110,false], [content,520,110,false],
+      [content,700,100,false], [content,700,350,false], [content,700,410,true], [content,200,100,true]]) {
+    target = element;
+    drag.move(x,y);
+    assert.equal(active(host.children[0]), accept);
+    const before = count;
+    drag.finish(x,y);
+    assert.equal(count, before + Number(accept));
+  }
+  host.remove();
   assert.equal(body.children.length, 0);
   dispose();
 });

@@ -24,10 +24,57 @@ body[data-ds-dark-theme] {
 /* A native tab can reveal a focused control before the slide ends.
    Keep that reveal inside the tab, not on the shell's overflow box. */
 div:has(> [data-rightbar-col]) { overflow: clip; }
+@property --dwe-history-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@media screen {
+  [data-chat-flow] [data-dwe-history-row]:not(:focus-within, [hidden], [data-turn-process-hidden]) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto var(--dwe-history-height);
+  }
+}
+@property --dwe-left-track { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --dwe-held-width { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* No dock or left rail occupies space. Ignore stale transition widths
+   until NEXT has finished settling the two collapsed tracks. */
+[data-dwe-center-only][data-rightbar-collapsed][data-sidebar-collapsed] {
+  grid-template-columns: 0px minmax(0px, 1fr) 0px !important;
+}
+[data-dwe-center-only] > :has(+ [data-rightbar-col]) {
+  inline-size: 100% !important; min-inline-size: 0 !important; max-inline-size: 100% !important;
+  box-sizing: border-box;
+}
+[data-dwe-wide-frame] {
+  grid-template-columns: var(--dwe-left-track) minmax(0px, 1fr) var(--dwe-wide-width) !important;
+}
+[data-dwe-wide-frame] > [data-rightbar-col] [data-sidebar-right-panel="push"] {
+  --dwe-drawer-width: var(--dwe-wide-width);
+}
+[data-dwe-overlay-frame]:has(> .dwe-path-drop-frame) > [data-rightbar-col] { z-index: 5; }
+[data-dwe-overlay-frame] {
+  --dsh-windows-sidebar-width: var(--dwe-left-track) !important;
+  grid-template-columns: var(--dwe-left-track) minmax(0px, 1fr) 0px !important;
+  transition: none !important;
+}
+[data-dwe-reflow-hold] {
+  inline-size: var(--dwe-held-width) !important; max-inline-size: none !important;
+  min-inline-size: 0 !important; box-sizing: border-box;
+}
+[data-dwe-overlay-frame] > [data-rightbar-col] {
+  overflow: visible; pointer-events: none; background: transparent;
+}
+[data-dwe-overlay-frame] > [data-rightbar-col] [data-dwe-overlay] {
+  --dwe-drawer-width: var(--dwe-overlay-width);
+  --dsh-dockkit-dock-layer: 10;
+  padding-left: 0; max-width: none !important;
+}
+[data-dwe-overlay-frame] [data-side="rightbar"] { display: none; }
+[data-dwe-overlay-frame] [data-dwe-overlay] [data-dockkit-strip] {
+  --dsh-dockkit-strip-inline-start: 15px;
+  padding-inline-end: 12px;
+}
 
 /* Only the dock cells and the attached reader travel. The shared parent
    owns fixed floats and stays at the final size and position throughout. */
-[data-rightbar-col] [data-sidebar-right-panel="push"] {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]) {
   /* NEXT only sets --dsh-sidebar-width during entry/exit. Resolve the
      non-inherited panel width here before the dock and reader inherit it. */
   --dwe-drawer-width: var(--dsh-sidebar-right-panel-width, var(--dsh-sidebar-width, 100%));
@@ -45,29 +92,29 @@ div:has(> [data-rightbar-col]) { overflow: clip; }
   overflow: visible; border-radius: var(--dwe-window-radius);
   transition: none;
 }
-[data-rightbar-col] [data-sidebar-right-panel="push"][data-sidebar-right-open] {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay])[data-sidebar-right-open] {
   --dwe-slide: none;
   --dwe-fade: 1; --dwe-visible: visible; --dwe-delay: 0s;
 }
-[data-rightbar-col] [data-sidebar-right-panel="push"] > :first-child:not(.dwe-panel-layer) {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]) > :first-child:not(.dwe-panel-layer) {
   overflow: visible;
 }
-[data-rightbar-col] [data-sidebar-right-panel="push"]:not([data-dwe-sidebar-restore]) :is([data-dockkit-host="dock"], [data-dockkit-empty]) {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]):not([data-dwe-sidebar-restore]) :is([data-dockkit-host="dock"], [data-dockkit-empty]) {
   overflow: clip; border-radius: var(--dwe-window-radius);
 }
-[data-rightbar-col] [data-sidebar-right-panel="push"][data-dwe-preview-split] [data-dockkit-host="dock"][data-dockkit-column="0"] {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay])[data-dwe-preview-split] [data-dockkit-host="dock"][data-dockkit-column="0"] {
   border-radius: var(--dwe-window-radius) 0 0 var(--dwe-window-radius);
 }
-[data-rightbar-col] [data-sidebar-right-panel="push"][data-dwe-preview-split] [data-dockkit-host="dock"][data-dockkit-column="1"] {
+[data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay])[data-dwe-preview-split] [data-dockkit-host="dock"][data-dockkit-column="1"] {
   border-radius: 0 var(--dwe-window-radius) var(--dwe-window-radius) 0;
 }
-body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-host="dock"], [data-dockkit-empty], [data-dockkit-divider], .dwe-panel-layer) {
+body [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]) :is([data-dockkit-host="dock"], [data-dockkit-empty], [data-dockkit-divider], .dwe-panel-layer) {
   transform: var(--dwe-slide); opacity: var(--dwe-fade); visibility: var(--dwe-visible);
   transition: transform var(--dwe-duration) var(--dwe-ease),
     opacity var(--dwe-duration) var(--dwe-ease), visibility 0s linear var(--dwe-delay);
 }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) [data-rightbar-col] [data-sidebar-right-panel="push"]:not([data-dwe-sidebar-restore]) {
+  html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]):not([data-dwe-sidebar-restore]) {
     --dwe-duration: 230ms;
   }
   html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) .dwe-sidebar-header-controls:not([data-dwe-shortcuts-fullscreen]) {
@@ -75,7 +122,7 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
   }
 }
 @starting-style {
-  [data-rightbar-col]:not([data-dwe-sidebar-handoff] *) [data-sidebar-right-panel="push"][data-sidebar-right-open][data-sidebar-right-opening]:not([data-dwe-drawer-ready])
+  [data-rightbar-col]:not([data-dwe-sidebar-handoff] *) :is([data-sidebar-right-panel="push"], [data-dwe-overlay])[data-sidebar-right-open][data-sidebar-right-opening]:not([data-dwe-drawer-ready])
     :is([data-dockkit-host="dock"], [data-dockkit-empty], [data-dockkit-divider], .dwe-panel-layer) {
     transform: var(--dwe-offscreen); opacity: 0;
   }
@@ -83,9 +130,9 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
 [data-rightbar-col]:has(.dwe-panel-layer) ~ [data-side="rightbar"] { display: none; }
 /* The shell changes mode just before React commits the manual pane.
    Never let the outgoing lower window participate in the first frame. */
-[data-sidebar-right-panel="fullscreen"] > .dwe-panel-layer,
-[data-sidebar-right-panel="fullscreen"] [data-dockkit-host="dock"] .dwe:not([data-dwe-full-preview]) > :is(.dwe-preview-mount, .dwe-divider) { display: none; }
-[data-sidebar-right-panel="fullscreen"] [data-dockkit-host="dock"] .dwe[data-preview-open]:not([data-dwe-full-preview]) { display: flex; }
+[data-sidebar-right-panel="fullscreen"]:not([data-dwe-overlay]) > .dwe-panel-layer,
+[data-sidebar-right-panel="fullscreen"]:not([data-dwe-overlay]) [data-dockkit-host="dock"] .dwe:not([data-dwe-full-preview]) > :is(.dwe-preview-mount, .dwe-divider) { display: none; }
+[data-sidebar-right-panel="fullscreen"]:not([data-dwe-overlay]) [data-dockkit-host="dock"] .dwe[data-preview-open]:not([data-dwe-full-preview]) { display: flex; }
 .dwe-panel-layer, .dwe-panel-edges {
   position: absolute; inset: 0; pointer-events: none; border-radius: var(--dwe-window-radius);
 }
@@ -129,7 +176,7 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
 }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) [data-rightbar-col]
-    [data-sidebar-right-panel="push"][data-sidebar-right-open]:not([data-dwe-sidebar-restore]) {
+    :is([data-sidebar-right-panel="push"], [data-dwe-overlay])[data-sidebar-right-open]:not([data-dwe-sidebar-restore]) {
     transition: height var(--dwe-preview-time) var(--dwe-preview-curve);
   }
   html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) .dwe-panel-lower,
@@ -167,7 +214,6 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
 .dwe-preview-pane-host .dwe-preview-bar > .dwe-preview-float-controls > button {
   height: var(--dwe-round-size); box-sizing: border-box;
   background: var(--dwe-tool-background);
-  box-shadow: var(--dwe-button-shadow), inset 0 0 0 var(--dwe-u) var(--dwe-outline);
 }
 .dwe-preview-pane-host .dwe-preview-bar > .dwe-preview-float-controls > button {
   width: var(--dwe-round-size); color: var(--dwe-ink);
@@ -235,17 +281,17 @@ body [data-rightbar-col] [data-sidebar-right-panel="push"] :is([data-dockkit-hos
   cursor: nesw-resize; min-width: 20px; min-height: 20px;
 }
 @media (hover: hover) {
-  [data-sidebar-right-panel="push"]:has([data-dockkit-host="dock"]:hover, [data-dockkit-empty]:hover, > .dwe-panel-layer > .dwe-panel-edges:hover)
+  :is([data-sidebar-right-panel="push"], [data-dwe-overlay]):has([data-dockkit-host="dock"]:hover, [data-dockkit-empty]:hover, > .dwe-panel-layer > .dwe-panel-edges:hover)
     > .dwe-panel-layer > .dwe-panel-edges > .dwe-size-corner::after,
   .dwe-panel-lower:hover > .dwe-panel-edges > .dwe-size-corner::after { opacity: 1; }
 }
-html[data-dwe-stack-resizing] { user-select: none; }
+html[data-dwe-stack-resizing] [data-rightbar-col] { user-select: none; }
 html[data-dwe-stack-resizing] iframe { pointer-events: none; }
-html[data-dwe-stack-resizing] :has(> [data-rightbar-col]) { transition: none !important; }
-[data-sidebar-right-panel="push"]:not([data-sidebar-right-open]) :is(.dwe-panel-lower, .dwe-panel-edges > div) { pointer-events: none; }
+html[data-dwe-stack-resizing] [data-dwe-drag-frame] { transition: none !important; }
+:is([data-sidebar-right-panel="push"], [data-dwe-overlay]):not([data-sidebar-right-open]) :is(.dwe-panel-lower, .dwe-panel-edges > div) { pointer-events: none; }
 
-[data-sidebar-right-panel="push"] [data-dockkit-host="dock"] .dwe[data-preview-open] { display: flex; }
-[data-sidebar-right-panel="push"] [data-dockkit-host="dock"] .dwe > :is(.dwe-preview-mount, .dwe-divider) { display: none; }
+:is([data-sidebar-right-panel="push"], [data-dwe-overlay]) [data-dockkit-host="dock"] .dwe[data-preview-open] { display: flex; }
+:is([data-sidebar-right-panel="push"], [data-dwe-overlay]) [data-dockkit-host="dock"] .dwe > :is(.dwe-preview-mount, .dwe-divider) { display: none; }
 [data-dockkit-host="dock"] .dwe-status-bar {
   position: absolute; inset: auto 0 0; z-index: 3; height: 0; padding: 0; border: none;
   pointer-events: none; background: none;
@@ -253,7 +299,7 @@ html[data-dwe-stack-resizing] :has(> [data-rightbar-col]) { transition: none !im
 [data-dockkit-host="dock"] .dwe-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 [data-dockkit-host="dock"] .dwe-status-bar > :is(.dwe-search-pages, .dwe-extension-group):not(:empty) {
   pointer-events: auto; position: relative; bottom: var(--dwe-window-radius); margin-inline-start: var(--dwe-window-radius);
-  background: var(--dwe-tool-background); border-radius: 999px; box-shadow: var(--dwe-button-shadow);
+  background: var(--dwe-tool-background); border-radius: 999px;
 }
 [data-dockkit-host="dock"] .dwe-list { padding-bottom: calc(80 * var(--dwe-u)); }
 [data-dockkit-host="dock"] .dwe .dwe-status-bar button.dwe-tool[data-dwe-tool="preview"] {
@@ -262,10 +308,9 @@ html[data-dwe-stack-resizing] :has(> [data-rightbar-col]) { transition: none !im
   width: var(--dwe-round-size); height: var(--dwe-round-size); pointer-events: auto;
   border-radius: 50%; background: var(--dwe-tool-background); padding: 0; justify-content: center;
   color: var(--dwe-ink); --dwe-icon-ink: currentColor; opacity: 1;
-  box-shadow: var(--dwe-button-shadow), inset 0 0 0 var(--dwe-u) var(--dwe-outline);
 }
 [data-dockkit-host="dock"] .dwe .dwe-status-bar button.dwe-tool[data-dwe-tool="preview"]:disabled {
-  opacity: .55; cursor: default; box-shadow: inset 0 0 0 var(--dwe-u) var(--dwe-outline);
+  opacity: .55; cursor: default;
 }
 [data-dockkit-host="dock"] .dwe .dwe-status-bar button[data-dwe-tool="preview"]:disabled svg {
   --dwe-icon-ink: currentColor; opacity: .55;
@@ -274,6 +319,31 @@ html[data-dwe-stack-resizing] :has(> [data-rightbar-col]) { transition: none !im
 [data-dockkit-host="dock"] .dwe-status-bar button[data-dwe-tool="preview"] > svg { width: 22px; height: 22px; }
 [data-dockkit-host="dock"] .dwe .dwe-status-bar button.dwe-tool[data-dwe-tool="preview"]:hover:enabled { background: var(--dwe-tool-hover); }
 [data-dockkit-host="dock"] .dwe .dwe-status-bar button.dwe-tool[data-dwe-tool="preview"]:active:enabled { background: var(--dwe-tool-active); }
+/* Floating controls inside the readers share a persistent hairline. Keep
+   the shortcut rail's grouped hover and the window shadows independent. */
+:is(.dwe-preview-pane-host .dwe-preview-bar > .dwe-inline-file,
+    .dwe-preview-pane-host .dwe-preview-bar > .dwe-preview-float-controls > button,
+    [data-dockkit-host="dock"] .dwe-status-bar > :is(.dwe-search-pages, .dwe-extension-group):not(:empty),
+    [data-dockkit-host="dock"] .dwe-status-bar button[data-dwe-tool="preview"],
+    .dwe-zoom-controls > button) {
+  --dwe-edge: inset 0 0 0 var(--dwe-u) var(--dwe-outline);
+  box-shadow: var(--dwe-edge);
+  &:hover:not(:disabled) { box-shadow: var(--dwe-edge), var(--dwe-button-shadow); }
+}
+.dwe-preview-body button:is(.dwe-preview-media-action, .dwe-extension-button, .dwe-selection-quote,
+    .dwe-video-start, .dwe-video-toggle, .dwe-music-play):hover:enabled {
+  box-shadow: var(--dwe-floating-tool-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-dwe-motion-off]) :is(.dwe-preview-pane-host .dwe-inline-file,
+      .dwe-preview-pane-host .dwe-preview-bar > .dwe-preview-float-controls > button,
+      [data-dockkit-host="dock"] .dwe-status-bar > :is(.dwe-search-pages, .dwe-extension-group),
+      [data-dockkit-host="dock"] .dwe-status-bar button[data-dwe-tool="preview"],
+      .dwe-zoom-controls > button, .dwe-preview-body button:is(.dwe-preview-media-action, .dwe-extension-button,
+        .dwe-selection-quote, .dwe-video-start, .dwe-video-toggle, .dwe-music-play)) {
+    transition: box-shadow 160ms ease-out;
+  }
+}
 .dwe-sidebar-header-controls {
   --dwe-tool-size: var(--dwe-rail-size);
   --dwe-floating-tool-shadow: var(--dwe-button-shadow);
@@ -301,7 +371,7 @@ html[data-platform="darwin"]:not([data-fullscreen]) .dwe-sidebar-header-controls
 .dwe-sidebar-header-controls .dwe-float-dock-label { padding-inline: 4px; }
 .dwe-sidebar-header-controls [data-dwe-split-proxy] { --dwe-icon-ink: currentColor; }
 .dwe-sidebar-header-controls .dwe-float-dock-label-close, .dwe-sidebar-header-controls .dwe-shortcut-play { border-radius: 50%; }
-[data-sidebar-right-panel="push"] [data-dockkit-host="dock"] [data-dockkit-strip] {
+:is([data-sidebar-right-panel="push"], [data-dwe-overlay]) [data-dockkit-host="dock"] [data-dockkit-strip] {
   box-sizing: border-box; min-height: calc(64 * var(--dwe-u)); padding-top: 4px;
 }
 [data-dockkit-host="dock"] .dwe button[data-dwe-tool="preview"] svg { --dwe-icon-ink: var(--dwe-ink); }
@@ -337,7 +407,7 @@ html[data-platform="darwin"]:not([data-fullscreen]) .dwe-sidebar-header-controls
 .dwe-path-drop-frame[data-drop-frame="conversation"] .dwe-drop-card {
   padding-inline-end: calc(12px + var(--dwe-chat-gutter, 0px));
 }
-[data-dwe-sidebar-handoff] [data-sidebar-right-panel="push"],
+[data-dwe-sidebar-handoff] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]),
 [data-dwe-sidebar-handoff] [data-sidebar-right-panel] .dwe-panel-layer,
 body:has([data-dwe-sidebar-handoff]) .dwe-sidebar-header-controls {
   transition: none !important; animation: none !important;

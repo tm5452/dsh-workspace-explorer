@@ -1,12 +1,12 @@
 import { isMac } from './platform.js';
 import { previewMovedEvent } from './preview-surface.js';
 
-const { useEffect, useLayoutEffect } = react;
+const { useEffect, useLayoutEffect, useRef, useState } = react;
 
-function wheelZoom(event, height, zoom) {
+function wheelZoom(event, height, zoom, minimum = .25) {
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
   const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
-  return Math.max(0.25, Math.min(6, zoom * Math.exp(-delta * 0.002)));
+  return Math.max(minimum, Math.min(6, zoom * Math.exp(-delta * 0.002)));
 }
 
 function installPointerPan(element, signal, canPan, moveBy) {
@@ -38,58 +38,100 @@ function installPointerPan(element, signal, canPan, moveBy) {
   element.addEventListener('lostpointercapture', end, { signal });
 }
 
+// Use the Office viewer's steps. A missing manual scale means fit-to-width.
+const pdfSteps = [.25, .33, .5, .67, .75, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+export function pdfZoomStep(current, direction) {
+  return direction > 0 ? pdfSteps.find(value => value > current + .001)
+    : pdfSteps.findLast(value => value < current - .001);
+}
+
 export function usePreviewZoom(viewport, renderAtZoom, position) {
+  const action = useRef(null);
+  const [scale, setScale] = useState(position.zoom);
   useLayoutEffect(() => {
     const element = viewport.current;
     const controller = new AbortController();
     const { signal } = controller;
-    let zoom = position.zoom ?? 1;
     let settle;
-    element.style.setProperty('--dwe-preview-zoom', zoom);
-    element.toggleAttribute('data-dwe-pan-ready', zoom > 1);
 
+    function updatePan() {
+      const zoom = position.zoom;
+      element.toggleAttribute('data-dwe-pan-ready', zoom != null && (zoom > 1 || element.scrollWidth > element.clientWidth));
+    }
+    function apply(value) {
+      element.toggleAttribute('data-dwe-manual-zoom', value != null);
+      if (value == null) element.style.removeProperty('--dwe-pdf-scale');
+      else element.style.setProperty('--dwe-pdf-scale', value);
+      updatePan();
+    }
+    apply(position.zoom);
+
+    function change(direction, event) {
+      const rect = element.getBoundingClientRect();
+      const inset = previewTopInset(element, rect.top);
+      const x = event?.clientX ?? rect.left + rect.width / 2;
+      const y = event?.clientY ?? rect.top + (rect.height + inset) / 2;
+      // Anchor the actual page, including over gaps or margins. Page gaps
+      // and the header don't scale, and a PDF can mix different paper sizes.
+      const page = pdfPageAt(element, element.scrollTop + y - rect.top);
+      if (!page) return;
+      const current = position.zoom ?? Number(page.dataset.fitScale);
+      const next = event ? wheelZoom(event, element.clientHeight, current, Math.min(.25, current))
+        : direction ? pdfZoomStep(current, direction) : position.zoom == null ? 1 : undefined;
+      if ((direction && next == null) || next === position.zoom || (event && next === current)) return;
+
+      const before = page.getBoundingClientRect();
+      if (!before.width || !before.height) return;
+      const u = (x - before.left) / before.width;
+      const v = (y - before.top) / before.height;
+      const atTop = !event && element.scrollTop === 0;
+      position.zoom = next;
+      apply(next);
+      const after = page.getBoundingClientRect();
+      element.scrollLeft += after.left + u * after.width - x;
+      if (!atTop) element.scrollTop += after.top + v * after.height - y;
+      setScale(next);
+      // Update layout immediately, replace only visible bitmaps after input settles.
+      clearTimeout(settle);
+      settle = setTimeout(() => renderAtZoom(next), 120);
+    }
+    action.current = change;
     function wheel(event) {
       if (!(event.ctrlKey || (isMac && event.metaKey)) || !event.deltaY) return;
       event.preventDefault();
       event.stopPropagation();
-      const next = wheelZoom(event, element.clientHeight, zoom);
-      if (next === zoom) return;
-
-      const surface = event.target instanceof Element && event.target.closest('[data-dwe-zoom-surface]');
-      const before = surface ? surface.getBoundingClientRect() : element.getBoundingClientRect();
-      const x = event.clientX - before.left;
-      const y = event.clientY - before.top;
-      const ratio = next / zoom;
-      const { scrollLeft, scrollTop } = element;
-      zoom = next;
-      position.zoom = zoom;
-      element.style.setProperty('--dwe-preview-zoom', zoom);
-      element.toggleAttribute('data-dwe-pan-ready', zoom > 1);
-      if (surface) {
-        const after = surface.getBoundingClientRect();
-        element.scrollLeft += after.left + x * ratio - event.clientX;
-        element.scrollTop += after.top + y * ratio - event.clientY;
-      } else {
-        element.scrollLeft = (scrollLeft + x) * ratio - x;
-        element.scrollTop = (scrollTop + y) * ratio - y;
-      }
-
-      if (renderAtZoom) {
-        clearTimeout(settle);
-        settle = setTimeout(() => renderAtZoom(zoom), 120);
-      }
+      change(0, event);
     }
-
     element.addEventListener('wheel', wheel, { passive: false, signal });
-    installPointerPan(element, signal, event => zoom > 1 && event.pointerType === 'mouse', (dx, dy) => {
+    const observer = new ResizeObserver(updatePan);
+    observer.observe(element);
+    installPointerPan(element, signal, event => event.pointerType === 'mouse'
+        && element.hasAttribute('data-dwe-pan-ready'), (dx, dy) => {
       element.scrollLeft -= dx;
       element.scrollTop -= dy;
     });
     return () => {
+      action.current = null;
+      observer.disconnect();
       controller.abort();
       clearTimeout(settle);
     };
   }, [viewport, renderAtZoom, position]);
+  return { scale, change: direction => action.current?.(direction) };
+}
+
+export function pdfPageAt(viewport, top) {
+  const pages = viewport.children;
+  if (!pages[0]?.dataset.pdfPage) return;
+  let first = 0;
+  let last = pages.length - (viewport.lastElementChild.dataset.pdfPage ? 1 : 2);
+  while (first < last) {
+    const mid = Math.ceil((first + last) / 2);
+    if (pages[mid].offsetTop <= top) first = mid;
+    else last = mid - 1;
+  }
+  return pages[first];
 }
 
 function topBar(viewport) {
@@ -107,6 +149,8 @@ export function previewTopInset(viewport, top = viewport.getBoundingClientRect()
 }
 
 export function useMediaViewport(viewport) {
+  const reset = useRef(null);
+  const [modified, setModified] = useState(false);
   useEffect(() => {
     const element = viewport.current;
     const controller = new AbortController();
@@ -126,6 +170,7 @@ export function useMediaViewport(viewport) {
     let appliedX;
     let appliedY;
     let pointer;
+    let dirty = false;
 
     function setOffset() {
       // On each axis, keep the smaller area's center within the larger area's edges.
@@ -133,6 +178,11 @@ export function useMediaViewport(viewport) {
       const limitY = Math.max(height, fitHeight * zoom) / 2;
       x = Math.max(-limitX, Math.min(limitX, x));
       y = Math.max(-limitY, Math.min(limitY, y));
+      const changed = Math.abs(zoom - 1) > 1e-6 || Math.abs(x) > .01 || Math.abs(y) > .01;
+      if (dirty !== changed) {
+        dirty = changed;
+        setModified(changed);
+      }
       if (appliedX !== x) {
         element.style.setProperty('--dwe-image-x', x + 'px');
         appliedX = x;
@@ -168,7 +218,8 @@ export function useMediaViewport(viewport) {
       const smallWindow = element.closest('[data-dwe-file-preview-float]:not([data-dwe-float-maximized])');
       fitWidth = Math.min(smallWindow ? Infinity : image.naturalWidth, width, height * ratio);
       fitHeight = fitWidth / ratio;
-      image.style.setProperty('--dwe-fit-width', fitWidth + 'px');
+      const value = fitWidth + 'px';
+      if (image.style.getPropertyValue('--dwe-fit-width') !== value) image.style.setProperty('--dwe-fit-width', value);
       setOffset();
     }
 
@@ -220,6 +271,13 @@ export function useMediaViewport(viewport) {
       if (id !== undefined && element.hasPointerCapture(id)) element.releasePointerCapture(id);
     }
 
+    reset.current = () => {
+      end();
+      zoom = 1;
+      x = y = 0;
+      element.style.removeProperty('--dwe-preview-zoom');
+      measureGeometry();
+    };
     element.addEventListener('wheel', wheel, { passive: false, signal });
     element.addEventListener('pointerenter', () => measurePosition(), { signal });
     element.addEventListener('pointerdown', start, { signal });
@@ -244,6 +302,7 @@ export function useMediaViewport(viewport) {
     image.addEventListener('load', measureGeometry, { signal });
     measureGeometry();
     return () => {
+      reset.current = null;
       end();
       controller.abort();
       cancelAnimationFrame(moveFrame);
@@ -253,4 +312,5 @@ export function useMediaViewport(viewport) {
       element.style.removeProperty('--dwe-image-y');
     };
   }, [viewport]);
+  return { modified, reset: () => reset.current?.() };
 }

@@ -1,6 +1,7 @@
 import { officeAssetsPath } from '../document-types.js';
 import { previewMovedEvent } from './preview-surface.js';
 import { prepareOfficeFrame } from './office-frame.js';
+import { installScrollThumbs } from './scroll-thumbs.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
 import { disks } from './workspace.js';
 import { selectionElement, selectionOffset, usePreviewQuote } from './preview-quote.js';
@@ -109,8 +110,8 @@ function officeAppearance(surface) {
   const start = parseFloat(style?.getPropertyValue('--dwe-preview-action-inset')) || 10;
   // Read the layout overlap, independent of any in-progress window scale.
   const inset = Math.max(0, -parseFloat(style?.marginBlockStart) || 0);
-  return { dark: darkTheme(), inset, outlineTop: start,
-    fullPanel: Boolean(surface?.closest('[data-sidebar-right-panel="fullscreen"] [data-dockkit-host="dock"]')) };
+  return { dark: darkTheme(), inset, outlineTop: start, motionOff: document.documentElement.hasAttribute('data-dwe-motion-off'),
+    fullPanel: Boolean(surface?.closest('[data-sidebar-right-panel="fullscreen"]:not([data-dwe-overlay]) [data-dockkit-host="dock"]')) };
 }
 
 export function OfficePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
@@ -187,11 +188,13 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
     if (!src) return;
     let ready = false;
     let lastAppearance;
+    let disposeThumbs;
     const controller = new AbortController();
     const update = () => {
       if (!ready || !surface.current?.isConnected) return;
       const appearance = officeAppearance(surface.current);
-      if (lastAppearance?.dark === appearance.dark && lastAppearance.inset === appearance.inset &&
+      if (lastAppearance?.dark === appearance.dark && lastAppearance.motionOff === appearance.motionOff &&
+          lastAppearance.inset === appearance.inset &&
           lastAppearance.outlineTop === appearance.outlineTop && lastAppearance.fullPanel === appearance.fullPanel) return;
       lastAppearance = appearance;
       frame.current?.contentWindow?.postMessage({ type: 'dwe-office-appearance', ...appearance }, location.origin);
@@ -214,6 +217,9 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
         }, location.origin);
         bootTimer = setTimeout(() => fail('Office 阅读器启动超时，请重试'), 15_000);
       } else if (event.data.state === 'ready') {
+        disposeThumbs?.();
+        const doc = frame.current.contentDocument;
+        disposeThumbs = doc?.body && installScrollThumbs(doc, true);
         ready = true;
         update();
         bootTimer = setTimeout(() => fail('Office 文档解析超时，请重试'), 90_000);
@@ -228,15 +234,17 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
     }, { signal: controller.signal });
     const theme = new MutationObserver(update);
     theme.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dwe-motion-off'] });
     return () => {
       clearTimeout(bootTimer);
       controller.abort();
+      disposeThumbs?.();
       theme.disconnect();
     };
   }, [src, name]);
 
   if (status === 'failed') return h(PreviewUnavailable, { standalone, error: failure });
-  return h('div', { ref: surface, className: 'dwe-office-preview', 'data-dwe-outline': /\.docx?$/i.test(name) || undefined },
+  return h('div', { ref: surface, className: 'dwe-office-preview' },
     src && h('iframe', {
       ref: frame, src: src.url, srcDoc: src.document, title: name, className: 'dwe-office-frame',
       sandbox: 'allow-scripts allow-same-origin', referrerPolicy: 'no-referrer',

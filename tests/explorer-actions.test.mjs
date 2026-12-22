@@ -118,6 +118,88 @@ test('click mode follows file highlights and closes on deselection, including se
   await find();row(hit.path).p.onClick(ev);render();assert.equal(saved.state.previewOpen,true);
   search().onKeyDown({...ev,key:'Escape'});render();assert.equal(saved.state.previewOpen,false);
 });
+test('manual pane stays closed on file selection and follows files while open',async()=>{
+  await setup();
+  props.preferences.update({autoPreview:false});render();
+  const click={...ev,type:'click'};
+  assert.equal(control('preview').disabled,false);
+  row().p.onClick(click);render();
+  assert.equal(saved.visiblePreview,false);
+  assert.equal(saved.state.previewStack.tabs.length,0);
+  control('preview').onClick();render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,name);
+  row('z.txt').p.onClick(click);render();
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+  press('Escape');render();
+  assert.equal(saved.visiblePreview,true);
+  assert.deepEqual(by('dwe-preview-empty').kids,['点击预览文件']);
+  assert.equal(by('dwe-preview-bar'),undefined);
+  row('draft').p.onDoubleClick(ev);await list();
+  assert.equal(saved.visiblePreview,true);
+  assert.ok(by('dwe-preview-empty'));
+  control('preview').onClick();render();
+  assert.equal(saved.visiblePreview,false);
+  control('preview').onClick();render();
+  assert.equal(saved.visiblePreview,true);
+  assert.ok(by('dwe-preview-empty'));
+  props.preferences.update({autoPreview:true});render();
+  assert.equal(saved.visiblePreview,false);
+  assert.equal(control('preview').disabled,true);
+});
+test('manual pane distinguishes locating a file from explicitly opening its preview',async()=>{
+  await setup();
+  props.preferences.update({autoPreview:false});render();
+  actions.locate(root+'\\'+name,name);render();
+  assert.equal(saved.visiblePreview,false);
+  actions.reveal(root+'\\'+name,name,88);render();
+  assert.equal(saved.visiblePreview,true);
+  assert.ok(by('dwe-preview-bar'));
+  control('preview').onClick();render();
+  row('z.txt').p.onClick(ev);render();
+  assert.equal(saved.visiblePreview,false);
+  props.preferences.update({autoPreview:true});render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+});
+test('manual preview can resume from an empty pane and waits for the toggle in fullscreen',async()=>{
+  await setup();
+  props.preferences.update({autoPreview:false});
+  let visit=null;
+  props.panelStack={subscribe:()=>noop,fullscreen:()=>visit};
+  render();
+  control('preview').onClick();render();
+  row().p.onClick(ev);render();
+  const reader=saved.state.previewStack.tabs[0].surface;
+  press('Escape');render();
+  assert.ok(by('dwe-preview-empty'));
+  render(); // Flush the pane update queued by the lost-selection layout effect.
+  assert.equal(saved.state.pane.key,undefined);
+  actions.resume(root+'\\'+name,name,88,undefined,reader);render();
+  assert.ok(by('dwe-preview-bar'));
+  assert.equal(saved.state.previewStack.tabs[0].surface,reader);
+  visit={visible:new WeakMap([[props.previewPane,{selection:saved.state.directorySelection}]])};
+  render();
+  row('z.txt').p.onClick({...ev,type:'click'});render();
+  assert.equal(saved.visiblePreview,false);
+  control('preview').onClick();render();
+  assert.equal(saved.visiblePreview,true);
+  assert.equal(saved.state.previewStack.tabs[0].file.name,'z.txt');
+});
+test('manual pane remains open without duplicating a pinned player',async()=>{
+  await setup();
+  props.preferences.update({autoPreview:false});
+  disks.list=async()=>({entries:[{...file,name:'song.flac'}]});
+  props.claimInlineMedia=()=>false;
+  props.previewShortcutStatus=()=> 'pinned';
+  props.surfaceFor=()=>assert.fail('duplicate player');
+  await list();
+  control('preview').onClick();render();
+  row('song.flac').p.onClick({...ev,type:'click'});render();
+  assert.equal(saved.visiblePreview,true);
+  assert.ok(by('dwe-preview-empty'));
+  assert.equal(control('preview').disabled,false);
+});
 test('fullscreen dismisses the entry selection once and follows a new click or reveal',async()=>{
   await setup();
   let visit=null;
@@ -357,7 +439,7 @@ test('scope stays beside favorites while search and folder creation move into Mo
   assert.deepEqual(fileTools(),['copy','cut','delete','more']);
   toggleMore();
   assert.ok(option('create-folder').disabled);
-  assert.ok(option('grid').disabled);
+  assert.ok(option('view').submenu.items.find(item=>item.id==='grid').disabled);
   assert.ok(!option('paste'));
   toggleMore();
   props.cwd=null;render();
@@ -380,8 +462,8 @@ test('pin shares the filename group but has an independent click target',async()
   assert.deepEqual(requests,Array(2).fill([root+'\\'+name,'minimized']));
   assert.equal(where(),root);
 });
-test('inline destinations live in More while other preview controls keep their order',async t=>{
-  const {PreviewWindowButtons}=await import('../src/ui/preview-float-dock.js');
+test('floating windows share More and swap maximize for exit fullscreen without changing inline previews',async t=>{
+  const {PreviewWindowButtons,PreviewFloatControls}=await import('../src/ui/preview-float-dock.js');
   globalThis.document={getElementById:()=>null};
   t.after(()=>{ delete globalThis.document; });
   await setup(); row().p.onClick(ev);render();
@@ -405,7 +487,7 @@ test('inline destinations live in More while other preview controls keep their o
     }
     const menu=popup.groups[0].items.map(i=>i.label);
     popup.close();
-    return {buttons:buttons.map(b=>b.p['aria-label']),menu,invoke:popup.invoke};
+    return {buttons:buttons.map(b=>b.p['aria-label']),menu,invoke:popup.invoke,mode:buttons[2]?.p};
   }
   for(const preset of fileOpenPresets){
     props.preferences.update({...preset.settings,inlinePreviewAction:'window'});
@@ -420,15 +502,30 @@ test('inline destinations live in More while other preview controls keep their o
   const sidebar=controls({...standard,openFloat:noop,maximize:noop,close:noop});
   assert.deepEqual(sidebar.buttons,['最小化','返回底部预览','更多预览操作','关闭预览']);
   assert.deepEqual(sidebar.menu,['小窗打开','最大化预览','在新标签中定位']);
-  const small=controls({...standard,dockFile:noop,maximize:noop});
-  const max=controls({...standard,dockFile:noop,openFloat:noop});
-  assert.deepEqual(small.buttons,['最小化','返回底部预览','更多预览操作']);
-  assert.deepEqual(max.buttons,small.buttons);
-  assert.deepEqual(small.menu,['最大化预览','在新标签中定位']);
-  assert.deepEqual(max.menu,['小窗打开','在新标签中定位']);
+  const dock={subscribe:noop,getWindowSnapshot:noop,maximize:(_,value)=>calls.push(value)};
+  const floating=maximized=>controls(PreviewFloatControls({
+    dock,entry:{floatControls:{},window:{maximized},stack:{tabs:[{}]}},
+    openFloat:()=>calls.push('exit'),returnInline:newTab=>calls.push(newTab),
+  }).p);
+  const small=floating(false);
+  const max=floating(true);
+  assert.deepEqual(small.buttons,['更多预览操作','最小化','最大化预览']);
+  assert.deepEqual(max.buttons,['更多预览操作','最小化','退出全屏']);
+  assert.equal(max.mode.title,'退出全屏');
+  assert.equal(max.mode['data-dwe-float-action'],'preview-open-window');
+  small.mode.onClick();
+  max.mode.onClick();
+  assert.deepEqual(calls.splice(0),[true,'exit']);
+  assert.deepEqual(small.menu,['返回底部预览','在新标签中定位']);
+  assert.deepEqual(max.menu,small.menu);
+  for(const view of [small,max]){
+    view.invoke('preview-return-inline');
+    view.invoke('file-folder');
+    assert.deepEqual(calls.splice(0),[false,true]);
+  }
 });
 
-test('More toggles on a second click and keeps checked sort and view choices in a separate panel',async()=>{
+test('More toggles on a second click and keeps sort and layout choices in the view submenu',async()=>{
   await setup();
   const menuNode=()=>elem(n=>n.t.name==='FileMenu');
   assert.deepEqual(by('dwe-status-bar').kids.map(n=>n?.p?.toolId).filter(Boolean),['preview']);
@@ -438,18 +535,49 @@ test('More toggles on a second click and keeps checked sort and view choices in 
   assert.equal(control('more').expanded,true);
   assert.equal(option('paste').label,'粘贴到当前文件夹');
   assert.ok(option('search')&&option('create-folder')&&!option('minimize'));
-  assert.deepEqual(menu().groups.find(g=>g.column).items.map(i=>i.id),['name','time','asc','desc','list','grid']);
+  assert.equal(option('view').label,'视图调整');
+  assert.equal(option('grid'),undefined);
+  const view=id=>option('view').submenu.items.find(item=>item.id===id);
+  assert.deepEqual(option('view').submenu.items.map(i=>i.id),['name','time','asc','desc','list','grid']);
   toggleMore();
   assert.equal(control('more').expanded,false);
   assert.equal(menuNode().p.closing,true);
   assert.equal(by('dwe-folder-content').p['data-dwe-more-open'],undefined);
   menuNode().p.onExited(null);render();assert.ok(!menuNode());
   moreAction('time');moreAction('asc');moreAction('grid');
-  toggleMore();assert.ok(option('time').checked&&option('asc').checked&&option('grid').checked);
-  assert.ok(!option('list').checked);toggleMore();
+  toggleMore();assert.ok(view('time').checked&&view('asc').checked&&view('grid').checked);
+  assert.ok(!view('list').checked);toggleMore();
   moreAction('name');moreAction('list');
   rightClick(row());assert.equal(option('paste').label,'粘贴到当前文件夹');
   menu().close();render();rightClick(row('draft'));assert.equal(option('paste').label,'粘贴到此文件夹');
+});
+test('View opens only on activation, Escape returns to the trigger and reopening More starts collapsed',async t=>{
+  const {FileMenu}=await import('../src/ui/file-menu.js');
+  globalThis.document={};
+  t.after(()=>delete globalThis.document);
+  await setup();toggleMore();
+  const props=menu(),first=index;
+  function draw(){
+    index=first;
+    const tree=FileMenu(props);
+    const view=tree.kids.find(panel=>panel?.p?.role==='group').kids
+      .flatMap(fragment=>fragment.kids).find(item=>item?.p?.['data-dwe-action']==='view');
+    return {tree,view,child:tree.kids.find(panel=>panel?.p?.['data-dwe-view-column'])};
+  }
+  let focused=false;
+  const event={currentTarget:{focus:()=>{focused=true;}}};
+  assert.equal(draw().child,undefined);
+  draw().view.p.onClick(event);
+  const open=draw();
+  assert.equal(open.view.p['aria-expanded'],true);
+  assert.equal(open.child.p.role,'menu');
+  assert.equal(open.child.kids.length,6);
+  open.tree.p.onKeyDown({...ev,key:'Escape'});
+  assert.ok(focused);
+  assert.equal(draw().child,undefined);
+  draw().view.p.onClick(event);
+  props.menu={...props.menu};
+  assert.equal(draw().child,undefined);
 });
 test('automatic preview follows locate, reveal, range selection, keyboard and deselection',async()=>{
   await setup();
@@ -966,7 +1094,11 @@ test('custom settings omit the obsolete preview selector and discard old saved v
   const group=ExplorerPreferences({preferences}).kids[0];
   const custom=group.kids.find(node=>node?.t==='section');
   assert.equal(custom.kids[0].kids[0],'自定义打开方式');
-  assert.deepEqual(custom.kids[1].kids.map(n=>n.p.label),['点击会话文件','双击文件或按 Enter']);
+  assert.deepEqual(custom.kids[1].kids.map(n=>n.p.label),['点击会话文件','点击文件时自动开关预览窗','双击文件或按 Enter']);
+  const toggle=custom.kids[1].kids[1].p;
+  assert.equal(toggle.value,true);
+  toggle.change(false);
+  assert.equal(createPreferences().get().autoPreview,false);
   for(const value of ['closed','open','click']){
     preferences.update({bottomPreviewMode:value});
     assert.equal(createPreferences().get().bottomPreviewMode,undefined);

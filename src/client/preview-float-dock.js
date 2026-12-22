@@ -189,7 +189,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
 
     function press(event) {
       if (!event.isPrimary || !canInteract(event)) return;
-      if (event.target.closest?.('[data-dockkit-float-grip], [data-dockkit-float-resize]')) {
+      if (event.target.closest?.('[data-dockkit-float-grip], [data-dockkit-float-resize], [data-dwe-float-resize]')) {
         const window = windows.get(entry);
         if (window) {
           stopSidebarSlide(window);
@@ -348,7 +348,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       const lifetime = new AbortController();
       const options = { capture: true, signal: lifetime.signal };
       const outside = event => event.isTrusted && event.button === 0 && event.target instanceof Element
-        && !event.target.closest('[data-dwe-file-preview-float]');
+        && !event.target.closest('[data-dwe-file-preview-float], [data-dwe-float-scroll]');
       document.addEventListener('mousedown', event => {
         if (event.detail > 1 && getMode() === 'anywhere' && outside(event)
             && [...windows.values()].some(canMinimize)) event.preventDefault();
@@ -453,6 +453,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         return;
       }
       const animateRestore = playMotion && playFullMotion();
+      // A minimized float keeps its layout. Sample both endpoints before
+      // changing visibility/focus to avoid a second synchronous layout.
+      const cached = animateRestore && !window.element.hasAttribute(motionAttribute)
+        && (state?.maximized ?? entry.window.maximized) === entry.window.maximized
+        ? window.element.getBoundingClientRect() : undefined;
       const source = animateRestore && (window.element.hasAttribute(motionAttribute) ? window.element.getBoundingClientRect()
         : window.slot?.getBoundingClientRect());
       cancelMotion(window);
@@ -463,7 +468,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       focus(entry);
       if (animateRestore) {
         const start = () => {
-          const base = window.element.getBoundingClientRect();
+          const base = !moved && cached?.width ? cached : window.element.getBoundingClientRect();
           animate(window, source, base, base);
         };
         if (moved) window.frame = requestAnimationFrame(start);

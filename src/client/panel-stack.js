@@ -1,5 +1,6 @@
-import { sidebarTrackWidth } from './sidebar-width.js';
+import { sidebarTrackWidth, maxDrawerWidth, railOffset } from './sidebar-width.js';
 import { movePreview } from '../ui/preview-surface.js';
+import { previewMotionMs } from '../ui/panel-styles.js';
 
 // The reference frame is exported at 13/8 pixels per logical pixel.
 export const unit = 8 / 13;
@@ -67,6 +68,7 @@ export function nativeResizeClass(doc) {
 export function createPanelStack(getWidth, getGroup) {
   const mounts = new Map();
   let nativeGrip = nativeResizeClass(document);
+  let scannedPanel, squeezeUntil = 0;
   const grips = [];
   const subscribers = new Set();
   let fullscreenVisit, readyFrame;
@@ -89,7 +91,11 @@ export function createPanelStack(getWidth, getGroup) {
   function layout() {
     if (!panel) return;
     const wanted = audioKey ? { ...preferred, lower: audioHeight ?? 1 } : preferred;
+    const previous = sizes;
     sizes = panelHeights(available, wanted, previewShown);
+    if (previewShown && !previous.lower && !drag && previous.upper > sizes.upper) {
+      squeezeUntil = performance.now() + previewMotionMs;
+    } else if (!previewShown || drag) squeezeUntil = 0;
     panel.style.setProperty('--dwe-upper-height', sizes.upper + 'px');
     // Preserve the last open height as the basis for a reversible half-height exit.
     if (previewShown) lower.style.setProperty('--dwe-reader-height', sizes.lower + 'px');
@@ -143,10 +149,11 @@ export function createPanelStack(getWidth, getGroup) {
 
   function sync(next) {
     if (!nativeGrip && next) {
-      nativeGrip = liveResizeClass(document) || (next !== panel && nativeResizeClass(document));
+      nativeGrip = liveResizeClass(document) || (next !== scannedPanel && nativeResizeClass(document));
+      scannedPanel = next;
       if (nativeGrip) for (const grip of grips) grip.classList.add(nativeGrip);
     }
-    const sessionId = next?.matches('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]')
+    const sessionId = next?.matches('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]:not([data-dwe-overlay])')
       ? next.dataset.sidebarRightSession : undefined;
     // Only dismiss the exact selections visible on entry. A new selection
     // (including a second click on the same row) gets its usual behavior.
@@ -161,7 +168,7 @@ export function createPanelStack(getWidth, getGroup) {
       }
       fullscreenVisit = sessionId ? { sessionId, visible } : undefined;
     }
-    if (next?.dataset.sidebarRightPanel !== 'push') next = undefined;
+    if (next?.dataset.sidebarRightPanel !== 'push' && !next?.hasAttribute('data-dwe-overlay')) next = undefined;
     const scope = getGroup();
     if (panel !== next || group !== scope) {
       finish();
@@ -210,8 +217,15 @@ export function createPanelStack(getWidth, getGroup) {
       layout();
     }
     if (axis !== 'bottom') {
-      const next = Math.round(width + startX - x);
-      if (drag.lastWidth !== next) getWidth()?.resize(next);
+      // Resizing the native grid on every pointer sample also reflows
+      // the entire conversation. Keep the dock and rail local until release.
+      const next = clamp(Math.round(width + startX - x), Math.min(300, drag.maxWidth), drag.maxWidth);
+      if (drag.lastWidth === next) return;
+      panel.style.setProperty('width', (next - 51 * unit) + 'px', 'important');
+      if (drag.rail) {
+        drag.rail.style.setProperty('--dwe-shortcut-right', railOffset(next, drag.room) + 'px');
+        drag.rail.style.setProperty('--dwe-shortcut-available-width', Math.max(49 * unit, drag.viewport - next - 18) + 'px');
+      }
       drag.lastWidth = next;
     }
   }
@@ -224,11 +238,17 @@ export function createPanelStack(getWidth, getGroup) {
       drag.y = event.clientY;
     }
     apply();
-    const { controller, lastWidth } = drag;
+    const { controller, lastWidth, frame } = drag;
+    frame?.removeAttribute('data-dwe-drag-frame');
     drag = undefined;
     controller.abort();
+    if (lastWidth != null) {
+      getWidth()?.commit(group, lastWidth);
+      panel.dataset.dweCompactWidth = String(lastWidth);
+      panel.style.removeProperty('width');
+    }
     document.documentElement.removeAttribute('data-dwe-stack-resizing');
-    if (lastWidth != null) getWidth()?.remember(group);
+    document.dispatchEvent(new Event('dwe-stack-settled'));
     try { if (group) localStorage.setItem(key(), JSON.stringify(preferred)); } catch { /* session only */ }
   }
 
@@ -241,7 +261,14 @@ export function createPanelStack(getWidth, getGroup) {
     const controller = new AbortController();
     const options = { signal: controller.signal };
     measure();
-    drag = { name, axis, controller, id: event.pointerId, startX: event.clientX, startY: event.clientY,
+    const viewport = document.documentElement.clientWidth;
+    const col = panel.closest('[data-rightbar-col]');
+    const room = viewport - (col?.previousElementSibling?.getBoundingClientRect().left ?? 0);
+    const maxWidth = maxDrawerWidth(room);
+    const frame = col?.parentElement;
+    frame?.setAttribute('data-dwe-drag-frame', '');
+    drag = { name, axis, controller, frame, id: event.pointerId, startX: event.clientX, startY: event.clientY,
+      viewport, room, maxWidth, rail: document.querySelector('.dwe-sidebar-header-controls'),
       x: event.clientX, y: event.clientY, ...sizes,
       width: sidebarTrackWidth(panel) || panel.getBoundingClientRect().width + 51 * unit };
     document.documentElement.setAttribute('data-dwe-stack-resizing', '');
@@ -285,6 +312,11 @@ export function createPanelStack(getWidth, getGroup) {
     },
     fullscreen(sessionId) {
       return sessionId && fullscreenVisit?.sessionId === sessionId ? fullscreenVisit : null;
+    },
+    squeezeRemaining() {
+      if (!panel || !squeezeUntil || document.documentElement.hasAttribute('data-dwe-motion-off') ||
+          matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
+      return Math.max(0, squeezeUntil - performance.now());
     },
     attach(pane, mount, open, selection, leaving = false, audio) {
       const previous = mounts.get(pane);

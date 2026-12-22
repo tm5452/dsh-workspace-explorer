@@ -63,6 +63,8 @@ export function ExplorerPreferences({ preferences }) {
       h('section', { className: 'dwe-advanced' }, h('h3', null, '自定义打开方式'),
         h('div', { className: 'dwe-preference-rows' },
           setting('conversationFileView', '点击会话文件', conversationFileView, conversationFileViews),
+          setting('autoPreview', '点击文件时自动开关预览窗', state.autoPreview, undefined,
+            { description: '开启后，选中文件时打开预览窗，取消选择时收起。关闭后，用文件浏览窗右下角的按钮手动开关。' }),
           setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions))),
       h('div', { className: 'dwe-preference-motion' },
         h(PreferenceRow, {
@@ -98,7 +100,7 @@ export function ExplorerPreferences({ preferences }) {
     h('fieldset', null,
       h('legend', null, '会话与小窗'),
       h('div', { className: 'dwe-preference-rows' },
-        setting('tabScope', '文件浏览标签与会话的关系', tabScope, tabScopes, { description: scopeDescriptions[tabScope] }),
+        setting('tabScope', '文件浏览标签与会话的关系', tabScope, tabScopes, { description: scopeDescriptions[tabScope] + ' 切换会话时保持右侧栏的开关状态。' }),
         setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
         setting('previewFloatPercent', '小窗打开大小', state.previewFloatPercent, undefined,
           { range: { min: 10, max: 100 },

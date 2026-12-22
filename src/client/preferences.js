@@ -92,6 +92,7 @@ function normalize(value) {
     fileDoubleClick: Object.hasOwn(fileDoubleClickActions, value?.fileDoubleClick)
       ? value.fileDoubleClick : defaultFileOpenSettings.fileDoubleClick,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
+    autoPreview: value?.autoPreview !== false,
     motionEnabled: value?.motionEnabled !== false,
     initialSidebarPercent: Number.isFinite(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 31.22,

@@ -40,6 +40,7 @@ export function installSidebarMotion(sidebar, syncStack) {
   }
 
   const fullscreenResize = new ResizeObserver(records => {
+    if (root.hasAttribute('data-dwe-stack-resizing')) return;
     for (const { target } of records) {
       if (target.matches(fullscreenPanel)) measureFullscreen(target);
       else rememberWindow(target);
@@ -119,12 +120,12 @@ export function installSidebarMotion(sidebar, syncStack) {
     delete fullscreenMotion.panel.dataset.dweSidebarFullscreenExit;
     delete fullscreenMotion.panel.dataset.dweSidebarRestore;
     fullscreenMotion.panel.style.removeProperty('--dwe-fullscreen-rail-offset');
-    document.body.style.removeProperty('--dwe-fullscreen-rail-offset');
+    fullscreenMotion.rail?.style.removeProperty('--dwe-fullscreen-rail-offset');
     fullscreenMotion = undefined;
   }
 
-  function trackFullscreen(panel, animations) {
-    const motion = fullscreenMotion = { panel, animations };
+  function trackFullscreen(panel, animations, rail) {
+    const motion = fullscreenMotion = { panel, animations, rail };
     Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
       if (fullscreenMotion === motion) stopFullscreen();
     });
@@ -143,7 +144,8 @@ export function installSidebarMotion(sidebar, syncStack) {
     const railWidth = Number.parseFloat(getComputedStyle(panel).paddingLeft) || 0;
     const railOffset = Math.max(0, edge - bounds.left - 110 * unit) + 'px';
     panel.style.setProperty('--dwe-fullscreen-rail-offset', railOffset);
-    document.body.style.setProperty('--dwe-fullscreen-rail-offset', railOffset);
+    const rail = document.querySelector('.dwe-sidebar-header-controls');
+    rail?.style.setProperty('--dwe-fullscreen-rail-offset', railOffset);
     panel.dataset.dweSidebarFullscreenEnter = '';
     const animations = [];
     const timing = { duration: 330, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' };
@@ -171,7 +173,7 @@ export function installSidebarMotion(sidebar, syncStack) {
         { transform: 'none', clipPath: 'inset(0 round 0px)' },
       ], timing));
     }
-    trackFullscreen(panel, animations);
+    trackFullscreen(panel, animations, rail);
   }
 
   function leaveFullscreen(panel) {
@@ -208,20 +210,23 @@ export function installSidebarMotion(sidebar, syncStack) {
   }
 
   function allowButtonMotion(event) {
-    const button = event.target instanceof Element && event.target.closest(toggleButtons + ', button[data-sidebar-right-mode]');
+    const button = event.target instanceof Element && event.target.closest(toggleButtons + ', button[data-sidebar-right-mode], button[data-dwe-mode-proxy]');
     if (!button || button.disabled) return;
     const sessionId = sidebar.mounted.getSnapshot();
     const panel = sessionId && document.querySelector(
       '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(sessionId) + '"]',
     );
-    if (button.hasAttribute('data-sidebar-right-mode')) {
+    if (button.hasAttribute('data-sidebar-right-mode') || button.hasAttribute('data-dwe-mode-proxy')) {
       if (fullscreenMotionEnabled()) {
-        if (panel?.matches(fullscreenPanel)) measureFullscreen(panel);
+        if (panel?.hasAttribute('data-dwe-overlay')) {
+          const rect = panel.getBoundingClientRect();
+          pushBounds.set(panel, { rect, radius: parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0 });
+        } else if (panel?.matches(fullscreenPanel)) measureFullscreen(panel);
         else rememberWindow(panel);
       }
       return;
     }
-    if (!motionOff() || panel?.matches(fullscreenPanel)) return;
+    if (!motionOff() || panel?.matches(fullscreenPanel) || panel?.hasAttribute?.('data-dwe-overlay')) return;
     const column = panel?.closest('[data-rightbar-col]');
     const frame = column?.parentElement;
     if (!frame || (panel.dataset.sidebarRightPanel === 'fullscreen' && !sidebar.isExpanded())) return;
@@ -289,11 +294,13 @@ export function installSidebarMotion(sidebar, syncStack) {
     const panel = active[0]?.target;
     if (!panel || panel.closest('[hidden]')) return;
     syncStack?.(panel);
-    if (panel.closest('[data-dwe-sidebar-handoff]')) {
+    if (panel.hasAttribute('data-dwe-overlay') || panel.closest('[data-dwe-sidebar-handoff]')) {
+      fullscreenResize.unobserve(panel);
       stopFullscreen();
       return;
     }
-    if (!active.some(record => record.attributeName === 'data-sidebar-right-panel')) {
+    if (!active.some(record => record.attributeName === 'data-sidebar-right-panel' ||
+        (record.attributeName === 'data-dwe-overlay' && panel.matches(fullscreenPanel)))) {
       if (panel.hasAttribute('data-sidebar-right-open') && fullscreenMotionEnabled()) fullscreenResize.observe(panel);
       else {
         fullscreenResize.unobserve(panel);
@@ -302,7 +309,7 @@ export function installSidebarMotion(sidebar, syncStack) {
       return;
     }
     if (panel.matches(fullscreenPanel)) {
-      enterFullscreen(panel, active.some(record => record.oldValue === 'push')
+      enterFullscreen(panel, active.some(record => record.oldValue === 'push' || record.attributeName === 'data-dwe-overlay')
         && !active.some(record => record.attributeName === 'data-sidebar-right-open'));
     } else if (active.some(record => record.oldValue === 'fullscreen'
         || (record.attributeName === 'data-sidebar-right-open' && panel.dataset.sidebarRightPanel === 'fullscreen'))) {
@@ -310,7 +317,7 @@ export function installSidebarMotion(sidebar, syncStack) {
     }
   });
   fullscreen.observe(document.body, { subtree: true, attributeOldValue: true,
-    attributeFilter: ['data-sidebar-right-panel', 'data-sidebar-right-open'] });
+    attributeFilter: ['data-sidebar-right-panel', 'data-sidebar-right-open', 'data-dwe-overlay'] });
   document.addEventListener('click', allowButtonMotion, true);
   function watchCurrentFullscreen() {
     fullscreenResize.disconnect();

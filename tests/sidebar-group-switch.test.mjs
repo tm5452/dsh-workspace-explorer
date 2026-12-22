@@ -1,3 +1,5 @@
+import { sessionExpansion, applyExpansion, waitForSidebarOpen } from '../src/client/sidebar-layout-state.js';
+import { explorerCss } from '../src/ui/styles.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchFolderTabs, restoreSidebarPlacement } from '../src/client/preview-windows.js';
@@ -59,4 +61,68 @@ test('restoring 60 cached shortcuts reads the index once and performs no writes'
   cold.restoreShortcuts('group', 's');
   assert.equal(cold.entries().length, 60);
   assert.equal(writes, 0);
+});
+
+function switchFixture() {
+  const bySession = { a: { layout: { expanded: false } }, b: { layout: { expanded: true } } };
+  const handlers = new Set(), changes = [];
+  const store = { getSnapshot: () => ({ bySession }), subscribe(fn) { handlers.add(fn); return () => handlers.delete(fn); } };
+  let current = 'b';
+  const sidebar = {
+    mounted: { getSnapshot: () => current }, adopted: new Map([['a', { store }], ['b', { store }]]),
+    isExpanded: () => bySession[current].layout.expanded,
+    actionsFor: () => ({ setExpanded(id, value) {
+      changes.push([id, value]);
+      bySession[id].layout.expanded = value;
+      for (const fn of handlers) fn();
+    } }),
+    toggleExpanded() { assert.fail('a focus-changing toggle is unnecessary'); },
+  };
+  return { sidebar, changes, handlers, switchTo: id => { current = id; } };
+}
+
+test('session handoff reads the departing seat after mounted changed, even without a file tab', () => {
+  const { sidebar, changes, switchTo } = switchFixture();
+  for (let i = 0; i < 100; ++i) applyExpansion(sidebar, 'b', sessionExpansion(sidebar, 'a', true));
+  assert.deepEqual(changes, [['b', false]]);
+  applyExpansion(sidebar, 'b', true);
+  switchTo('a');
+  applyExpansion(sidebar, 'a', sessionExpansion(sidebar, 'b', false));
+  applyExpansion(sidebar, 'b', false);
+  assert.deepEqual(changes, [['b', false], ['b', true], ['a', true]]);
+  sidebar.adopted.delete('b');
+  assert.equal(sessionExpansion(sidebar, 'b', false), false);
+});
+
+test('closed folders resume once on explicit open and never after leaving', async () => {
+  const { sidebar, handlers, switchTo } = switchFixture();
+  const mounted = [];
+  applyExpansion(sidebar, 'b', false);
+  const stop = waitForSidebarOpen(sidebar, 'b', () => mounted.push('b'));
+  for (let i = 0; i < 100; i++) for (const fn of handlers) fn();
+  assert.deepEqual(mounted, []);
+  applyExpansion(sidebar, 'b', true);
+  applyExpansion(sidebar, 'b', false);
+  await Promise.resolve();
+  assert.deepEqual(mounted, []);
+  applyExpansion(sidebar, 'b', true);
+  for (const fn of handlers) fn();
+  await Promise.resolve();
+  assert.deepEqual(mounted, ['b']);
+  stop();
+  assert.equal(handlers.size, 0);
+  applyExpansion(sidebar, 'b', false);
+  const cancel = waitForSidebarOpen(sidebar, 'b', () => mounted.push('stale'));
+  applyExpansion(sidebar, 'b', true);
+  switchTo('a');
+  cancel();
+  await Promise.resolve();
+  assert.deepEqual(mounted, ['b']);
+  assert.equal(handlers.size, 0);
+});
+
+test('the toolbar menu shares panel glass with other menus without covering the folder list', () => {
+  assert.doesNotMatch(explorerCss, /data-dwe-more-open|dwe-folder-content::after/);
+  assert.doesNotMatch(explorerCss, /data-dwe-menu="more"[^{}]*\{[^}]*backdrop-filter/);
+  assert.match(explorerCss, /\.dwe-file-menu-panel\s*\{[^}]*backdrop-filter: var\(--dsw-menu-backdrop-filter/);
 });

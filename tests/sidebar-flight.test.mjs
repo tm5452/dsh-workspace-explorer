@@ -518,7 +518,7 @@ test('reader updates do not rescan the dock or fade the parent tab, ordinary tab
   const saved = { CSS: globalThis.CSS, MutationObserver: globalThis.MutationObserver };
   globalThis.CSS = {escape: id => id};
   globalThis.MutationObserver = class {
-    constructor(callback) { observe = callback; }
+    constructor(callback) { observe ??= callback; }
     observe() {}
     disconnect() {}
   };
@@ -526,10 +526,14 @@ test('reader updates do not rescan the dock or fade the parent tab, ordinary tab
     if (value === undefined) delete globalThis[key]; else globalThis[key]=value;
   } });
   const panel = new Box();
+  panel.dataset = { sidebarRightSession: 'session' };
   panel.querySelector = () => panel;
   panel.contains = () => true;
   panel.closest = () => null;
-  document.querySelector = () => { scans++; return panel; };
+  document.querySelector = selector => {
+    if (selector !== '[data-rightbar-col]') scans++;
+    return panel;
+  };
   const pane = {kind:'pane',host:'dock',id:'a',activeTabId:'files'};
   const layout = {expanded:true,nodes:{a:pane},tabs:{files:{},reader:{kind:PREVIEW_KIND},other:{}}};
   const stop = installSidebarFade({mounted:{getSnapshot:()=>'session',subscribe:()=>()=>{}},mountedSurface:()=>({layout})});
@@ -544,6 +548,7 @@ test('reader updates do not rescan the dock or fade the parent tab, ordinary tab
   assert.equal(panel.animations.length,0);
   pane.activeTabId='other';
   observe([{target:panel}]);
+  assert.equal(scans, 1, 'reuse the connected panel throughout the same session');
   assert.equal(panel.animations.length,1);
   stop();
   assert.ok(panel.animations[0].cancelled);
@@ -630,7 +635,8 @@ test('inline controls float over the full scroll surface and only media skips it
   assert.match(explorerCss,/\.dwe-preview-pane-host > \.dwe-preview > header\.dwe-preview-bar \{[^}]*background: transparent; pointer-events: none/);
   assert.match(explorerCss,/\.dwe-preview-pane-host > \.dwe-preview > \.dwe-preview-body \{[^}]*margin-block-start: calc\(-1 \* var\(--dwe-preview-bar-height\)\)/);
   assert.match(explorerCss,/\.dwe-preview-body:has\(\.dwe-image-scroll, \.dwe-video-viewport\) \{\s*--dwe-preview-top-inset: 0px/);
-  assert.ok(explorerCss.includes('.dwe-office-preview[data-dwe-outline]'));
+  assert.match(explorerCss,/\.dwe-preview-body:has\(\.dwe-preview-media-action\) \{ --dwe-extra-slot:/);
+  assert.ok(!explorerCss.includes('[data-dwe-outline]'));
 });
 
 test('the window survives missing title and shortcut artwork, and cleans up on cancellation',t=>{

@@ -1,6 +1,6 @@
 import { pdfAssetsPath } from '../document-types.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
-import { previewTopInset, usePreviewZoom } from './preview-zoom.js';
+import { pdfPageAt, pdfZoomStep, previewTopInset, usePreviewZoom } from './preview-zoom.js';
 import { previewMovedEvent, previewWillMoveEvent } from './preview-surface.js';
 
 const { createElement: h, useEffect, useLayoutEffect, useRef, useState } = react;
@@ -45,6 +45,9 @@ const PdfPage = react.memo(function PdfPage({ pdf, number, initialSize, width, v
   const [size, setSize] = useState(() => position.sizes?.get(number) ?? initialSize);
   const [failed, setFailed] = useState(false);
   const bitmapHost = useRef(null);
+  // A fixed percentage is independent of the window width. Resizing in
+  // this mode only changes the viewport, not the backing canvas.
+  const renderWidth = renderZoom == null ? width : null;
   useEffect(() => {
     if (!visible) return;
     const host = bitmapHost.current;
@@ -59,7 +62,7 @@ const PdfPage = react.memo(function PdfPage({ pdf, number, initialSize, width, v
         const bounds = { width: natural.width, height: natural.height };
         (position.sizes ??= new Map()).set(number, bounds);
         setSize(bounds);
-        const pageViewport = page.getViewport({ scale: Math.min(width / natural.width, 2) * renderZoom });
+        const pageViewport = page.getViewport({ scale: renderZoom ?? Math.min(renderWidth / natural.width, 2) });
         const pixels = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(pageViewport.width, pageViewport.height));
         // Retain the displayed page during zoom until PDF.js finishes drawing its replacement.
         const bitmap = host.ownerDocument.createElement('canvas');
@@ -86,29 +89,22 @@ const PdfPage = react.memo(function PdfPage({ pdf, number, initialSize, width, v
       task?.cancel();
       page?.cleanup();
     };
-  }, [pdf, number, visible, width, renderZoom, position, onReady]);
+  }, [pdf, number, visible, renderWidth, renderZoom, position, onReady]);
 
-  const displayWidth = Math.min(width, size.width * 2);
+  const fit = Math.min(width / size.width, 2);
   return h('div', {
-    className: 'dwe-pdf-page', 'data-pdf-page': number, 'data-dwe-zoom-surface': '',
-    style: { '--dwe-fit-width': displayWidth + 'px', '--dwe-fit-height': displayWidth * size.height / size.width + 'px' },
+    className: 'dwe-pdf-page', 'data-pdf-page': number, 'data-dwe-zoom-surface': '', 'data-fit-scale': fit,
+    style: { aspectRatio: size.width + ' / ' + size.height,
+      '--dwe-fit-width': size.width + 'px', '--dwe-fit-height': size.height + 'px',
+      '--dwe-preview-zoom': 'var(--dwe-pdf-scale, ' + fit + ')' },
   }, visible && h('div', { ref: bitmapHost, className: 'dwe-pdf-bitmap', role: 'img', 'aria-label': '文档第 ' + number + ' 页', hidden: failed }),
   failed && h('p', { className: 'dwe-preview-hint' }, '第 ' + number + ' 页无法显示'));
 });
 
 function rememberPosition(viewport, position) {
-  const pages = viewport.children;
-  if (!pages[0]?.dataset.pdfPage) return;
   const top = viewport.scrollTop + previewTopInset(viewport);
-  let first = 0;
-  let last = pages.length - (viewport.lastElementChild.dataset.pdfPage ? 1 : 2);
-  while (first < last) {
-    const mid = Math.ceil((first + last) / 2);
-    if (pages[mid].offsetTop <= top) first = mid;
-    else last = mid - 1;
-  }
-  const page = pages[first];
-  if (!page.offsetHeight) return;
+  const page = pdfPageAt(viewport, top);
+  if (!page?.offsetHeight) return;
   position.page = Number(page.dataset.pdfPage);
   position.offset = (top - page.offsetTop) / page.offsetHeight;
   position.atTop = viewport.scrollTop === 0;
@@ -125,6 +121,22 @@ function restorePosition(viewport, position) {
   return true;
 }
 
+// Keep controls outside the scroll container so page indexing, observation
+// and panning never include a toolbar. Wheel feedback renders only this group.
+function PdfZoomControls({ viewport, renderAtZoom, position }) {
+  const { scale, change } = usePreviewZoom(viewport, renderAtZoom, position);
+  const toggle = scale == null ? '显示原始大小 (100%)' : '适合宽度';
+  const step = (direction, label) => h('button', {
+    type: 'button', title: label, 'aria-label': label, className: 'dwe-zoom-step',
+    disabled: scale != null && pdfZoomStep(scale, direction) == null, onClick: () => change(direction),
+  });
+  return h('div', { className: 'dwe-zoom-controls', role: 'group', 'aria-label': 'PDF 缩放' },
+    step(-1, '缩小'),
+    h('button', { type: 'button', className: 'dwe-zoom-value', title: toggle, 'aria-label': toggle,
+      onClick: () => change(0) }, scale == null ? 'Fit' : Math.round(scale * 100) + '%'),
+    step(1, '放大'));
+}
+
 function PdfPages({ pdf, initialSize, position, onReady }) {
   const scroll = useRef(null);
   const committedWidth = useRef(0);
@@ -133,8 +145,7 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
   const [visible, setVisible] = useState(() => new Set());
   const page = Math.min(position.page ?? 1, pdf.numPages);
   const [count, setCount] = useState(() => Math.min(pdf.numPages, page + pageBatch - 1));
-  const [renderZoom, setRenderZoom] = useState(() => position.zoom ?? 1);
-  usePreviewZoom(scroll, setRenderZoom, position);
+  const [renderZoom, setRenderZoom] = useState(() => position.zoom);
   const measured = width > 0;
 
   useLayoutEffect(() => {
@@ -149,7 +160,7 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
     const viewport = scroll.current;
     const controller = new AbortController();
     const { signal } = controller;
-    let requestedWidth = 0;
+    let requestedWidth = 0, settle;
     function capture() {
       if (!restoring.current && committedWidth.current > 0 && viewport.clientHeight
           && viewport.clientWidth - 16 === committedWidth.current) rememberPosition(viewport, position);
@@ -158,11 +169,23 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
       const next = viewport.clientWidth - 16;
       // A parked tab measures zero. Retain its page elements and reading position.
       if (next <= 0 || !viewport.clientHeight) {
+        clearTimeout(settle);
+        requestedWidth = committedWidth.current;
         restoring.current = true;
       } else if (next !== requestedWidth) {
         requestedWidth = next;
         restoring.current = true;
-        setWidth(next);
+        clearTimeout(settle);
+        if (!committedWidth.current) setWidth(next);
+        else {
+          // Let CSS fit the existing bitmaps while the edge is moving.
+          // Rebuild the visible canvases only after the last sample.
+          if (position.page) restorePosition(viewport, position);
+          settle = setTimeout(() => {
+            if (next !== committedWidth.current) setWidth(next);
+            else restoring.current = false;
+          }, 110);
+        }
       } else if (restoring.current && committedWidth.current === next) {
         restoring.current = !restorePosition(viewport, position);
       }
@@ -181,6 +204,7 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
     measure();
     return () => {
       capture();
+      clearTimeout(settle);
       controller.abort();
       observer.disconnect();
     };
@@ -209,11 +233,13 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
     return () => observer.disconnect();
   }, [count, measured, pdf]);
 
-  return h('div', { className: 'dwe-pdf-scroll', ref: scroll, tabIndex: 0, 'aria-label': '文档预览，共 ' + pdf.numPages + ' 页' },
+  const pages = h('div', { className: 'dwe-pdf-scroll', ref: scroll, tabIndex: 0, 'aria-label': '文档预览，共 ' + pdf.numPages + ' 页' },
     measured && Array.from({ length: count }, (_, index) => h(PdfPage, {
       key: index + 1, pdf, number: index + 1, initialSize, width, renderZoom, position, onReady, visible: visible.has(index + 1),
     })),
     measured && count < pdf.numPages && h('div', { key: 'more', className: 'dwe-pdf-more', 'aria-hidden': true }));
+  return h(react.Fragment, null, pages,
+    h(PdfZoomControls, { viewport: scroll, renderAtZoom: setRenderZoom, position }));
 }
 
 export function PdfPreview({ source, standalone, position, beforePresent, onReady }) {

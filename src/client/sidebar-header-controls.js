@@ -1,4 +1,5 @@
-import { sidebarTrackWidth } from './sidebar-width.js';
+import { observeSidebarColumn } from './conversation-layout.js';
+import { sidebarTrackWidth, railOffset } from './sidebar-width.js';
 import { unit } from './panel-stack.js';
 import { extensionAreas } from '../extensions/registry.js';
 import { ExtensionButtons } from '../ui/extension-controls.js';
@@ -18,7 +19,7 @@ const sourceSelectors = [
   splitSelector,
   modeSelector,
 ];
-const watched = [panelSelector, cornerSelector, stripSelector, '[data-rightbar-col]', '[data-rightbar-collapsed]'].join(', ');
+
 
 function length(style, property) {
   return Number.parseFloat(style[property]) || 0;
@@ -57,7 +58,7 @@ function hasSplitRoom({ strip, pane, split, chrome }) {
   return paneWidth / 2 - Math.max(0, paneWidth - stripWidth) >= fixed + (minTab || 100);
 }
 
-export function installSidebarHeaderControls(sidebar, preferences, floatDockHost, mergePane, syncPreviewSidebar) {
+export function installSidebarHeaderControls(sidebar, preferences, floatDockHost, mergePane, syncPreviewSidebar, syncDrawer, toggleDrawerMode) {
   const group = document.createElement('div');
   group.className = 'dwe-sidebar-header-controls';
   group.setAttribute('data-dwe-shortcuts-detached', '');
@@ -117,8 +118,14 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
         schedule();
         return;
       }
+      if (index === 2 && toggleDrawerMode?.()) return;
       const source = sources[index];
       if (index === 1 && wideStrip && !hasSplitRoom(wideStrip)) return;
+      if (index === 2 && source?.isConnected && !source.disabled && sidebar.isFullscreen && sidebar.enterFullscreen && sidebar.exitFullscreen) {
+        if (sidebar.isFullscreen()) sidebar.exitFullscreen();
+        else sidebar.enterFullscreen();
+        return;
+      }
       if (source?.isConnected) source.click();
     });
     button.append(panelIcon(index));
@@ -195,7 +202,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     }
     group.toggleAttribute('data-dwe-shortcuts-detached', !anchor && edge === undefined);
     const width = document.documentElement.clientWidth;
-    const right = edge !== undefined ? width - edge + 16 * unit : 40 * unit;
+    const left = edge !== undefined ? activePanel?.closest('[data-rightbar-col]')?.previousElementSibling?.getBoundingClientRect().left : 0;
+    const right = edge !== undefined ? railOffset(width - edge, width - (left || 0)) : 40 * unit;
     if (edge !== undefined) group.style.setProperty('--dwe-shortcut-top', panelTop + 'px');
     else group.style.removeProperty('--dwe-shortcut-top');
     group.style.setProperty('--dwe-shortcut-right', right + 'px');
@@ -239,11 +247,15 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const bounds = fullscreenBounds ?? center;
     const viewportRight = document.documentElement.clientWidth;
     if (center && sidebarColumn) {
-      const extension = sidebarLeft === undefined ? 0 : Math.max(0, viewportRight - center.right);
+      // DSH retains its right grid track behind fullscreen. Preserve the
+      // scroll gutter too, avoiding two unnecessary message reflows.
+      const extension = sidebarLeft === undefined && !fullscreenBounds ? 0 : Math.max(0, viewportRight - center.right);
       sidebarColumn.style.setProperty('--dwe-left-column', center.left + 'px');
-      conversation.toggleAttribute('data-dwe-scroll-extension', extension > 0);
-      if (extension > 0) conversation.style.setProperty('--dwe-scroll-extension', extension + 'px');
-      else conversation.style.removeProperty('--dwe-scroll-extension');
+      if (!extension || !conversation.hasAttribute('data-dwe-reflow-hold')) {
+        conversation.toggleAttribute('data-dwe-scroll-extension', extension > 0);
+        if (extension > 0) conversation.style.setProperty('--dwe-scroll-extension', extension + 'px');
+        else conversation.style.removeProperty('--dwe-scroll-extension');
+      }
     }
     const seam = bounds && Math.min(bounds.right, sidebarLeft ?? bounds.right);
     const width = bounds ? seam - bounds.left : 0;
@@ -279,13 +291,15 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
 
   function sync() {
     frame = 0;
+    if (document.documentElement.hasAttribute('data-dwe-stack-resizing')) return;
     const session = sidebar.mounted.getSnapshot();
     if (group.hidden !== !session) group.hidden = !session;
-    const panel = session && document.querySelector(
-      panelSelector + '[data-sidebar-right-session="' + CSS.escape(session) + '"]',
-    );
+    const panel = session && (activePanel?.isConnected && activePanel.dataset.sidebarRightSession === session
+      ? activePanel : (shellColumn ?? document).querySelector(panelSelector + '[data-sidebar-right-session="' + CSS.escape(session) + '"]'));
     if (activePanel !== panel) activePanel?.removeAttribute('data-dwe-preview-split');
     activePanel = panel;
+    syncDrawer?.(panel);
+    const overlay = panel?.hasAttribute('data-dwe-overlay');
     const expanded = sidebarIsVisible();
     const panes = panel && splitDockPair(sidebar.mountedSurface?.()?.layout);
     const actions = panes && sidebar.actionsFor?.(session);
@@ -294,7 +308,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const splitIcon = split && (proxies[1].querySelector('svg') ?? panel.querySelector(splitSelector + ' svg'));
     paneControls.sync(panel, session, split ? panes.map(pane => pane.id) : [], splitIcon);
     updateRailSplit(split && expanded, session, expanded);
-    const fullscreen = expanded && panel?.dataset.sidebarRightPanel === 'fullscreen';
+    const fullscreen = expanded && !overlay && panel?.dataset.sidebarRightPanel === 'fullscreen';
     const railPanel = fullscreen ? panel : undefined;
     if (fullscreenPanel !== railPanel) {
       if (fullscreenPanel && !railPanel && !group.hidden && railMotionEnabled()) {
@@ -307,7 +321,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       fullscreenPanel = railPanel;
     }
     group.toggleAttribute('data-dwe-shortcuts-fullscreen', Boolean(fullscreen));
-    const sidebarColumn = panel?.closest('[data-rightbar-col]');
+    const sidebarColumn = panel?.closest('[data-rightbar-col]') ?? shellColumn;
     const conversation = sidebarColumn?.previousElementSibling;
     const railBounds = railPanel?.getBoundingClientRect();
     if (railBounds) group.style.setProperty('--dwe-shortcut-panel-left', railBounds.left + 'px');
@@ -316,9 +330,9 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     // The fullscreen rail sits just inside the panel's left edge. When
     // the left sidebar collapses, there is no longer room on that side.
     group.toggleAttribute('data-dwe-hide-thumbnails', !expanded || (fullscreen && railBounds.left < 72));
-    const previewFullscreen = panelOpen && panel.dataset.sidebarRightPanel === 'fullscreen';
+    const previewFullscreen = panelOpen && !overlay && panel.dataset.sidebarRightPanel === 'fullscreen';
     const push = Boolean(panelOpen && !previewFullscreen);
-    const sidebarLeft = push ? (sidebarColumn ?? panel).getBoundingClientRect().left : undefined;
+    const sidebarLeft = push && !overlay ? (sidebarColumn ?? panel).getBoundingClientRect().left : undefined;
     // Use the final column width for the drawer target, never its moving
     // grid track. The shortcut buttons can then reverse with the drawer.
     const settled = push && sidebarTrackWidth(panel);
@@ -328,12 +342,15 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     syncPreviewSidebar?.({ sessionId: session, panel, conversation, push,
       fullscreenPanel: previewFullscreen ? panel : undefined, rightGap: Math.max(0, viewportRight - (sidebarLeft ?? viewportRight)) });
     positionBackdrop(sidebarColumn, conversation, expanded ? sidebarLeft : undefined, railBounds);
-    let corner = conversation?.querySelector('header ' + cornerSelector);
+    let corner = observedHeader?.isConnected && conversation?.contains(observedHeader) &&
+      !observedHeader.closest('[hidden], [inert], [aria-hidden="true"]') ? observedHeader.querySelector(cornerSelector) : null;
+    corner ??= conversation?.querySelector('header ' + cornerSelector + ':not([hidden] *, [inert] *, [aria-hidden="true"] *)');
     if (session && !expanded && !corner?.querySelector(expandSelector)) {
-      corner = [...document.querySelectorAll(cornerSelector)].find(node => node.getClientRects().length
+      corner = [...(conversation ?? document).querySelectorAll(cornerSelector)].find(node => node.getClientRects().length
         && !node.closest('[hidden], [inert], [aria-hidden="true"]') && node.querySelector(expandSelector)) ?? corner;
     }
     const header = corner?.closest('header');
+    watchHeader(header, conversation);
     if (header !== observedHeader) {
       if (observedHeader) resize.unobserve(observedHeader);
       if (header) resize.observe(header);
@@ -341,7 +358,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     }
     // Keep the dock strip budget and merge buttons stable even if the
     // conversation's expand button hasn't mounted yet.
-    const chrome = panel?.querySelector(chromeSelector);
+    const chrome = panel?.querySelector(chromeSelector + ':not([hidden] *)');
     const strip = chrome?.closest(stripSelector);
     const dock = sourceSelectors.map(selector => strip?.querySelector('button' + selector));
     const expand = !expanded && corner?.querySelector(expandSelector);
@@ -368,7 +385,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       if (strip) resize.observe(strip);
       observedStrip = strip;
     }
-    if (!session || !sources[0] || (expanded && !sources[2])) {
+    if (!session || !sources[0] || (expanded && !sources[2] && !overlay)) {
       position(fullscreen ? null : corner, railLeft, panelTop);
       for (const button of proxies) button.hidden = true;
       if (session && !expanded) showExpand();
@@ -380,7 +397,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       const hidden = !source && !(index === 1 && split);
       if (button.hidden !== hidden) button.hidden = hidden;
       if (!source || (index === 1 && split)) continue;
-      const label = source.getAttribute('aria-label') || '';
+      const label = index === 2 && overlay ? '展开全屏' : source.getAttribute('aria-label') || '';
       const shortcut = source.getAttribute('aria-keyshortcuts');
       const reason = source.disabled ? source.parentElement?.getAttribute('aria-label') : null;
       const disabled = source.disabled || (index === 1 && Boolean(blockedByWidth));
@@ -388,7 +405,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       const title = [reason || label, shortcut].filter(Boolean).join(' · ');
       if (button.title !== title) button.title = title;
       for (const attribute of ['aria-label', 'aria-pressed', 'aria-expanded', 'aria-keyshortcuts']) {
-        const value = source.getAttribute(attribute);
+        const value = attribute === 'aria-label' && index === 2 ? label : source.getAttribute(attribute);
         if (button.getAttribute(attribute) === value) continue;
         if (value !== null) button.setAttribute(attribute, value);
         else button.removeAttribute(attribute);
@@ -414,30 +431,52 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
 
   const resize = new ResizeObserver(schedule);
   if (floatDockHost) resize.observe(floatDockHost);
+  // A closed rightbar marks the entire shell as collapsed. Watching
+  // descendants of that flag used to run a layout pass per token.
   const observer = new MutationObserver(records => {
-    if (records.some(({ target, attributeName, addedNodes, removedNodes }) => target instanceof Element && !group.contains(target) &&
-      !target.closest('.dwe-host, .dwe-panel-layer, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces') &&
-      (!target.closest('[data-sidebar-right-tab]') || (attributeName && target.matches('[data-sidebar-right-tab]'))) &&
-      (attributeName === 'data-ds-dark-theme' || target.closest(watched) || [...addedNodes, ...removedNodes].some(node =>
-        node instanceof Element && (node.matches(watched) || node.querySelector(watched)))))) schedule();
+    if (records.some(({ target, attributeName }) =>
+      !target.closest('.dwe-host, .dwe-panel-layer, .dwe-preview-surface') &&
+      (!target.closest('[data-sidebar-right-tab]') || (attributeName && target.matches('[data-sidebar-right-tab]'))))) schedule();
   });
-  observer.observe(document.body, {
-    subtree: true, childList: true,
-    attributes: true,
-    attributeFilter: ['disabled', 'hidden', 'aria-label', 'aria-keyshortcuts', 'aria-pressed', 'aria-expanded', 'data-sidebar-right-panel',
-      'data-sidebar-right-open', 'data-dockkit-split-blocked', 'data-sidebar-right-mode',
-      'data-rightbar-collapsed', 'data-rightbar-fullscreen', 'aria-hidden', 'inert', 'data-ds-dark-theme'],
+  const chrome = { subtree: true, childList: true, attributeFilter: [
+    'disabled', 'hidden', 'aria-label', 'aria-keyshortcuts', 'aria-pressed', 'aria-expanded',
+    'data-sidebar-right-panel', 'data-sidebar-right-open', 'data-dockkit-split-blocked',
+    'data-sidebar-right-mode', 'aria-hidden', 'inert',
+  ] };
+  let shellColumn;
+  const headerWatch = new MutationObserver(records => {
+    if (records.some(({ target }) => !target.closest('[data-conversation-scroll], [data-chat-flow]'))) schedule();
+  });
+  function watchHeader(header, center) {
+    headerWatch.disconnect();
+    if (!header) {
+      if (center) headerWatch.observe(center, { childList: true, subtree: true });
+      return;
+    }
+    headerWatch.observe(header, chrome);
+    for (let node = header.parentElement; node && node !== shellColumn?.parentElement; node = node.parentElement) {
+      headerWatch.observe(node, { childList: true, attributeFilter: ['data-phase', 'hidden', 'inert'] });
+    }
+  }
+  const stopColumn = observeSidebarColumn(observer, chrome, column => {
+    shellColumn = column;
+    observer.observe(column.parentElement, { attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen', 'data-sidebar-collapsed'] });
+    observer.observe(document.body, { attributeFilter: ['data-ds-dark-theme'] });
+    schedule();
   });
   const stop = sidebar.mounted.subscribe(schedule);
   const stopTabs = sidebar.openTabs?.subscribe(schedule);
   window.addEventListener('resize', schedule);
+  document.addEventListener('dwe-stack-settled', schedule);
   schedule();
   return () => {
     stop();
     stopTabs?.();
-    observer.disconnect();
+    stopColumn();
+    headerWatch.disconnect();
     resize.disconnect();
     window.removeEventListener('resize', schedule);
+    document.removeEventListener('dwe-stack-settled', schedule);
     cancelAnimationFrame(frame);
     stopMotionPreference?.();
     stopRailMotion();

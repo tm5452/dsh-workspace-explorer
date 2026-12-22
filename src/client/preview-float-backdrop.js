@@ -91,7 +91,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   let rightGap = 0;
 
   function inFloat(target) {
-    return target instanceof Element && target.closest(visibleFloat + ', [data-dwe-float-menu]');
+    return target instanceof Element && target.closest(visibleFloat + ', [data-dwe-float-menu], [data-dwe-float-scroll]');
   }
 
   function inTitlebar(target) {

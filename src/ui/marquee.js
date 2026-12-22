@@ -22,7 +22,9 @@ export function beginMarquee(event, rows, initial, commit, dispose) {
   if (event.button !== 0 || event.isPrimary === false || event.pointerType === 'touch' || event.altKey ||
       event.target.closest('.dwe-row, .dwe-head, .dwe-new-folder, .dwe-message, button, input, a, [contenteditable]')) return;
   const list = event.currentTarget;
-  const items = list.querySelector('.dwe-entries')?.children;
+  const entries = list.querySelector('.dwe-entries');
+  const items = entries?.hasAttribute?.('data-dwe-batched')
+    ? entries.querySelectorAll('.dwe-batch > ul > li') : entries?.children;
   if (!items?.length || items.length !== rows.length) return;
   const box = list.getBoundingClientRect();
   const { clientWidth, clientHeight } = list;

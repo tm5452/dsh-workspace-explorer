@@ -196,21 +196,37 @@ function PreviewDivider({ root, ratio, setRatio, audio }) {
       event.preventDefault();
       const dividerBounds = event.currentTarget.getBoundingClientRect();
       const browser = root.current;
+      const bounds = browser?.getBoundingClientRect();
       browser?.setAttribute?.('data-dwe-divider-drag', '');
       const grabOffset = event.clientY - (dividerBounds.top + dividerBounds.height / 2);
       const pointer = event.pointerId;
       const lifetime = new AbortController();
       const options = { capture: true, signal: lifetime.signal };
+      let pending, frame;
+      function paint() {
+        frame = 0;
+        const ratio = pending;
+        browser.style.setProperty('--dwe-upper', ratio + 'fr');
+        browser.style.setProperty('--dwe-lower', (1 - ratio) + 'fr');
+        browser.style.setProperty('--dwe-reader-share', String(1 - ratio));
+      }
       function move(next) {
         if (next.pointerId !== pointer) return;
         if (!(next.buttons & 1)) { finish(); return; }
-        const bounds = root.current?.getBoundingClientRect();
-        if (bounds?.height) setRatio(bound((next.clientY - bounds.top - grabOffset) / bounds.height));
+        if (!bounds?.height) return;
+        pending = bound((next.clientY - bounds.top - grabOffset) / bounds.height);
+        if (audio || !browser.style) setRatio(pending);
+        else if (!frame) frame = requestAnimationFrame(paint);
       }
       function finish(next) {
         if (next?.pointerId !== undefined && next.pointerId !== pointer) return;
         lifetime.abort();
         endDrag.current = null;
+        if (frame) cancelAnimationFrame(frame);
+        if (!audio && pending != null && browser.style) {
+          paint();
+          setRatio(pending);
+        }
         browser?.removeAttribute?.('data-dwe-divider-drag');
         if (!audio) saveSplitRatio();
       }
@@ -281,12 +297,13 @@ export function Explorer({
   const pendingScroll = useRef(null);
 
   const [previewStack, setPreviewStack] = useState(() => saved.state?.previewStack ?? emptyPreviewStack);
+  const autoPreview = useSyncExternalStore(preferences.subscribe, () => preferences.get().autoPreview);
   const fullscreenVisit = useSyncExternalStore(panelStack?.subscribe ?? noPanelSubscription,
     () => panelStack && !getTarget?.()?.isFloating ? panelStack.fullscreen(sessionId) : null);
   const [resumedVisit, setResumedVisit] = useState(null);
   const snapshot = fullscreenVisit?.visible.get(previewPane);
   const dismissedOnEntry = Boolean(snapshot && resumedVisit !== fullscreenVisit &&
-    snapshot.selection === selection);
+    (!autoPreview || snapshot.selection === selection));
   useLayoutEffect(() => {
     // A shared empty selection can recur after navigation. Consume the
     // dismissal permanently once the entry selection changes.
@@ -296,6 +313,7 @@ export function Explorer({
   // A manual hide lasts until the next selection, including a new selection
   // of the same row. Loading a directory must not consume a pending reveal.
   const followedSelection = useRef(null);
+  const lastAutoPreview = useRef(autoPreview);
   const highlightedRow = useRef(null);
   const pendingRow = useRef(null);
   const firstClick = useRef(null);
@@ -422,8 +440,15 @@ export function Explorer({
   }
   const rows = term ? found?.matches ?? [] : entries;
   const listingState = term ? found : ready;
-  const selectedEntries = react.useMemo(() => rows.filter(entry => selection.keys.has(pathKey(entry.path))),
-    [rows, selection]);
+  const byPath = react.useMemo(() => new Map(rows.map(entry => [pathKey(entry.path), entry])), [rows]);
+  const selectedEntries = react.useMemo(() => {
+    if (!selection.keys.size) return [];
+    if (selection.keys.size === 1) {
+      const entry = byPath.get(selection.keys.values().next().value);
+      return entry ? [entry] : [];
+    }
+    return rows.filter(entry => selection.keys.has(pathKey(entry.path)));
+  }, [rows, byPath, selection]);
   const focusKey = selection.focus ?? selection.anchor;
   const highlightedFile = selectedEntries.find(row => row.type === 'file' && pathKey(row.path) === focusKey)
     ?? selectedEntries.findLast(row => row.type === 'file');
@@ -444,11 +469,16 @@ export function Explorer({
     notify => observeStandalone(activePreview?.surface, notify),
     () => Boolean(activePreview?.surface?.standaloneAnchor));
   const occupied = Boolean(mediaElsewhere || inWindow);
-  const normalOpen = Boolean(pane.open && activePreview && !occupied && !lostSelection);
+  const selectedFileKey = activePreview && pathKey(activePreview.file.absolute);
+  const selectedFile = highlightedFile || (selectedFileKey && selection.keys.has(selectedFileKey));
+  // In manual mode the pane is independent of the current reader. A cached
+  // file or a player owned by another window cannot fill an empty pane.
+  const empty = !autoPreview && (!activePreview || occupied || !selection.keys.has(selectedFileKey));
+  const normalOpen = Boolean(pane.open && (!autoPreview || (pane.key && activePreview && !occupied && !lostSelection)));
   const previewOpen = normalOpen && !dismissedOnEntry;
   useLayoutEffect(() => {
-    if (lostSelection) setPane({ open: false });
-  }, [lostSelection]);
+    if (lostSelection) setPane({ open: !autoPreview && pane.open });
+  }, [lostSelection, autoPreview, pane.open]);
 
   // Keep the outgoing content attached through the collapse. Never keep
   // a player here when a standalone window has taken ownership.
@@ -458,13 +488,13 @@ export function Explorer({
   const retained = outgoing.current;
   const [, finishExit] = useState(0);
   const motionEnabled = useSyncExternalStore(preferences.subscribe, () => preferences.get().motionEnabled);
-  const leaving = motionEnabled && !previewOpen && !dismissedOnEntry && reading && !occupied &&
-    retained?.sessionId === sessionId && retained?.visit === fullscreenVisit && retained?.item;
+  const leaving = motionEnabled && !previewOpen && !dismissedOnEntry && reading && (!occupied || retained?.empty) &&
+    retained?.sessionId === sessionId && retained?.visit === fullscreenVisit && retained;
   useLayoutEffect(() => {
     if (previewOpen && reading) {
       if (panelStack && motionEnabled &&
           !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        outgoing.current = { item: activePreview, sessionId, visit: fullscreenVisit };
+        outgoing.current = { item: activePreview, empty, sessionId, visit: fullscreenVisit };
       } else outgoing.current = null;
     } else if (leaving) {
       const timer = setTimeout(() => {
@@ -473,10 +503,11 @@ export function Explorer({
       }, previewMotionMs + 20);
       return () => clearTimeout(timer);
     } else outgoing.current = null;
-  }, [previewOpen, reading, sessionId, activePreview, fullscreenVisit, panelStack, motionEnabled, leaving]);
+  }, [previewOpen, reading, sessionId, activePreview, empty, fullscreenVisit, panelStack, motionEnabled, leaving]);
   const dockedPreview = previewOpen || Boolean(leaving);
-  const displayed = leaving || activePreview;
-  const audioPath = displayed && audioType(displayed.file.name) ? displayed.file.absolute : undefined;
+  const displayed = leaving ? leaving.item : activePreview;
+  const emptyPane = leaving ? leaving.empty : empty;
+  const audioPath = !emptyPane && displayed && audioType(displayed.file.name) ? displayed.file.absolute : undefined;
   // Fullscreen uses its own divider. A temporary manual music split must
   // not change the stored document split or the next song's initial size.
   const audioSplit = fullscreenVisit && dockedPreview && audioPath;
@@ -533,17 +564,17 @@ export function Explorer({
   }, [ready, entries, found, path, term, limit, localFilter, offset, pageOffset]);
   const shownPreview = displayed?.file;
   const shownRoot = underPath(shownPreview?.absolute, root) ? root : null;
-  const canPreview = shownPreview && sessionId;
-  const inlineSurface = keepMounted && displayed && !mediaElsewhere
-    ? surfaceFor(displayed) : activePreview?.surface;
+  const canPreview = !emptyPane && shownPreview && sessionId;
+  const inlineSurface = keepMounted && displayed && !mediaElsewhere && !emptyPane
+    ? surfaceFor(displayed) : displayed?.surface;
   // Retain the connected reader while its drawer fades out. A parked
   // tab loses its session and playback still follows the visibility policy.
-  const inlineVisible = dockedPreview && (reading || Boolean(panelStack && sessionId && shownPreview && !isPlaybackFile(shownPreview.name)));
+  const inlineVisible = !emptyPane && dockedPreview && (reading || Boolean(panelStack && sessionId && shownPreview && !isPlaybackFile(shownPreview.name)));
   const previewLabel = useRef(null);
   const inlineLabel = useRef(null);
   useLayoutEffect(() => {
-    if (previewOpen && reading && inlineLabel.current) return watchPreviewLabel(inlineLabel.current);
-  }, [previewOpen, reading, shownPreview?.absolute]);
+    if (previewOpen && !emptyPane && reading && inlineLabel.current) return watchPreviewLabel(inlineLabel.current);
+  }, [previewOpen, emptyPane, reading, shownPreview?.absolute]);
   const retainInline = keepMounted && shownPreview && !isPlaybackFile(shownPreview.name);
   useLayoutEffect(() => {
     if (retainInline && inlineSurface && previewAnchor.current) {
@@ -579,20 +610,22 @@ export function Explorer({
   }
   const mediaPreview = shownPreview && (audioType(shownPreview.name) || thumbnailType(shownPreview.name)?.startsWith('video/'));
   const canWriteHere = Boolean(path && !term && !working && ready?.entries);
-  const selectedFileKey = activePreview && pathKey(activePreview.file.absolute);
-  const selectedFile = highlightedFile || (selectedFileKey && selection.keys.has(selectedFileKey));
+  const toggleDisabled = autoPreview && !previewOpen && (!selectedFile || occupied);
   const previewToggle = () => {
-    if (!previewOpen && (!selectedFile || occupied)) return;
+    if (toggleDisabled) return;
     if (dismissedOnEntry) setResumedVisit(fullscreenVisit);
-    if (!previewOpen && highlightedFile) pendingRow.current = readPreviewRow(scroll.current, highlightedRow.current);
-    if (!previewOpen && highlightedFile && selectedFileKey !== pathKey(highlightedFile.path)) {
+    if (previewOpen || !selectedFile) {
+      setPane({ open: !previewOpen });
+      return;
+    }
+    if (highlightedFile) pendingRow.current = readPreviewRow(scroll.current, highlightedRow.current);
+    if (highlightedFile && selectedFileKey !== pathKey(highlightedFile.path)) {
       openPreview(highlightedFile.path, highlightedFile.name, highlightedFile.size);
-    } else if (!previewOpen && activePreview && !activePreview.surface) {
+    } else if (activePreview && !activePreview.surface && !mediaElsewhere) {
       const { absolute, name, size, line } = activePreview.file;
       openPreview(absolute, name, size, line);
     }
-    setPane({ open: !previewOpen,
-      key: !previewOpen ? (highlightedFile ? pathKey(highlightedFile.path) : selectedFileKey) : undefined });
+    setPane({ open: true, key: highlightedFile ? pathKey(highlightedFile.path) : selectedFileKey });
   };
   const composerItems = entries => entries.map(entry => ({
     name: entry.name, path: entry.path ?? joinPath(path, entry.name), folder: entry.type !== 'file', size: entry.size,
@@ -661,8 +694,8 @@ export function Explorer({
     setSearchOpen(false);
     setResultSelection(emptySelection);
     setSearchResult(null);
-    if (term) setPane({ open: false });
-  }, [term]);
+    if (term && autoPreview) setPane({ open: false });
+  }, [term, autoPreview]);
   // Dismiss the empty bar on actions, never on blur or wheel. A query
   // (including pending or empty results) keeps the original search workflow.
   function dismissEmptySearch() {
@@ -719,8 +752,8 @@ export function Explorer({
     setMenu(null);
     setReturnPoint(null);
     exitSearch(false);
-    setPane({ open: false });
-  }, [closeEditor, exitSearch]);
+    if (autoPreview) setPane({ open: false });
+  }, [closeEditor, exitSearch, autoPreview]);
 
   const navigate = useCallback(destination => {
     if (workspaceMode && !underPath(destination, root)) return;
@@ -843,7 +876,7 @@ export function Explorer({
     const result = resultToReveal.current;
     if (!result || term || !ready || !samePath(result.folder, path) || !selection.keys.has(pathKey(joinPath(path, result.name)))) return;
     // Position against the resized list, after automatic preview has opened.
-    if (!dismissedOnEntry && !occupied && !previewOpen && entries.some(entry => entry.type === 'file'
+    if (autoPreview && !dismissedOnEntry && !occupied && !previewOpen && entries.some(entry => entry.type === 'file'
         && selection.keys.has(pathKey(entry.path)))) return;
     const list = scroll.current;
     const row = list.querySelector('.dwe-row[aria-pressed="true"]');
@@ -852,7 +885,7 @@ export function Explorer({
     row.scrollIntoView({ block: 'nearest' });
     const header = list.querySelector('.dwe-head');
     if (header) list.scrollTop -= Math.max(0, header.getBoundingClientRect().bottom - row.getBoundingClientRect().top);
-  }, [path, term, ready, selection, occupied, previewOpen, dismissedOnEntry, entries]);
+  }, [path, term, ready, selection, occupied, previewOpen, dismissedOnEntry, entries, autoPreview]);
 
   const editing = editor !== null;
   useLayoutEffect(() => {
@@ -915,12 +948,18 @@ export function Explorer({
 
   // The first layout still has the full-height list. Use the actual grid
   // bounds after the pane mounts, before paint, without scrolling ancestors.
+  const squeezeRow = useRef(null);
   useLayoutEffect(() => {
     if (!previewOpen) return;
     const before = pendingRow.current;
     const point = firstClick.current;
     pendingRow.current = firstClick.current = null;
     if (!before || before.row !== highlightedRow.current) return;
+    if (!fullscreenVisit && panelStack?.squeezeRemaining?.()) {
+      squeezeRow.current = before;
+      if (point?.row === before.row) return retainPreviewClick(point, () => activate(highlightedFile, before.row, true));
+      return;
+    }
     positionPreviewRow(scroll.current, before.row, before);
     if (point?.row !== before.row) return;
     // The first frame of the height transition can still be at the old
@@ -940,15 +979,27 @@ export function Explorer({
   useLayoutEffect(() => {
     if (!followOutgoing) lastRow.current = highlightedRow.current;
     const row = lastRow.current;
-    if (reading && row && scroll.current?.contains(row)) return watchPreviewRow(scroll.current, row);
+    const initial = squeezeRow.current;
+    squeezeRow.current = null;
+    if (reading && row && scroll.current?.contains(row)) {
+      return watchPreviewRow(scroll.current, row, initial?.row === row ? initial : undefined);
+    }
   }, [reading, highlightedFile, grid, followOutgoing]);
 
   useLayoutEffect(function followHighlightedFile() {
-    if (dismissedOnEntry || followedSelection.current === selection) return;
+    if (lastAutoPreview.current !== autoPreview) {
+      lastAutoPreview.current = autoPreview;
+      followedSelection.current = null;
+      if (!autoPreview && pane.open && occupied) { setPane({ open: false }); return; }
+    }
+    if (dismissedOnEntry || (!autoPreview && !pane.open) || followedSelection.current === selection) return;
     if (!selectedEntries.length && selection.keys.size) return;
     followedSelection.current = selection;
     const target = highlightedFile;
-    if (!target) return;
+    if (!target) {
+      if (autoPreview && pane.open && !pane.key) setPane({ open: false });
+      return;
+    }
     if (previewOpen) positionPreviewRow(scroll.current, highlightedRow.current);
     else pendingRow.current = readPreviewRow(scroll.current, highlightedRow.current);
     const key = pathKey(target.path);
@@ -958,7 +1009,7 @@ export function Explorer({
       openPreview(target.path, target.name, target.size);
     }
     if (!pane.open || pane.key !== key) setPane({ open: true, key });
-  }, [pane.open, fullscreenVisit, dismissedOnEntry, selection, selectedEntries, highlightedFile, selectedFileKey, activePreview, mediaElsewhere, openPreview, previewOpen, pane.key]);
+  }, [autoPreview, pane.open, fullscreenVisit, dismissedOnEntry, selection, selectedEntries, highlightedFile, selectedFileKey, activePreview, mediaElsewhere, occupied, openPreview, previewOpen, pane.key]);
 
   const searchPoint = useCallback(() => term && {
     history, search, scope, anchor: pageAnchor, results: resultSelection, directory: directorySelection,
@@ -1012,13 +1063,13 @@ export function Explorer({
   function select(event, entry) {
     const additive = selectionModifier(event);
     if (term && !additive && !event.shiftKey) anchorSearchEntry(entry);
-    if (!previewOpen && entry.type === 'file' && event.detail === 1 &&
+    if (autoPreview && !previewOpen && entry.type === 'file' && event.detail === 1 &&
         event.type === 'click' && !additive && !event.shiftKey && !event.altKey) {
       firstClick.current = { x: event.clientX, y: event.clientY, row: event.currentTarget };
     }
     // Commit the common file click and its new title in one React update.
     // Read the row before the list changes size, not after a partial commit.
-    if (!additive && !event.shiftKey && entry.type === 'file' && event.type === 'click') {
+    if ((autoPreview || previewOpen) && !additive && !event.shiftKey && entry.type === 'file' && event.type === 'click') {
       const next = selectOne(entry.path);
       followedSelection.current = next;
       if (!previewOpen) pendingRow.current = readPreviewRow(scroll.current, event.currentTarget);
@@ -1386,6 +1437,15 @@ export function Explorer({
     return [
       { label: '查找和位置', items: [
         { id: 'search', label: searchOpen ? '关闭搜索' : '搜索或筛选', icon: icon('search') },
+        { id: 'view', label: '视图调整', icon: icon(grid ? 'grid' : 'list'),
+          submenu: { label: recursive ? '本页排序与视图' : '排序与视图', items: [
+            choice('name', '按名称排序', !sortByModified, !sortKey),
+            choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
+            choice('asc', '升序', !reversed, !sortKey, null, true),
+            choice('desc', '降序', reversed, !sortKey),
+            choice('list', '列表', !grid, !!term, 'list', true),
+            choice('grid', '大图标', grid, !!term, 'grid'),
+          ] } },
         { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
         { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
         ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
@@ -1397,14 +1457,6 @@ export function Explorer({
         ...(!term ? [{ id: 'paste', label: pasteLabel, icon: icon('paste'), disabled: !canWriteHere }] : []),
         { id: 'rename', icon: icon('edit'), label: '重命名', disabled: !modifySelected || selectedEntries.length !== 1 },
         { id: 'delete', icon: icon('delete'), label: '删除', disabled: !modifySelected },
-      ] },
-      { label: recursive ? '本页排序与视图' : '排序与视图', column: true, items: [
-        choice('name', '按名称排序', !sortByModified, !sortKey),
-        choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
-        choice('asc', '升序', !reversed, !sortKey, null, true),
-        choice('desc', '降序', reversed, !sortKey),
-        choice('list', '列表', !grid, !!term, 'list', true),
-        choice('grid', '大图标', grid, !!term, 'grid'),
       ] },
     ];
   }
@@ -1445,9 +1497,8 @@ export function Explorer({
   // Retain expensive icons, dates and handlers on unchanged rows. The
   // cache belongs to one view configuration and never owns the entries.
   const rowCache = react.useMemo(() => new WeakMap(), [grid, term, localFilter, scope, root]);
-  const rowList = react.useMemo(() => h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries', 'data-dwe-search-results': term ? 'true' : undefined,
-    'data-dwe-long-list': !term && rows.length > 96 || undefined, 'aria-label': term ? '搜索结果' : '文件和文件夹' },
-    rows.map(entry => {
+  const rowList = react.useMemo(() => {
+    const items = rows.map(entry => {
       const cached = rowCache.get(entry);
       const key = cached?.key ?? pathKey(entry.path);
       const pressed = selection.keys.has(key);
@@ -1480,7 +1531,23 @@ export function Explorer({
         !term && !grid && h('span', { className: 'dwe-meta' }, formatSize(entry.size))));
       rowCache.set(entry, { key, pressed, highlighted, node });
       return node;
-    })), [rows, rowCache, grid, term, selection.keys, highlightedFile]);
+    });
+    // Keep DOM order for keyboard, marquee and reveal. One display lock
+    // per batch avoids thousands of visibility checks at every resize.
+    const long = !term && items.length > 96;
+    const grouped = long && !grid;
+    const batches = [];
+    if (grouped) for (let i = 0; i < items.length; i += 24) {
+      const slice = items.slice(i, i + 24);
+      batches.push(h('li', { key: i, role: 'presentation', className: 'dwe-batch',
+        style: { '--dwe-batch-size': slice.length } },
+      h('ul', { role: 'presentation' }, slice)));
+    }
+    return h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries',
+      'data-dwe-search-results': term ? 'true' : undefined, 'data-dwe-long-list': long || undefined,
+      'data-dwe-batched': grouped || undefined, 'aria-label': term ? '搜索结果' : '文件和文件夹' },
+    grouped ? batches : items);
+  }, [rows, rowCache, grid, term, selection.keys, highlightedFile]);
   const folderContext = preferences?.registry.features.length && folderExtensionContext({
     sessionId, path, root, selection: selectedEntries, refresh,
   });
@@ -1547,7 +1614,7 @@ export function Explorer({
         openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); closeFavorites(); },
         removeIcon: icon('close', 18),
       }),
-      h('div', { className: 'dwe-folder-content', 'data-dwe-more-open': moreOpen || undefined },
+      h('div', { className: 'dwe-folder-content' },
         searchOpen && h('div', { className: 'dwe-search-bar' },
           h('div', { className: 'dwe-search' }, icon('search', 16),
           h('button', {
@@ -1631,7 +1698,7 @@ export function Explorer({
           h(IconButton, { name: 'forward', toolId: 'page-next', label: '下一页', onClick: () => turnPage(1), disabled: !found?.hasMore })),
         h(ExtensionButtons, { preferences, area: extensionAreas.fileFooter, context: folderContext, onError: setActionError }),
         tool('preview', previewOpen ? '隐藏预览窗格' : '显示预览窗格', previewToggle,
-          !previewOpen && (!selectedFile || occupied), previewOpen))),
+          toggleDisabled, previewOpen))),
     dockedPreview && h(PreviewDivider, { root: layout, ratio: splitRatio, setRatio: audioSplit ? value => {
       const height = layout.current?.clientHeight;
       const initial = height ? 1 - Math.min(.44, 118 / height) : splitMax;
@@ -1640,7 +1707,8 @@ export function Explorer({
     } : setSplitRatio, audio: Boolean(audioSplit) }),
     keepMounted && h('div', { className: 'dwe-preview-mount', hidden: !dockedPreview, inert: leaving ? true : undefined, ref: previewMount }),
     keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
-      h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
+      emptyPane && h('div', { className: 'dwe-preview-empty' }, '点击预览文件'),
+      !emptyPane && h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
         'data-dwe-media-header': Boolean(mediaPreview) || undefined },
         displayed && h('div', { ref: inlineLabel, className: 'dwe-inline-file' },
           canPreview && h('div', { className: 'dwe-preview-float-controls' },
@@ -1657,15 +1725,15 @@ export function Explorer({
           })),
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
           h(PreviewWindowButtons, {
-            closeLabel: '关闭当前预览', closeInMenu: true,
+            closeLabel: '关闭当前预览', closeInMenu: true, menuPlacement: 'left',
             fileActions: () => previewMenu.actions({ ...displayed, root: shownRoot }),
             locateNew: () => openFileTab(shownPreview), openSystem: () => openWithSystem(shownPreview.absolute),
             openFloat: () => openPreviewAs('window'),
             maximize: () => openPreviewAs('maximized'), close: closePreview,
           }))),
-      h('div', { className: 'dwe-preview-body' },
+      h('div', { className: 'dwe-preview-body', hidden: emptyPane },
         h('div', { ref: previewAnchor, className: 'dwe-preview-anchor' }),
-        previewMenu.render,
+        !emptyPane && previewMenu.render,
         canPreview && !mediaElsewhere && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' })),
       canPreview && inlineSurface && inlineVisible && h(InlinePreviewLoadingCover, {
         key: inlineSurface.key, file: shownPreview, surface: inlineSurface,

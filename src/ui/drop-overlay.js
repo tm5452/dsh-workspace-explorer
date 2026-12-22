@@ -46,10 +46,10 @@ export function createDropFrame(kind) {
   const overlay = createDropHint(frame);
 
   return {
-    show({ left, top, right, bottom, chatGutter = 0 }, active) {
+    show({ left, top, right, bottom, container, chatGutter = 0 }, active) {
       if (kind === 'conversation') frame.style.setProperty?.('--dwe-chat-gutter', chatGutter + 'px');
       frame.style.inset = [top, innerWidth - right, innerHeight - bottom, left].map(edge => Math.max(0, edge) + 'px').join(' ');
-      overlay.show(labels[kind], active);
+      overlay.show(labels[kind], active, container);
     },
     hide: overlay.hide,
     dispose: overlay.dispose,

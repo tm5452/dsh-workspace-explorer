@@ -1,3 +1,4 @@
+import { observeSidebarColumn } from './conversation-layout.js';
 import { isPreviewTab } from './preview-collections.js';
 
 export function installSidebarFade(sidebar, folderKind) {
@@ -29,7 +30,7 @@ export function installSidebarFade(sidebar, folderKind) {
       reset();
       return;
     }
-    const currentPanel = document.querySelector(
+    const currentPanel = panel?.isConnected && panel.dataset?.sidebarRightSession === currentSession ? panel : document.querySelector(
       '[data-sidebar-right-panel][data-sidebar-right-session="' + CSS.escape(currentSession) + '"]',
     );
     if (!currentPanel) return;
@@ -79,14 +80,13 @@ export function installSidebarFade(sidebar, folderKind) {
     if (records.some(({ target }) => !target.closest?.('.dwe-host, .dwe-panel-layer, .dwe-preview-surface, .dwe-parked-hosts, .dwe-parked-preview-surfaces')
         && (!panel?.isConnected || panel.contains(target)))) sync();
   });
-  observer.observe(document.body, {
+  const stopColumn = observeSidebarColumn(observer, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ['hidden', 'aria-hidden', 'aria-selected', 'data-sidebar-right-open'],
-  });
+  }, sync);
   const disposeMounted = sidebar.mounted.subscribe(sync);
-  sync();
   return () => {
-    observer.disconnect();
+    stopColumn();
     disposeMounted();
     reset();
   };

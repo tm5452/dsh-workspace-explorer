@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, visibleFloatRect, dockKitFloatRect, placePreviewFloat } from '../src/client/preview-float-size.js';
+import { previewFloatSize, previewFloatCenter, previewFloatBlurPercent, visibleFloatRect, dockKitFloatRect, placePreviewFloat, resizePreviewFloat } from '../src/client/preview-float-size.js';
 const viewport = { width: 1400, height: 900, top: 44 };
+test('preview edges resize only their axes and the left grip anchors the top right', () => {
+  const start = { x: 320, y: 160, width: 500, height: 300 };
+  const resize = (edge, dx = -50, dy = 60) => resizePreviewFloat(start, viewport, edge, dx, dy);
+  assert.deepEqual(resize('left'), { ...start, x: 270, width: 550 });
+  assert.deepEqual(resize('right'), { ...start, width: 450 });
+  assert.deepEqual(resize('bottom'), { ...start, height: 360 });
+  assert.deepEqual(resize('bottom-left'), { x: 270, y: 160, width: 550, height: 360 });
+  assert.deepEqual(resize('bottom-left', 999, -999), { x: 600, y: 160, width: 220, height: 140 });
+  assert.deepEqual(resize('bottom-left', -999, 999), { x: 0, y: 160, width: 820, height: 696 });
+  assert.equal(resize('right', 999).width, 1080);
+});
 test('a new audio window uses the compact visible size regardless of the area preference', () => {
   for (const percent of [20, 40, 80]) {
     const size = previewFloatSize(viewport, percent, undefined, true);

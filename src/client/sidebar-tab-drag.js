@@ -2,7 +2,7 @@ const tabSelector = '[data-sidebar-right-panel] [data-dockkit-strip-tabs] [data-
 const workspaceTabSelector = tabSelector + '[aria-selected="false"]:has([data-dwe-workspace-fold])';
 const dragThreshold = 4; // Matches DockKit's per-axis drag threshold.
 
-export function installSidebarTabInteractions(mounted, preferences) {
+export function installSidebarTabInteractions(mounted, preferences, closeFolder) {
   const lifetime = new AbortController();
   const options = { capture: true, signal: lifetime.signal };
   let drag;
@@ -161,6 +161,23 @@ export function installSidebarTabInteractions(mounted, preferences) {
   const stopPreferences = preferences.subscribe(() => {
     if (!preferences.get().workspaceTabsAutoCollapse) clearAnchors();
   });
+  window.addEventListener('wheel', event => {
+    const strip = event.target.closest?.('[data-dockkit-strip-tabs]');
+    const state = anchors.get(strip);
+    if (state && !event.ctrlKey) clearAnchor(state, false);
+  }, { ...options, passive: true });
+  if (document.documentElement.dataset.platform === 'darwin') {
+    window.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey) return;
+      const close = event.target.closest?.('[data-dockkit-tab-close]:not(:disabled)');
+      const tab = close?.closest(tabSelector);
+      if (!tab?.querySelector('[data-dwe-tab-title]') ||
+          tab.closest('[data-sidebar-right-session]')?.dataset.sidebarRightSession !== mounted.getSnapshot()) return;
+      if (!closeFolder?.(tab.dataset.dockkitTab)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, options);
+  }
   window.addEventListener('pointerover', enterTab, options);
   window.addEventListener('pointerout', leaveTab, options);
   window.addEventListener('click', selectTab, options);

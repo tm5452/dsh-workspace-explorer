@@ -40,13 +40,17 @@
       color: var(--ink); background: var(--dwe-tool-background);
       height: calc(55 * var(--unit)); width: calc(55 * var(--unit));
       padding: 0; border: none; border-radius: 999px;
-      box-shadow: inset 0 0 0 var(--unit) var(--outline), 0 var(--unit) calc(20 * var(--unit)) rgb(0 0 0 / 8%);
+      --edge: inset 0 0 0 var(--unit) var(--outline);
+      box-shadow: var(--edge);
     }
     #office-view .de-zoom > span {
       font: 500 calc(22 * var(--unit))/1 Inter, system-ui, sans-serif;
       min-width: calc(94.875 * var(--unit)); width: auto; padding-inline: 4px;
     }
-    #office-view .de-zoom > :is(button, span):hover { background: var(--dwe-tool-hover); }
+    #office-view .de-zoom > :is(button, span):hover:not(:disabled) {
+      background: var(--dwe-tool-hover);
+      box-shadow: var(--edge), 0 var(--unit) calc(20 * var(--unit)) rgb(0 0 0 / 8%);
+    }
     #office-view .de-zoom > :is(button, span):active { background: var(--dwe-tool-active); }
     #office-view .de-zoom button svg { display: none; }
     #office-view .de-zoom button::before, #office-view .de-zoom button:last-child::after {
@@ -57,7 +61,8 @@
     #office-view :is(.de-page, .de-page-skeleton) { box-shadow: 0 0 0 1px var(--de-border); }
     #office-view .de-outline-toggle {
       top: calc(var(--dwe-office-outline-top, 10px) + var(--dwe-office-inset, 0px));
-      left: auto; right: 20px; width: 28px; height: 28px;
+      /* Keep the engine's left anchor aligned with the outline panel. */
+      width: 28px; height: 28px;
       border-radius: 8px;
       background: color-mix(in srgb, var(--dwe-tool-state-background, var(--dwe-tool-background)) var(--dwe-preview-tool-fill, 50%), transparent);
       --dwe-preview-tool-fill: 90%;
@@ -72,7 +77,14 @@
     #office-view .de-outline-toggle:is(:hover, :active) {
       --dwe-tool-state-background: var(--dwe-tool-hover);
     }
-    #office-view .de-outline-toggle:hover:not(:disabled) { --dwe-preview-tool-fill: 100%; }
+    #office-view .de-outline-toggle:hover:not(:disabled) {
+      --dwe-preview-tool-fill: 100%; box-shadow: 0 1px 12px rgb(0 0 0 / 10%);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      html:not([data-dwe-motion-off]) #office-view :is(.de-zoom > button, .de-zoom > span, .de-outline-toggle) {
+        transition: box-shadow 160ms ease-out, opacity 120ms ease-out;
+      }
+    }
     #office-view .de-scroll[tabindex="-1"]:focus { outline: none; }
     #office-view .de-xlsx { zoom: var(--dwe-sheet-zoom, 1); }
     /* Keep workbook colors intact. The transparent native tracks otherwise

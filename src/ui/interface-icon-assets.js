@@ -192,6 +192,10 @@ export const interfaceIconAssets = {
     "viewBox": "-5.25 -5.25 52.5 52.5",
     "markup": "<path d=\"M14.7667 38H7C5.34315 38 4 36.6569 4 35V18.8269C4 17.8642 4.46196 16.96 5.242 16.3959L19.242 6.27136C20.2912 5.5126 21.7088 5.5126 22.758 6.27136L36.758 16.3959C37.538 16.96 38 17.8642 38 18.8269V35C38 36.6569 36.6569 38 35 38H27.2333\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke=\"currentColor\"/>\n<rect x=\"13.5\" y=\"25.5\" width=\"15\" height=\"9\" rx=\"2.5\" stroke-width=\"3\" stroke=\"currentColor\"/>"
   },
+  "image-fit": {
+    "viewBox": "-3 -3 30 30",
+    "markup": "<g stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n    <path d=\"M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3\"/>\n    <rect x=\"6\" y=\"8\" width=\"12\" height=\"8\" rx=\"1.5\"/>\n  </g>"
+  },
   "list": {
     "viewBox": "-5.125 -5.125 51.25 51.25",
     "markup": "<line x1=\"7\" y1=\"10\" x2=\"34\" y2=\"10\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"17\" x2=\"34\" y2=\"17\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"24\" x2=\"34\" y2=\"24\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>\n<line x1=\"7\" y1=\"31\" x2=\"34\" y2=\"31\" stroke-width=\"2\" stroke-linecap=\"round\" stroke=\"var(--dwe-icon-ink, #270700)\"/>"
