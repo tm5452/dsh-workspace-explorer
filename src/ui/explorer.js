@@ -4,7 +4,8 @@ import { readPreviewRow, positionPreviewRow, watchPreviewRow, retainPreviewClick
 import { emptySelection, selectOne, selectEntries, pruneSelection, pasteDestination, affectedSearch, openSystemFile } from './file-commands.js';
 import { usePreviewFileMenu } from './preview-file-menu.js';
 import { joinPath, localPath, move, parentOf, pathKey, pathName, renamePath, resourceAddress, samePath, underPath, visit } from './navigation.js';
-import { fileManagerLabel, isMac, localHomeLabel, pathPlaceholder, selectionModifier, trashLabel } from './platform.js';
+import { fileManagerLabel, isLinux, isMac, localHomeLabel, pathPlaceholder, selectionModifier, trashLabel } from './platform.js';
+import { usePreviewSlide } from './preview-slide.js';
 import { attachReader } from './reading-state.js';
 import { isPlaybackFile, movePreview, openNativePreview } from './preview-surface.js';
 import { formatSize } from './file-size.js';
@@ -80,7 +81,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     type: 'button', onClick: () => navigate(root), 'aria-current': crumbs.length === 0 ? 'location' : undefined,
     disabled: workspaceMode && !root,
     onContextMenu: root ? event => showPathMenu(event, root) : undefined,
-    draggable: Boolean(root), onDragStart: root ? event => dragFolder(event, root) : undefined,
+    draggable: Boolean(root) && !isLinux, [isLinux ? 'onPointerDown' : 'onDragStart']: root ? event => dragFolder(event, root) : undefined,
   }, root ? fileIcon('', 'directory') : icon('drive'), baseLabel),
   folded && h('button', { type: 'button', 'aria-label': '展开中间路径', title: crumbs.slice(0, -2).join('\n'),
     onClick: () => { expand(path); requestAnimationFrame(() => ref.current?.querySelector('.dwe-crumb button')?.focus()); } }, '…'),
@@ -89,7 +90,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     h('button', {
       type: 'button', onClick: () => navigate(destination), title: destination,
       onContextMenu: event => showPathMenu(event, destination),
-      draggable: true, onDragStart: event => dragFolder(event, destination),
+      draggable: !isLinux, [isLinux ? 'onPointerDown' : 'onDragStart']: event => dragFolder(event, destination),
       'aria-current': destination === path ? 'location' : undefined,
     }, pathName(destination)))));
 }
@@ -268,11 +269,13 @@ export function Explorer({
 
   const [previewStack, setPreviewStack] = useState(() => saved.state?.previewStack ?? emptyPreviewStack);
   const paneMode = useSyncExternalStore(preferences.subscribe, () => preferences.get().bottomPreviewMode);
-  const [pane, setPane] = useState(() => saved.state?.pane ?? { mode: paneMode, open: paneMode === 'open' });
+  const manualOpen = paneMode === 'closed' && preferences.get().manualPreviewOpen;
+  const [pane, setPane] = useState(() => saved.state?.pane ?? { mode: paneMode, open: manualOpen });
   // A manual hide lasts until the next selection, including a new selection
   // of the same row. Loading a directory must not consume a pending reveal.
   const followedSelection = useRef(null);
   const highlightedRow = useRef(null);
+  const rowWatch = useRef(null);
   const pendingRow = useRef(null);
   const firstClick = useRef(null);
   const splitRatio = useSyncExternalStore(subscribeSplit, getSplitRatio);
@@ -400,23 +403,27 @@ export function Explorer({
   const selectedEntries = react.useMemo(() => rows.filter(entry => selection.keys.has(pathKey(entry.path))),
     [rows, selection]);
   const focusKey = selection.focus ?? selection.anchor;
-  const highlightedFile = paneMode === 'click' && (
+  const highlightedFile = (
     selectedEntries.find(row => row.type === 'file' && pathKey(row.path) === focusKey)
     ?? selectedEntries.findLast(row => row.type === 'file'));
   // Never expand the list between two files. Even a single intermediate
   // layout without the pane clamps scrollTop to the taller list's maximum.
-  const lostSelection = pane.key != null && !selection.keys.has(pane.key) && !highlightedFile;
-  const previewOpen = pane.mode !== paneMode ? paneMode === 'open' : pane.open && !lostSelection;
+  const lostSelection = paneMode === 'click' && pane.key != null && !selection.keys.has(pane.key) && !highlightedFile;
+  const previewOpen = pane.mode !== paneMode ? manualOpen : pane.open && !lostSelection;
   useLayoutEffect(() => {
-    if (pane.mode !== paneMode || lostSelection) setPane({ mode: paneMode, open: paneMode === 'open' });
-  }, [pane.mode, paneMode, lostSelection]);
-  const dockedPreview = previewOpen;
+    if (pane.mode !== paneMode || lostSelection) setPane({ mode: paneMode, open: manualOpen });
+  }, [pane.mode, paneMode, manualOpen, lostSelection]);
+  const previewMount = useRef(null);
+  const activePreview = previewStack.tabs.find(tab => previewInScope(tab, root));
+  const motionEnabled = useSyncExternalStore(preferences.subscribe, () => preferences.get().motionEnabled);
+  const { visible: dockedPreview, blank: emptyPane } = usePreviewSlide(
+    previewOpen, reading, sessionId, motionEnabled, layout, previewMount,
+    !activePreview || !(selection.contextOnly ? selection.keepReader : selection.keys.has(pathKey(activePreview.file.absolute))));
   // Keep a connected mount until the existing reader has been parked.
   // Removing its ancestor first would unload an iframe shared with a pin.
   const heldPreview = previewStack.tabs[0];
-  const keepMounted = previewOpen || Boolean(heldPreview?.surface && !isPlaybackFile(heldPreview.file.name) &&
+  const keepMounted = dockedPreview || Boolean(heldPreview?.surface && !isPlaybackFile(heldPreview.file.name) &&
     previewInScope(heldPreview, root));
-  const previewMount = useRef(null);
   const [previewAnchor, setPreviewAnchor] = useState(null);
   useLayoutEffect(() => {
     if (keepMounted && previewMount.current) movePreview(previewPane, previewMount.current);
@@ -454,7 +461,6 @@ export function Explorer({
     if (localFilter && found?.matches && offset !== pageOffset) setPageAnchor(offset);
     if (found?.matches) setResultSelection(current => pruneSelection(current, found.matches));
   }, [ready, entries, found, path, term, limit, localFilter, offset, pageOffset]);
-  const activePreview = previewStack.tabs.find(tab => previewInScope(tab, root));
   const shortcutStatus = useSyncExternalStore(subscribePreviewShortcuts,
     () => sessionId && activePreview ? previewShortcutStatus(activePreview.file) : undefined);
   const shortcutAdded = shortcutStatus === 'pinned';
@@ -469,7 +475,7 @@ export function Explorer({
   const canPreview = shownPreview && sessionId;
   const inlineSurface = keepMounted && activePreview && !mediaElsewhere
     ? surfaceFor(activePreview) : activePreview?.surface;
-  const inlineVisible = reading && previewOpen;
+  const inlineVisible = reading && dockedPreview;
   const previewLabel = useRef(null);
   useLayoutEffect(() => {
     if (!inlineSurface || !previewAnchor || !inlineVisible) return;
@@ -491,24 +497,25 @@ export function Explorer({
       return removeStackPreviews(stack, item => samePath(item.file.absolute, absolute), root);
     });
   }, [root]);
-  function closePreview() {
-    clearPreviewFile(activePreview.file.absolute);
-  }
   function openPreviewAs(mode) {
     openInlinePreviewAs(activePreview.file, shownRoot, mode, mode === 'minimized' ? previewLabel.current : undefined);
   }
   const mediaPreview = shownPreview && (audioType(shownPreview.name) || thumbnailType(shownPreview.name)?.startsWith('video/'));
   const canWriteHere = Boolean(path && !term && !working && ready?.entries);
   const selectedFileKey = shownPreview && pathKey(shownPreview.absolute);
-  const selectedFile = selectedFileKey && selection.keys.has(selectedFileKey);
   const previewToggle = () => {
     if (!previewOpen && highlightedFile) pendingRow.current = readPreviewRow(scroll.current, highlightedRow.current);
-    if (!previewOpen && activePreview && !activePreview.surface) {
+    const targetKey = highlightedFile && pathKey(highlightedFile.path);
+    if (!previewOpen && highlightedFile && (targetKey !== selectedFileKey || selection.contextOnly)) {
+      openPreview(highlightedFile.path, highlightedFile.name, highlightedFile.size);
+      if (selection.contextOnly) setSelection(selectOne(highlightedFile.path));
+    } else if (!previewOpen && highlightedFile && activePreview && !activePreview.surface) {
       const { absolute, name, size, line } = activePreview.file;
       openPreview(absolute, name, size, line);
     }
+    if (paneMode === 'closed') preferences.update({ manualPreviewOpen: !previewOpen });
     setPane({ mode: paneMode, open: !previewOpen,
-      key: paneMode === 'click' && !previewOpen ? selectedFileKey : undefined });
+      key: paneMode === 'click' && !previewOpen ? targetKey : undefined });
   };
   const composerItems = entries => entries.map(entry => ({
     name: entry.name, path: entry.path ?? joinPath(path, entry.name), folder: entry.type !== 'file', size: entry.size,
@@ -577,7 +584,7 @@ export function Explorer({
     setSearchOpen(false);
     setResultSelection(emptySelection);
     setSearchResult(null);
-    if (term) setPane({ mode: paneMode, open: paneMode === 'open' });
+    if (term && paneMode === 'click') setPane({ mode: paneMode, open: false });
   }, [term, paneMode]);
   // Dismiss the empty bar on actions, never on blur or wheel. A query
   // (including pending or empty results) keeps the original search workflow.
@@ -635,7 +642,7 @@ export function Explorer({
     setMenu(null);
     setReturnPoint(null);
     exitSearch(false);
-    setPane({ mode: paneMode, open: paneMode === 'open' });
+    if (paneMode === 'click') setPane({ mode: paneMode, open: false });
   }, [closeEditor, exitSearch, paneMode]);
 
   const navigate = useCallback(destination => {
@@ -838,21 +845,46 @@ export function Explorer({
     const point = firstClick.current;
     pendingRow.current = firstClick.current = null;
     if (!before || before.row !== highlightedRow.current) return;
-    positionPreviewRow(scroll.current, before.row, before);
-    if (point?.row === before.row && !before.row.contains(document.elementFromPoint(point.x, point.y))) {
+    // The observer already has the original fraction. Applying it here as
+    // well would count an instant resize twice when motion is disabled.
+    if (rowWatch.current?.row !== before.row) positionPreviewRow(scroll.current, before.row, before);
+    if (point?.row === before.row && (layout.current?.hasAttribute('data-dwe-preview-slide') ||
+        readPreviewRow(scroll.current, before.row)?.height !== before.height ||
+        !before.row.contains(document.elementFromPoint(point.x, point.y)))) {
       return retainPreviewClick(point, () => activate(highlightedFile, before.row, true));
     }
   }, [previewOpen, selection, reading]);
 
+  // Keep the observer attached through both directions, including the last
+  // expansion frame after the selection ref has disappeared.
+  function stopRowWatch() {
+    rowWatch.current?.stop();
+    rowWatch.current = null;
+  }
+  useLayoutEffect(() => stopRowWatch, []);
   useLayoutEffect(() => {
-    if (reading && previewOpen && highlightedRow.current) {
-      return watchPreviewRow(scroll.current, highlightedRow.current);
+    const list = scroll.current;
+    const row = highlightedRow.current;
+    const current = rowWatch.current;
+    if (!reading || !list) return stopRowWatch();
+    if (row) {
+      if (current?.row === row && current.list === list) return;
+      stopRowWatch();
+      rowWatch.current = { row, list, stop: watchPreviewRow(list, row) };
+      return;
     }
-  }, [reading, previewOpen, highlightedFile, grid]);
+    if (!current) return;
+    if (!list.contains(current.row) || previewOpen) return stopRowWatch();
+    if (dockedPreview) return;
+    // Without animation the DOM has already grown at this point. Let the
+    // existing observer see that resize before discarding its old fraction.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(stopRowWatch); });
+    return () => cancelAnimationFrame(frame);
+  }, [reading, highlightedFile, grid, dockedPreview, previewOpen]);
 
   useLayoutEffect(function followHighlightedFile() {
     if (paneMode !== 'click') { followedSelection.current = null; return; }
-    if (followedSelection.current === selection) return;
+    if (selection.contextOnly || followedSelection.current === selection) return;
     if (!selectedEntries.length && selection.keys.size) return;
     followedSelection.current = selection;
     const target = highlightedFile;
@@ -891,18 +923,24 @@ export function Explorer({
 
   const resumeFile = useCallback((absolute, name, size, line, surface) => {
     openPreview(absolute, name, size, line, surface, paneMode === 'closed' && !previewOpen);
-    if (paneMode !== 'closed') setPane({ mode: paneMode, open: true,
-      key: paneMode === 'click' ? pathKey(absolute) : undefined });
+    if (paneMode === 'click') setPane({ mode: paneMode, open: true, key: pathKey(absolute) });
   }, [openPreview, paneMode, previewOpen]);
   const revealFile = useCallback((absolute, name, size, line, surface) => {
     locateFile(absolute, name);
     resumeFile(absolute, name, size, line, surface);
   }, [locateFile, resumeFile]);
 
-  useLayoutEffect(() => bindFileActions({ setActionNotice, setActionError, refresh, invalidate, rename, locate: locateFile, reveal: revealFile, resume: resumeFile, historyStep, goUp, clearPreviewFile }),
-    [bindFileActions, refresh, invalidate, rename, locateFile, revealFile, resumeFile, historyStep, goUp, clearPreviewFile]);
+  const selectReturned = useCallback(absolute => {
+    // Reuse the existing selection if it already includes the returning file.
+    if (!rows.some(row => samePath(row.path, absolute))) return false;
+    setSelection(current => current.keys.has(pathKey(absolute)) ? current : selectOne(absolute));
+    return true;
+  }, [rows, setSelection]);
 
-  // Opening the bottom preview can shrink a search page, even on a right-click.
+  useLayoutEffect(() => bindFileActions({ selectReturned, setActionNotice, setActionError, refresh, invalidate, rename, locate: locateFile, reveal: revealFile, resume: resumeFile, historyStep, goUp, clearPreviewFile }),
+    [bindFileActions, selectReturned, refresh, invalidate, rename, locateFile, revealFile, resumeFile, historyStep, goUp, clearPreviewFile]);
+
+  // Keep the selected search result on the current page during a resize.
   function anchorSearchEntry(entry) {
     const index = (localFilter ? rows : searchReady?.matches)?.findIndex(row => row.path === entry.path);
     if (index >= 0) setPageAnchor(offset + index);
@@ -965,7 +1003,8 @@ export function Explorer({
     const keepSelection = entry && selection.keys.has(pathKey(absolute));
     if (entry && !keepSelection) {
       if (term) anchorSearchEntry(entry);
-      setSelection(selectOne(absolute));
+      const keepReader = previewOpen && (selection.contextOnly ? selection.keepReader : selection.keys.has(selectedFileKey));
+      setSelection({ ...selectOne(absolute), contextOnly: true, keepReader });
     }
     const allowCreateFolder = !entry && path && !term && !event.target.closest?.('.dwe-head');
     setMenu({ entry, absolute, allowCreateFolder, entries: keepSelection ? selectedEntries : entry ? [entry] : [], x: event.clientX, y: event.clientY,
@@ -1200,7 +1239,7 @@ export function Explorer({
     else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowright') historyStep(1);
     else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowup') goUp();
     else if (key === 'escape' && searchOpen) exitSearch();
-    else if (!scroll.current?.contains(event.target) || event.altKey) return;
+    else if ((!scroll.current?.contains(event.target) && !(isLinux && mod && key === 'v' && !event.shiftKey)) || event.altKey) return;
     else if (term && (key === 'pageup' || key === 'pagedown')) {
       scroll.current.focus();
       turnPage(key === 'pageup' ? -1 : 1);
@@ -1278,6 +1317,15 @@ export function Explorer({
     return [
       { label: '查找和位置', items: [
         { id: 'search', label: searchOpen ? '关闭搜索' : '搜索或筛选', icon: icon('search') },
+        { id: 'view', label: '视图调整', icon: icon(grid ? 'grid' : 'list'),
+          submenu: { label: recursive ? '本页排序与视图' : '排序与视图', items: [
+            choice('name', '按名称排序', !sortByModified, !sortKey),
+            choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
+            choice('asc', '升序', !reversed, !sortKey, null, true),
+            choice('desc', '降序', reversed, !sortKey),
+            choice('list', '列表', !grid, !!term, 'list', true),
+            choice('grid', '大图标', grid, !!term, 'grid'),
+          ] } },
         { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
         { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
         ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
@@ -1289,14 +1337,6 @@ export function Explorer({
         ...(!term ? [{ id: 'paste', label: pasteLabel, icon: icon('paste'), disabled: !canWriteHere }] : []),
         { id: 'rename', icon: icon('edit'), label: '重命名', disabled: !modifySelected || selectedEntries.length !== 1 },
         { id: 'delete', icon: icon('delete'), label: '删除', disabled: !modifySelected },
-      ] },
-      { label: recursive ? '本页排序与视图' : '排序与视图', column: true, items: [
-        choice('name', '按名称排序', !sortByModified, !sortKey),
-        choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
-        choice('asc', '升序', !reversed, !sortKey, null, true),
-        choice('desc', '降序', reversed, !sortKey),
-        choice('list', '列表', !grid, !!term, 'list', true),
-        choice('grid', '大图标', grid, !!term, 'grid'),
       ] },
     ];
   }
@@ -1329,7 +1369,9 @@ export function Explorer({
     className: 'dwe', onKeyDown: keyboard, ref: layout, 'data-preview-open': dockedPreview || undefined,
     'data-workspace-mode': workspaceMode || undefined, 'data-search-open': searchOpen || undefined,
     'data-dwe-auto-row': highlightedFile ? (grid ? 'grid' : 'list') : undefined,
-    style: { '--dwe-upper': splitRatio + 'fr', '--dwe-lower': (1 - splitRatio) + 'fr' },
+    // When one track hits its minimum, the other must still have at least
+    // 1fr or CSS Grid will leave part of the remaining height unused.
+    style: { '--dwe-upper': splitRatio * 100 + 'fr', '--dwe-lower': (1 - splitRatio) * 100 + 'fr' },
   },
     h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表', onAuxClickCapture: sideButtonHistory },
       h('div', { className: 'dwe-address-bar' },
@@ -1454,8 +1496,9 @@ export function Explorer({
                   type: 'button', className: term ? 'dwe-row dwe-search-hit' : grid ? 'dwe-row dwe-tile' : 'dwe-columns dwe-row',
                   ref: entry === highlightedFile ? highlightedRow : undefined,
                   title: term ? entry.path : entry.name, 'aria-pressed': selection.keys.has(pathKey(entry.path)),
-                  disabled: entry.type === 'other', draggable: entry.type !== 'other' && Boolean(sessionId),
-                  onDragStart: event => {
+                  disabled: entry.type === 'other', draggable: !isLinux && entry.type !== 'other' && Boolean(sessionId),
+                  [isLinux ? 'onPointerDown' : 'onDragStart']: event => {
+                    if (!sessionId || entry.type === 'other') return;
                     const tab = entry.type === 'file' ? { preview: { absolute: entry.path, name: entry.name, size: entry.size } }
                       : { folder: entry.path };
                     startDrag(event, composerItems(dragEntries(entry)), tab);
@@ -1492,11 +1535,11 @@ export function Explorer({
           h(IconButton, { name: 'forward', toolId: 'page-next', label: '下一页', onClick: () => turnPage(1), disabled: !found?.hasMore })),
         h(ExtensionButtons, { preferences, area: extensionAreas.fileFooter, context: folderContext, onError: setActionError }),
         tool('preview', previewOpen ? '隐藏预览窗格' : '显示预览窗格', previewToggle,
-          paneMode === 'click' && !previewOpen && !selectedFile, previewOpen))),
+          paneMode === 'click' && !previewOpen && !highlightedFile, previewOpen))),
     dockedPreview && h(PreviewDivider, { root: layout, ratio: splitRatio, setRatio: setSplitRatio }),
-    keepMounted && h('div', { className: 'dwe-preview-mount', hidden: !previewOpen, ref: previewMount }),
+    keepMounted && h('div', { className: 'dwe-preview-mount', hidden: !dockedPreview, ref: previewMount }),
     keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
-      h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
+      !emptyPane && h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
         'data-dwe-media-header': Boolean(mediaPreview) || undefined },
         headerBackdrop(),
         activePreview && h('div', { className: 'dwe-inline-file' },
@@ -1514,18 +1557,19 @@ export function Explorer({
             }, icon(shortcutAdded ? 'preview-shortcut-added' : pinGlyph, 16)))),
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
           h(PreviewWindowButtons, {
-            closeLabel: '关闭当前预览',
-            locateNew: () => openFileTab(shownPreview), openSystem: () => openWithSystem(shownPreview.absolute),
+            key: shownPreview.absolute, menuPlacement: 'left',
+            fileActions: () => previewMenu.actions({ ...activePreview, root: shownRoot }),
+            locateNew: () => openFileTab(shownPreview),
             dockFile: () => openPreviewAs('sidebar'), openFloat: () => openPreviewAs('window'),
-            maximize: () => openPreviewAs('maximized'), close: closePreview,
+            maximize: () => openPreviewAs('maximized'),
           }))),
       h('div', { className: 'dwe-preview-body' },
-        h('div', { ref: setPreviewAnchor, className: 'dwe-preview-anchor' }),
-        shownPreview && h('p', { className: 'dwe-preview-hint dwe-reader-elsewhere' },
+        h('div', { ref: setPreviewAnchor, className: 'dwe-preview-anchor', hidden: emptyPane }),
+        !emptyPane && h('p', { className: 'dwe-preview-hint dwe-reader-elsewhere' },
           mediaElsewhere ? '文件已打开' : '已在独立预览中打开'),
         previewMenu.render,
-        canPreview && !mediaElsewhere && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' }),
-        !shownPreview && h('div', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '单击文件预览'))), previewPane),
+        !emptyPane && canPreview && !mediaElsewhere && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' }),
+        emptyPane && h('div', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '点击预览文件'))), previewPane),
     sessionId && visibleMenu && h(FileMenu, {
       key: visibleMenu.source === 'more' ? 'toolbar' : 'context',
       menu: visibleMenu, close: closeMenu, invoke: runMenuAction,

@@ -8,7 +8,7 @@ export function readPreviewRow(list, row) {
   const height = list.clientHeight - inset;
   const bounds = row.getBoundingClientRect();
   if (height <= 0 || !bounds.height) return;
-  return { row, height, half: bounds.height / 2, center: bounds.top + bounds.height / 2 - top - inset };
+  return { row, height, scrollTop: list.scrollTop, half: bounds.height / 2, center: bounds.top + bounds.height / 2 - top - inset };
 }
 
 export function positionPreviewRow(list, row, before) {
@@ -27,17 +27,27 @@ function alignRow(list, now, before) {
   if (Math.abs(delta) >= 0.5) list.scrollTop += delta;
 }
 
-// Do not follow ordinary scrolling. If the divider shrinks the viewport,
-// only follow a row that was still visible at the previous height.
-export function watchPreviewRow(list, row) {
-  let previous = readPreviewRow(list, row)?.height;
+// Keep a fixed fraction across interrupted transitions instead of accumulating
+// pixel rounding. Manual scrolling establishes a new anchor, or opts out.
+export function watchPreviewRow(list, row, initial) {
+  let previous = initial ?? readPreviewRow(list, row);
+  let scrollTop = previous?.scrollTop ?? list.scrollTop;
   const observer = new ResizeObserver(() => {
     const now = readPreviewRow(list, row);
     if (!now) return;
-    if (now.height < previous && now.center >= 0 && now.center <= previous) {
-      alignRow(list, now, { center: now.center, height: previous });
+    if (!previous || previous.height === now.height) {
+      previous = now;
+    } else {
+      const delta = list.scrollTop - scrollTop;
+      const clamped = delta < 0 && now.height > previous.height &&
+        list.scrollTop >= list.scrollHeight - list.clientHeight - 1;
+      if (Math.abs(delta) > 1 && !clamped) previous.center = now.center;
+      if (previous.center >= 0 && previous.center <= previous.height) {
+        alignRow(list, now, previous);
+        previous = { height: now.height, center: previous.center / previous.height * now.height };
+      } else previous = now;
     }
-    previous = now.height;
+    scrollTop = list.scrollTop;
   });
   observer.observe(list);
   return () => observer.disconnect();
@@ -64,6 +74,7 @@ export function retainPreviewClick(point, activate) {
   }
   spot.addEventListener('pointerleave', clear, options);
   for (const type of ['wheel', 'keydown', 'blur', 'resize']) window.addEventListener(type, clear, options);
+  spot.addEventListener('pointerdown', event => { if (event.button !== 0) clear(); }, options);
   spot.addEventListener('mousedown', event => event.preventDefault(), options);
   spot.addEventListener('click', event => {
     clear();

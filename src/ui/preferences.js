@@ -1,5 +1,5 @@
 import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
-  quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
+  quickFloatMinimizeActions, sidebarPixelRange, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
 import { localHomeLabel } from './platform.js';
 import { icon } from './interface-icon.js';
@@ -22,11 +22,17 @@ function PreferenceRow({ label, illustration, description, value, options, range
   const id = useId();
   const displayValue = range && value + (range.unit ?? '%');
   const control = { id, 'aria-describedby': description ? id + '-description' : undefined };
+  const slider = range && h('input', { ...control, type: 'range', min: range.min, max: range.max,
+    step: range.step ?? 1, value, 'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) });
   return h('div', { className: 'dwe-preference-row' },
     h(PreferenceLabel, { id, label, illustration, description }),
     range ? h('div', { className: 'dwe-preference-range' },
-      h('input', { ...control, type: 'range', min: range.min, max: range.max, step: 1, value,
-        'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) }),
+      range.major ? h('div', { className: 'dwe-width-scale' }, slider,
+        h('div', { className: 'dwe-width-ticks', 'aria-hidden': true },
+          Array.from({ length: (range.max - range.min) / range.step + 1 }, (_, index) => {
+            const px = range.min + index * range.step;
+            return h('span', { key: px }, px % range.major === 0 && h('b', null, px));
+          }))) : slider,
       h('output', { htmlFor: id }, displayValue))
       : options ? h('div', { className: 'dwe-preference-select' },
       h('select', { ...control, value, onChange: event => change(event.target.value) },
@@ -43,12 +49,18 @@ function PreferenceRow({ label, illustration, description, value, options, range
 export function ExplorerPreferences({ preferences }) {
   const state = useSyncExternalStore(preferences.subscribe, preferences.get);
   const [widthFeedback, setWidthFeedback] = react.useState('');
+  const fixed = state.sidebarWidthMode === 'fixed';
+  const widthValue = fixed ? state.initialSidebarPixels + ' px' : state.initialSidebarPercent + '%';
+  function widthSetting(name, label, options, detail) {
+    return h(PreferenceRow, { key: name, label, options, value: state[name], ...detail,
+      change: next => { setWidthFeedback(''); preferences.update({ [name]: next }); } });
+  }
   const toolbarHeading = useId();
   const navigationHeading = useId();
   const presetGroup = useId();
   const currentPreset = matchingFileOpenPreset(state);
   const { tabScope, gesturesEnabled, gestures, bottomPreviewMode, workspaceTabsAutoCollapse,
-    favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
+    favoritesDisplay, workspaceButtonDisplay, conversationFileView, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
   });
@@ -67,9 +79,8 @@ export function ExplorerPreferences({ preferences }) {
           setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions),
           setting('bottomPreviewMode', '底部预览窗格设置', bottomPreviewMode, bottomPreviewModes,
             { description: {
-              open: '新建标签或切换目录时自动展开底部预览。',
-              closed: '点击右下角按钮可临时展开，切换目录、前进、后退或新建标签时收起。',
-              click: '选中或定位文件时展开预览，没有文件选中时收起。',
+              closed: '用文件浏览右下角按钮开关预览，切换目录时保留开关状态。',
+              click: '选中文件时展开，取消选择时收起。右键只选中，不打开预览。',
             }[bottomPreviewMode] }))),
       h('div', { className: 'dwe-preference-motion' },
         h(PreferenceRow, {
@@ -79,11 +90,15 @@ export function ExplorerPreferences({ preferences }) {
     h('fieldset', null,
       h('legend', null, '通用布局'),
       h('div', { className: 'dwe-preference-rows' },
-        setting('initialSidebarPercent', '初始侧栏占窗口宽度', initialSidebarPercent, undefined,
-          { range: { min: 15, max: 80 }, description: '首次使用时生效。已调整过的侧栏宽度会随布局保存。' }),
+        widthSetting('sidebarWidthMode', '右侧栏宽度', { ratio: '按比例', fixed: '按固定宽度' }),
+        fixed ? widthSetting('initialSidebarPixels', '默认宽度', undefined, {
+          range: { ...sidebarPixelRange, unit: ' px', major: 300 },
+          description: '窗口大小改变时保持宽度。手动拖动侧栏后，当前布局会记住实际像素值。点击下方按钮可恢复默认宽度。',
+        }) : widthSetting('initialSidebarPercent', '右侧栏默认占窗口宽度', undefined,
+          { range: { min: 15, max: 80 }, description: '窗口调整结束后按比例恢复。手动拖宽或拖窄后，当前布局会记住新比例。点击下方按钮可恢复默认比例。' }),
         h('div', { className: 'dwe-apply-width' },
           h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
-            ? '已应用 ' + initialSidebarPercent + '%' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
+            ? '已应用 ' + widthValue : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
           h('span', { role: 'status' }, widthFeedback)),
         setting('fileGutter', '文件浏览两侧安全区', state.fileGutter, undefined,
           { range: { ...fileGutterRange, unit: ' px' },

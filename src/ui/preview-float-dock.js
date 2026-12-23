@@ -27,7 +27,7 @@ function openSidebar(sessionId) {
 }
 
 export function PreviewWindowButtons({
-  closeLabel = '关闭侧栏预览', minimize, dockFile, openFloat, returnInline, maximize, close, raise, locateNew, openSystem,
+  floating = false, fileActions, menuPlacement, closeLabel = '关闭侧栏预览', minimize, dockFile, openFloat, returnInline, maximize, close, raise, locateNew, openSystem,
 }) {
   const closeGlyph = 'dsw-icon-close-outline-regular';
   const modes = [
@@ -36,18 +36,26 @@ export function PreviewWindowButtons({
     [previewActions.fullscreen, maximize],
   ].map(([[label, glyph], run]) => [glyph, label, run]);
   const [menu, setMenu] = useState(null);
-  const secondary = modes.filter(action => action[2]);
+  const secondary = floating || close ? [
+    ['preview-open-window', previewActions.float[0], !floating && openFloat],
+    ['preview-open-sidebar', previewActions.sidebar[0], dockFile],
+    ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false))],
+  ].filter(action => action[2]) : modes.filter(action => action[2]);
   if (returnInline || locateNew) secondary.push(['file-folder', '在新标签中定位', locateNew ?? (() => returnInline(true))]);
   if (openSystem) secondary.push(['external', '用默认应用打开', openSystem]);
   const showMore = event => {
     if (menu) { closeMenu(true); return; }
     const trigger = event.currentTarget;
-    setMenu({ source: 'preview', trigger, focus: trigger });
+    setMenu({ source: 'preview', trigger, focus: trigger, placement: menuPlacement });
   };
-  const actions = [
-    ['float-minimize', '最小化', minimize],
-    ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false)), 'preview-return'],
-    ['more', '更多预览操作', secondary.length && showMore],
+  const minimizeButton = ['float-minimize', '最小化', minimize];
+  const moreButton = ['more', '更多预览操作', secondary.length && showMore];
+  const actions = floating ? [
+    moreButton, minimizeButton,
+    openFloat ? ['preview-open-window', '退出全屏', () => openFloat()] : ['float-maximize', '最大化预览', maximize],
+  ] : [
+    moreButton, minimizeButton,
+    ['float-maximize', '最大化预览', close && maximize],
     ['close', closeLabel, close],
   ];
   const contextMenu = event => {
@@ -75,10 +83,17 @@ export function PreviewWindowButtons({
     if (restore === true) menu?.focus?.focus({ preventScroll: true });
     setMenu(null);
   }, [menu]);
+  const extra = menu && fileActions?.();
   return h(react.Fragment, null, ...controls, menu && h(FileMenu, {
     menu, close: closeMenu, label: '更多预览操作',
-    groups: [{ label: '打开方式', items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) }],
-    invoke: id => { closeMenu(true); secondary.find(action => action[0] === id)?.[2]?.(); },
+    groups: [{ label: '打开方式', items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) },
+      ...(extra?.groups ?? [])],
+    invoke: id => {
+      closeMenu(true);
+      const action = secondary.find(action => action[0] === id);
+      if (action) action[2]();
+      else extra?.invoke(id);
+    },
   }));
 }
 
@@ -88,6 +103,7 @@ export function PreviewFloatControls({ dock, entry, dockFile, openFloat, returnI
   const maximized = Boolean(entry.window?.maximized);
   const hasFile = entry.stack.tabs.length > 0;
   return reactDom.createPortal(h(PreviewWindowButtons, {
+    floating: true,
     minimize: hasFile ? () => dock.minimize(entry) : undefined,
     dockFile: hasFile && dockFile,
     openFloat: maximized && (hasFile ? openFloat : () => dock.maximize(entry, false)),

@@ -74,15 +74,22 @@ function PreviewCover({ file, root, label, start }) {
 
 function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
   const scroll = useRef(null);
-  useMediaViewport(scroll);
-  return h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
-    h('img', {
-      className: 'dwe-image', src: url, alt: name, draggable: false, 'data-dwe-zoom-surface': '',
-      onLoad: ({ currentTarget: image }) => {
-        onMediaSize?.(image.naturalWidth, image.naturalHeight);
-        onReady?.();
-      }, onError,
-    }));
+  const { modified, reset } = useMediaViewport(scroll);
+  return h(react.Fragment, null,
+    h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
+      h('img', {
+        className: 'dwe-image', src: url, alt: name, decoding: 'async', fetchPriority: 'high', draggable: false, 'data-dwe-zoom-surface': '',
+        onLoad: async ({ currentTarget: image }) => {
+          onMediaSize?.(image.naturalWidth, image.naturalHeight);
+          if (image.decode) await image.decode().catch(() => {});
+          if (image.parentNode === scroll.current && scroll.current && image.getAttribute('src') === url) onReady?.();
+        }, onError,
+      })),
+    h('div', { className: 'dwe-zoom-controls' },
+      h('button', {
+        type: 'button', className: 'dwe-image-fit', title: '贴合窗口', 'aria-label': '贴合窗口',
+        disabled: !modified, onClick: reset,
+      }, icon('image-fit', 18))));
 }
 
 export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,

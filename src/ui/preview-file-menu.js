@@ -49,8 +49,8 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
     } catch (error) { setError(error?.message || String(error)); }
   }
 
-  return { show, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
-    menu && h(FileMenu, { menu, close, invoke, groups: [
+  function actions(item) {
+    return { invoke: id => invoke(id, item), groups: [
       { label: '对话框操作', items: [
         { id: 'composer-path', label: '引用到会话', icon: icon('path') },
         { id: 'composer-attach', label: '添加为附件', icon: icon('copy') },
@@ -62,7 +62,11 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
         { id: 'path', label: '复制路径', icon: icon('path') },
         { id: 'rename', label: '重命名', icon: icon('edit') },
       ] },
-    ] }),
+    ] };
+  }
+
+  return { show, actions, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
+    menu && h(FileMenu, { menu, close, ...actions(menu.item) }),
     renaming && h(RenameDialog, {
       entry: { ...renaming.file, type: 'file' }, close: () => setRenaming(undefined),
       async rename(name) {

@@ -257,6 +257,21 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     observedStrip = undefined;
   }
 
+  // The fullscreen padding is hit through panel::before. Ignore all dock,
+  // shortcut and float descendants, including clicks that bubble from buttons.
+  function collapseFromRail(event) {
+    if (event.button !== 0 || event.defaultPrevented || event.target !== event.currentTarget ||
+        !fullscreenPanel || fullscreenPanel.dataset.sidebarRightPanel !== 'fullscreen' ||
+        !sidebarIsVisible()) return;
+    if (event.currentTarget === fullscreenPanel) {
+      const left = fullscreenPanel.getBoundingClientRect().left;
+      const width = length(window.getComputedStyle(fullscreenPanel), 'paddingLeft');
+      if (event.clientX < left || event.clientX >= left + width) return;
+    }
+    sidebar.toggleExpanded();
+  }
+  group.addEventListener('click', collapseFromRail);
+
   function sync() {
     frame = 0;
     const session = sidebar.mounted.getSnapshot();
@@ -282,6 +297,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       }
       railReturnAnimation?.cancel();
       railReturnAnimation = undefined;
+      fullscreenPanel?.removeEventListener('click', collapseFromRail);
+      railPanel?.addEventListener('click', collapseFromRail);
       if (fullscreenPanel) resize.unobserve(fullscreenPanel);
       if (railPanel) resize.observe(railPanel);
       fullscreenPanel = railPanel;
@@ -419,6 +436,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     paneControls.sync();
     updateRailSplit(false, undefined, false);
     clear();
+    fullscreenPanel?.removeEventListener('click', collapseFromRail);
+    group.removeEventListener('click', collapseFromRail);
     group.remove();
     document.body.style.removeProperty('--dwe-conversation-backdrop-color');
     if (sidebar.canSplitPane === canSplitPane) sidebar.canSplitPane = nativeCanSplit;

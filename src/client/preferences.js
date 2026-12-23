@@ -10,6 +10,7 @@ export const tabScopes = {
   session: '按会话切换',
 };
 
+export const sidebarPixelRange = { min: 300, max: 1500, step: 50, defaultValue: 500 };
 export const fileGutterRange = { min: 0, max: 48, defaultValue: 24 };
 
 export const buttonDisplays = {
@@ -35,7 +36,7 @@ export const fileDoubleClickActions = {
 };
 
 export const bottomPreviewModes = {
-  open: '保持打开', closed: '保持关闭', click: '点击文件时打开',
+  click: '自动展开', closed: '手动开关',
 };
 
 const defaultFileOpenSettings = {
@@ -56,17 +57,17 @@ export const fileOpenPresets = [
   {
     label: '会话旁阅读',
     description: '点会话文件或双击列表文件，都在右侧栏阅读。',
-    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'open' },
+    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'closed', manualPreviewOpen: true },
   },
   {
     label: '全屏阅读',
     description: '点会话文件或双击列表文件，都直接最大化预览。',
-    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', bottomPreviewMode: 'open' },
+    settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', bottomPreviewMode: 'closed', manualPreviewOpen: true },
   },
 ];
 
 export function matchingFileOpenPreset(state) {
-  return fileOpenPresets.find(({ settings }) => Object.entries(settings).every(([key, value]) => state[key] === value));
+  return fileOpenPresets.find(({ settings }) => Object.entries(settings).every(([key, value]) => key === 'manualPreviewOpen' || state[key] === value));
 }
 
 export const quickFloatMinimizeActions = {
@@ -95,6 +96,8 @@ const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none'
 function normalize(value) {
   const previewFloatPercent = Number(value?.previewFloatPercent);
   const fileGutter = value?.fileGutter;
+  const pixels = Number(value?.initialSidebarPixels);
+  const { min, max, step, defaultValue } = sidebarPixelRange;
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
     conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : defaultFileOpenSettings.conversationFileView,
@@ -104,11 +107,14 @@ function normalize(value) {
       ? value.fileDoubleClick : defaultFileOpenSettings.fileDoubleClick,
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
     motionEnabled: value?.motionEnabled !== false,
+    sidebarWidthMode: value?.sidebarWidthMode === 'fixed' ? 'fixed' : 'ratio',
+    initialSidebarPixels: pixels >= min && pixels <= max && (pixels - min) % step === 0 ? pixels : defaultValue,
     initialSidebarPercent: Number.isInteger(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 30,
     fileGutter: Number.isInteger(fileGutter) && fileGutter >= fileGutterRange.min && fileGutter <= fileGutterRange.max
       ? fileGutter : fileGutterRange.defaultValue,
-    bottomPreviewMode: Object.hasOwn(bottomPreviewModes, value?.bottomPreviewMode) ? value.bottomPreviewMode : defaultFileOpenSettings.bottomPreviewMode,
+    bottomPreviewMode: ['closed', 'open'].includes(value?.bottomPreviewMode) ? 'closed' : defaultFileOpenSettings.bottomPreviewMode,
+    manualPreviewOpen: value?.bottomPreviewMode === 'open' || value?.manualPreviewOpen === true,
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
     favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
     workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',

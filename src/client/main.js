@@ -181,6 +181,7 @@ function apply(ctx) {
     const tabKind = OWN_KIND;
 
     function getInput(sessionId) {
+      if (!sessionId || sessionId !== sidebar.mounted.getSnapshot()) return;
       const session = scope.get('sessions').scope(sessionId);
       return session && scope.get('conversation').input.for(session);
     }
@@ -223,7 +224,7 @@ function apply(ctx) {
     }
 
     function viewPreviewOpen(view) {
-      return view?.saved.state?.previewOpen ?? view?.initialPreviewOpen ?? (preferences.get().bottomPreviewMode === 'open');
+      return view?.saved.state?.previewOpen ?? view?.initialPreviewOpen ?? (preferences.get().bottomPreviewMode === 'closed' && preferences.get().manualPreviewOpen);
     }
 
     function createView(initialPath, initialWorkspaceRoot = null, savedAddress) {
@@ -232,7 +233,7 @@ function apply(ctx) {
       const address = savedAddress ?? (initialPath === null ? computerPrefix : instancePrefix) + crypto.randomUUID();
       const previewPane = document.createElement('div');
       previewPane.className = 'dwe-preview-pane-host';
-      const initialPreviewOpen = preferences.get().bottomPreviewMode === 'open';
+      const initialPreviewOpen = preferences.get().bottomPreviewMode === 'closed' && preferences.get().manualPreviewOpen;
       const view = { host, address, path: initialPath ?? null, initialPath, initialPreviewOpen,
         initialWorkspaceRoot, workspaceRoot: initialWorkspaceRoot, saved: {},
         previewPane, save: scheduleLayoutSave };
@@ -1383,8 +1384,9 @@ function apply(ctx) {
         if (!sidebar.isExpanded() && !view.target?.isFloating) sidebar.toggleExpanded();
       } else view = openFolderTab(parentOf(file.absolute), dockedPane(paneId));
       if (!view) return;
+      const inPlace = view === source?.[1] && view.fileActions?.selectReturned(file.absolute);
       const inlineItem = view.inlinePreview?.item;
-      if (viewPreviewOpen(view) && samePath(inlineItem?.file.absolute, file.absolute)
+      if (inPlace && viewPreviewOpen(view) && samePath(inlineItem?.file.absolute, file.absolute)
           && inlineItem.surface === item.surface) {
         previews.close(entry, item.id);
         return;
@@ -1392,7 +1394,7 @@ function apply(ctx) {
       // Retain the standalone render until the receiving explorer has attached the same surface.
       entry.returningTo = view;
       // Returning to the original tab must not navigate it, exit search, or scroll to the file.
-      if (view === source?.[1] && view.fileActions) view.fileActions.resume(file.absolute, file.name, file.size, file.line, item.surface);
+      if (inPlace) view.fileActions.resume(file.absolute, file.name, file.size, file.line, item.surface);
       else revealFile(view, file, file.line, item.surface);
       if (!item.surface) previews.close(entry, item.id);
     }

@@ -52,3 +52,17 @@ test('saved file behavior stays unchanged until the user selects the updated pre
   assert.equal(preferences.get().fileDoubleClick, 'native');
   assert.equal(preferences.get().bottomPreviewMode, 'click');
 });
+
+test('legacy sidebar ratios coexist with bounded fixed width settings', t => {
+  const prefs = openPreferences(t, { initialSidebarPercent: 43 });
+  assert.equal(prefs.get().sidebarWidthMode, 'ratio');
+  assert.equal(prefs.get().initialSidebarPixels, 500);
+  for (const px of [300, 350, 950, 1500, 0, 299, 349, 1550]) {
+    prefs.update({ sidebarWidthMode: 'fixed', initialSidebarPixels: px });
+    assert.equal(prefs.get().sidebarWidthMode, 'fixed');
+    assert.equal(prefs.get().initialSidebarPixels, [300, 350, 950, 1500].includes(px) ? px : 500);
+    assert.equal(prefs.get().initialSidebarPercent, 43);
+  }
+  prefs.update({ sidebarWidthMode: 'unknown' });
+  assert.equal(prefs.get().sidebarWidthMode, 'ratio');
+});

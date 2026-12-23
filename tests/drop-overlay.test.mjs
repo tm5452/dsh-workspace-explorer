@@ -244,3 +244,40 @@ test('shortcut thumbnails fit opposite the file label and never wrap around a sc
   assert.equal(fit({ top: 762, bottom: 790 }).y + 762 + 108, 792);
   assert.equal(fit({ top: 206, bottom: 234 }).y + 206 + 54, 220);
 });
+
+test('public reference insertion accepts folders and spaces without bypassing draft restrictions', async t => {
+  globalThis.react = {};
+  t.after(() => { delete globalThis.react; });
+  const { insertPaths } = await import('../src/ui/composer-drop.js');
+  const files = [{ path: '/demo/dir name', folder: true }, { path: '/demo/a.txt' }];
+  const captured = [];
+  const input = { addReferences(refs) { captured.push(...refs); }, addFiles() { assert.fail('double insertion'); } };
+  assert.equal(insertPaths(input, files), true);
+  assert.deepEqual(captured.map(item => item.ref), ['@"/demo/dir name/"', '@/demo/a.txt']);
+  assert.equal(insertPaths({ ...input, canInsertReferences: () => false }, files), false);
+  assert.equal(insertPaths({ ...input, addReferences: () => false }, files), false);
+  assert.equal(captured.length, 2);
+});
+
+test('folder drag resolves visible strips by session and pane, including detached titles', async t => {
+  setup();
+  globalThis.react = {};
+  globalThis.CSS = { escape: value => value };
+  t.after(() => { delete globalThis.react; delete globalThis.CSS; });
+  const { sourceStrip } = await import('../src/ui/composer-drop.js');
+  const owner = { dataset: { sidebarRightSession: 'one' }, contains: () => true };
+  const other = { dataset: { sidebarRightSession: 'two' } };
+  const strip = (id, session, visible = true) => ({
+    dataset: { dockkitStrip: 'different-id' },
+    closest: selector => selector === '[data-sidebar-right-session]' ? session :
+      selector === '[data-dockkit-pane]' ? { dataset: { dockkitPane: id } } : null,
+    getClientRects: () => visible ? [{}] : [],
+  });
+  const visible = strip('left', owner), right = strip('right', owner);
+  document.querySelectorAll = () => [strip('right', other), strip('right', owner, false), visible, right];
+  const source = (session, pane) => ({ closest: selector => selector === '[data-sidebar-right-session]' ?
+    session : selector === '[data-dwe-origin-pane]' ? { dataset: { dweOriginPane: pane } } : null });
+  assert.equal(sourceStrip(source(owner, 'right'), 'one'), right);
+  assert.equal(sourceStrip(source(null, 'old'), 'one'), visible);
+  assert.equal(sourceStrip(source(other, 'right'), 'one'), undefined);
+});

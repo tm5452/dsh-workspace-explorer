@@ -136,6 +136,21 @@ export function createLinuxFileOperations({ BrowseError, mutableEntry, normalize
     return { count: entries.size, cut };
   }
 
+  async function duplicatePath(source, signal) {
+    const name = path.basename(source);
+    const extension = (await lstat(source)).isDirectory() ? '' : path.extname(name);
+    const base = name.slice(0, name.length - extension.length);
+    for (let i = 1; ; i++) {
+      signal.throwIfAborted();
+      const suffix = (i === 1 ? ' - 副本' : ' - 副本 (' + i + ')') + extension;
+      let stem = base;
+      if (Buffer.byteLength(suffix) >= 255) throw new BrowseError('文件扩展名过长，无法生成副本名称');
+      while (Buffer.byteLength(stem + suffix) > 255) stem = Array.from(stem).slice(0, -1).join('');
+      const candidate = path.join(path.dirname(source), stem + suffix);
+      if (!await entryOrNull(candidate)) return candidate;
+    }
+  }
+
   async function pastePosix(input, signal, workspace, retry) {
     if (!staged?.entries.size) throw new BrowseError('剪贴板中没有可粘贴的文件或文件夹', 409);
     const absolute = normalizeLocalPath(input);
@@ -163,8 +178,12 @@ export function createLinuxFileOperations({ BrowseError, mutableEntry, normalize
           throw new BrowseError('不能移动工作区根目录或区外文件', 403);
         }
         if (cut && source !== entry.source) throw new BrowseError('剪切的项目已变化，请重新剪切', 409);
-        const target = path.join(destination, path.basename(source));
-        if (target === source || underPath(destination, source)) {
+        let target = path.join(destination, path.basename(source));
+        if (target === source) {
+          if (cut) throw new BrowseError('剪切的项目已在此文件夹中', 409);
+          target = await duplicatePath(source, signal);
+        }
+        if (underPath(destination, source)) {
           throw new BrowseError('不能将文件夹粘贴到自身或其子文件夹', 409);
         }
         if (await entryOrNull(target)) throw new BrowseError('此文件夹中已有同名项目', 409);

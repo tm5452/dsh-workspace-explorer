@@ -58,7 +58,11 @@ export function installSidebarMotion(sidebar) {
     const targetRight = grid
       ? rightTrackWidth(frame.style.gridTemplateColumns) ?? rightTrackWidth(grid.effect?.getKeyframes().at(-1)?.gridTemplateColumns)
       : column.getBoundingClientRect().width;
-    const targetWidth = width + columnWidth - (targetRight ?? (collapsed ? 0 : column.getBoundingClientRect().width));
+    // A minmax track can render narrower than the requested right width.
+    // Respect the center minimum even if a native grid transition is in flight.
+    const centerMin = grid && !collapsed
+      ? Number(frame.style.gridTemplateColumns.match(/minmax\(\s*(\d+)px\s*,\s*1fr\)/)?.[1] ?? 0) : 0;
+    const targetWidth = Math.max(centerMin, width + columnWidth - (targetRight ?? (collapsed ? 0 : column.getBoundingClientRect().width)));
     if (!Number.isFinite(targetWidth) || targetWidth <= 0 || Math.abs(targetWidth - width) < 1) {
       releaseConversationWidth(motion);
       return;
@@ -205,13 +209,15 @@ export function installSidebarMotion(sidebar) {
   }
 
   const track = new MutationObserver(records => {
-    if (!motionOff()) return;
+    // The dock slides independently. Commit the conversation grid once on
+    // a track toggle, without interpolating the host's changing minmax bounds.
     for (const frame of new Set(records.map(record => record.target))) {
       if (allowed?.frame === frame) {
         startSidebarToggle(allowed);
         continue;
       }
       if (!frame.querySelector(':scope > [data-rightbar-col]')) continue;
+      delete frame.dataset.dweRatioSlide;
       cancelAnimationFrame(instantFrames.get(frame));
       frame.dataset.dweSidebarTrackInstant = '';
       instantFrames.set(frame, requestAnimationFrame(() => {

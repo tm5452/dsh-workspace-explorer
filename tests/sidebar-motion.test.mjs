@@ -52,6 +52,7 @@ function fixture(t, opening, { nativeTrack = true, delayed = false, viewTransiti
     dataset: {},
     style: { gridTemplateColumns: columns.at(-1) },
     hasAttribute: name => name === 'data-rightbar-collapsed' && collapsed,
+    querySelector: () => column,
     getAnimations: () => nativeTrack ? [grid] : [],
   };
   const column = {
@@ -155,14 +156,22 @@ test('when the system requests reduced motion, the low-effects open skips the cr
 });
 
 for (const opening of [false, true]) {
-  test('normal mode leaves native sidebar ' + (opening ? 'opening' : 'closing') + ' alone', t => {
+  test('normal mode settles the grid once while the dock slides ' + (opening ? 'in' : 'out'), t => {
     const { conversation, frame, fades, timers } = fixture(t, opening, { motionOff: false });
     assert.equal(conversation.properties.has(widthProperty), false);
-    assert.equal(frame.dataset.dweSidebarTrackInstant, undefined);
+    assert.equal(frame.dataset.dweSidebarTrackInstant, '');
     assert.equal(fades.length, 0);
     assert.equal(timers.size, 0);
   });
 }
+
+test('a constrained grid does not fade to an undersized conversation then bounce back', t => {
+  const { frame, conversation, fades, toggle } = fixture(t, true, { delayed: true });
+  frame.style.gridTemplateColumns = '0px minmax(400px, 1fr) minmax(0px, 700px)';
+  toggle();
+  fades[0].commit();
+  assert.equal(conversation.properties.get(widthProperty), '400px');
+});
 
 test('disabling low-effects mode clears a pending layout and restores native transitions', t => {
   const { conversation, frame, fades, disableLowMotion } = fixture(t, true);
