@@ -1,11 +1,11 @@
 import { previewMotionMs } from './panel-styles.js';
 import { previewActions } from './preview-actions.js';
 import { isOfficeSheet } from '../document-types.js';
-import { readPreviewRow, positionPreviewRow, watchPreviewRow, retainPreviewClick } from './preview-row-position.js';
+import { readPreviewRow, positionPreviewRow, watchPreviewRow } from './preview-row-position.js';
 import { emptySelection, selectOne, selectEntries, pruneSelection, pasteDestination, affectedSearch, openSystemFile } from './file-commands.js';
 import { usePreviewFileMenu } from './preview-file-menu.js';
 import { joinPath, localPath, move, parentOf, pathKey, pathName, renamePath, resourceAddress, samePath, underPath, visit } from './navigation.js';
-import { fileManagerLabel, isMac, localHomeLabel, pathPlaceholder, selectionModifier, trashLabel } from './platform.js';
+import { fileManagerLabel, isLinux, isMac, localHomeLabel, pathPlaceholder, selectionModifier, trashLabel } from './platform.js';
 import { attachReader, observeStandalone, retainReaderHome } from './reading-state.js';
 import { isPlaybackFile, movePreview } from './preview-surface.js';
 import { formatSize } from './file-size.js';
@@ -88,7 +88,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     type: 'button', onClick: () => navigate(root), 'aria-current': crumbs.length === 0 ? 'location' : undefined,
     disabled: workspaceMode && !root,
     onContextMenu: root ? event => showPathMenu(event, root) : undefined,
-    draggable: Boolean(root), onDragStart: root ? event => dragFolder(event, root) : undefined,
+    draggable: Boolean(root) && !isLinux, [isLinux ? 'onPointerDown' : 'onDragStart']: root ? event => dragFolder(event, root) : undefined,
   }, root ? fileIcon('', 'directory') : icon('drive'), baseLabel),
   folded && h('button', { type: 'button', 'aria-label': '展开中间路径', title: crumbs.slice(0, -2).join('\n'),
     onClick: () => { expand(path); requestAnimationFrame(() => ref.current?.querySelector('.dwe-crumb button')?.focus()); } }, '…'),
@@ -97,7 +97,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     h('button', {
       type: 'button', onClick: () => navigate(destination), title: destination,
       onContextMenu: event => showPathMenu(event, destination),
-      draggable: true, onDragStart: event => dragFolder(event, destination),
+      draggable: !isLinux, [isLinux ? 'onPointerDown' : 'onDragStart']: event => dragFolder(event, destination),
       'aria-current': destination === path ? 'location' : undefined,
     }, pathName(destination)))));
 }
@@ -141,30 +141,12 @@ const splitMin = 0.16;
 const splitMax = 0.86;
 const clampSplit = ratio => Math.min(splitMax, Math.max(splitMin, ratio));
 const splitPreference = 'dsh-workspace-explorer:preview-split';
-const splitListeners = new Set();
-let sharedSplit = 0.64;
-try {
-  const saved = localStorage.getItem(splitPreference);
-  if (saved?.trim() && Number.isFinite(Number(saved))) sharedSplit = clampSplit(Number(saved));
-} catch { /* Use the default if storage is unavailable. */ }
-
-function subscribeSplit(listener) {
-  splitListeners.add(listener);
-  return () => splitListeners.delete(listener);
-}
-
-function getSplitRatio() { return sharedSplit; }
-
-function setSplitRatio(value) {
-  const next = typeof value === 'function' ? value(sharedSplit) : value;
-  if (next === sharedSplit) return;
-  sharedSplit = next;
-  for (const listener of splitListeners) listener();
-}
-
-function saveSplitRatio() {
-  try { localStorage.setItem(splitPreference, String(sharedSplit)); }
-  catch { /* Open tabs still share the current value. */ }
+function loadSplitRatio() {
+  try {
+    const saved = localStorage.getItem(splitPreference);
+    if (saved?.trim() && Number.isFinite(Number(saved))) return clampSplit(Number(saved));
+  } catch { /* Use the default if storage is unavailable. */ }
+  return .64;
 }
 
 function PreviewDivider({ root, ratio, setRatio, audio }) {
@@ -206,8 +188,8 @@ function PreviewDivider({ root, ratio, setRatio, audio }) {
       function paint() {
         frame = 0;
         const ratio = pending;
-        browser.style.setProperty('--dwe-upper', ratio + 'fr');
-        browser.style.setProperty('--dwe-lower', (1 - ratio) + 'fr');
+        browser.style.setProperty('--dwe-upper', ratio * 100 + 'fr');
+        browser.style.setProperty('--dwe-lower', (1 - ratio) * 100 + 'fr');
         browser.style.setProperty('--dwe-reader-share', String(1 - ratio));
       }
       function move(next) {
@@ -228,7 +210,6 @@ function PreviewDivider({ root, ratio, setRatio, audio }) {
           setRatio(pending);
         }
         browser?.removeAttribute?.('data-dwe-divider-drag');
-        if (!audio) saveSplitRatio();
       }
       endDrag.current = finish;
       window.addEventListener('pointermove', move, options);
@@ -242,7 +223,6 @@ function PreviewDivider({ root, ratio, setRatio, audio }) {
       else if (event.key === 'Home') setRatio(splitMin);
       else if (event.key === 'End') setRatio(audio ? 1 : splitMax);
       else return;
-      if (!audio) saveSplitRatio();
       event.preventDefault();
       event.stopPropagation();
     },
@@ -303,7 +283,7 @@ export function Explorer({
   const [resumedVisit, setResumedVisit] = useState(null);
   const snapshot = fullscreenVisit?.visible.get(previewPane);
   const dismissedOnEntry = Boolean(snapshot && resumedVisit !== fullscreenVisit &&
-    (!autoPreview || snapshot.selection === selection));
+    (!autoPreview || selection.contextOnly || snapshot.selection === selection));
   useLayoutEffect(() => {
     // A shared empty selection can recur after navigation. Consume the
     // dismissal permanently once the entry selection changes.
@@ -316,8 +296,17 @@ export function Explorer({
   const lastAutoPreview = useRef(autoPreview);
   const highlightedRow = useRef(null);
   const pendingRow = useRef(null);
-  const firstClick = useRef(null);
-  const documentRatio = useSyncExternalStore(subscribeSplit, getSplitRatio);
+  const clickTimer = useRef();
+  function cancelClick() { clearTimeout(clickTimer.current); }
+  // Fullscreen dividers are independent too. Keep the last ratio with the
+  // browser view and use the prior shared preference only as a starting point.
+  const [documentRatio, updateRatio] = useState(() => saved.fullSplit ?? loadSplitRatio());
+  function setSplitRatio(value) {
+    const next = typeof value === 'function' ? value(documentRatio) : value;
+    saved.fullSplit = next;
+    updateRatio(next);
+    try { localStorage.setItem(splitPreference, String(next)); } catch { /* session only */ }
+  }
   const [audioRatio, setAudioRatio] = useState(null);
   const [editor, setEditor] = useState(null);
   const [pathError, setPathError] = useState('');
@@ -344,6 +333,7 @@ export function Explorer({
   const favorites = useFavorites();
   const favoritesButton = useRef(null);
   const closeFavorites = useCallback(() => setFavoritesOpen(false), []);
+  useEffect(() => { if (favoritesDisplay === 'more') closeFavorites(); }, [favoritesDisplay, closeFavorites]);
   const { startDrag, startPreviewDrag, send: sendToComposer } = useComposerDrop(
     sessionId, openFolderTab, openPreviewFiles, setActionError, root, getInput, setActionNotice,
   );
@@ -365,6 +355,7 @@ export function Explorer({
   const resultToReveal = useRef(null);
   const [searchResult, setSearchResult] = useState(null);
   const path = history.paths[history.index];
+  useLayoutEffect(() => cancelClick, [path, term, sessionId, reading, autoPreview, fullscreenVisit]);
   const workspaceRoot = root ?? workspace;
   const scope = (scopeChoice === 'workspace' && !workspaceRoot || scopeChoice === 'tree' && !path)
     ? 'local' : scopeChoice;
@@ -454,7 +445,7 @@ export function Explorer({
     ?? selectedEntries.findLast(row => row.type === 'file');
   // Never expand the list between two files. Even a single intermediate
   // layout without the pane clamps scrollTop to the taller list's maximum.
-  const lostSelection = pane.key != null && !selection.keys.has(pane.key) && !highlightedFile;
+  const lostSelection = !selection.contextOnly && pane.key != null && !selection.keys.has(pane.key) && !highlightedFile;
   const activePreview = previewStack.tabs.find(tab => previewInScope(tab, root));
   const shortcutStatus = useSyncExternalStore(subscribePreviewShortcuts,
     () => sessionId && activePreview ? previewShortcutStatus(activePreview.file) : undefined);
@@ -473,7 +464,7 @@ export function Explorer({
   const selectedFile = highlightedFile || (selectedFileKey && selection.keys.has(selectedFileKey));
   // In manual mode the pane is independent of the current reader. A cached
   // file or a player owned by another window cannot fill an empty pane.
-  const empty = !autoPreview && (!activePreview || occupied || !selection.keys.has(selectedFileKey));
+  const empty = !autoPreview && (!activePreview || occupied || !(selection.contextOnly ? selection.keepReader : selection.keys.has(selectedFileKey)));
   const normalOpen = Boolean(pane.open && (!autoPreview || (pane.key && activePreview && !occupied && !lostSelection)));
   const previewOpen = normalOpen && !dismissedOnEntry;
   useLayoutEffect(() => {
@@ -612,12 +603,14 @@ export function Explorer({
   const canWriteHere = Boolean(path && !term && !working && ready?.entries);
   const toggleDisabled = autoPreview && !previewOpen && (!selectedFile || occupied);
   const previewToggle = () => {
+    cancelClick();
     if (toggleDisabled) return;
     if (dismissedOnEntry) setResumedVisit(fullscreenVisit);
     if (previewOpen || !selectedFile) {
       setPane({ open: !previewOpen });
       return;
     }
+    if (selection.contextOnly && highlightedFile) setSelection(selectOne(highlightedFile.path));
     if (highlightedFile) pendingRow.current = readPreviewRow(scroll.current, highlightedRow.current);
     if (highlightedFile && selectedFileKey !== pathKey(highlightedFile.path)) {
       openPreview(highlightedFile.path, highlightedFile.name, highlightedFile.size);
@@ -952,24 +945,10 @@ export function Explorer({
   useLayoutEffect(() => {
     if (!previewOpen) return;
     const before = pendingRow.current;
-    const point = firstClick.current;
-    pendingRow.current = firstClick.current = null;
+    pendingRow.current = null;
     if (!before || before.row !== highlightedRow.current) return;
-    if (!fullscreenVisit && panelStack?.squeezeRemaining?.()) {
-      squeezeRow.current = before;
-      if (point?.row === before.row) return retainPreviewClick(point, () => activate(highlightedFile, before.row, true));
-      return;
-    }
-    positionPreviewRow(scroll.current, before.row, before);
-    if (point?.row !== before.row) return;
-    // The first frame of the height transition can still be at the old
-    // height. Reserve the double-click point before the row slides away.
-    const container = fullscreenVisit ? layout.current : layout.current.closest('[data-sidebar-right-panel="push"]');
-    const resizing = container?.getAnimations().some(a =>
-      a.transitionProperty === 'height' || a.transitionProperty === 'grid-template-rows');
-    if (resizing || !before.row.contains(document.elementFromPoint(point.x, point.y))) {
-      return retainPreviewClick(point, () => activate(highlightedFile, before.row, true));
-    }
+    if (!fullscreenVisit && panelStack?.squeezeRemaining?.(previewPane)) squeezeRow.current = before;
+    else positionPreviewRow(scroll.current, before.row, before);
   }, [previewOpen, selection, reading, fullscreenVisit]);
 
   // Keep following the same DOM row in both directions. A click on blank
@@ -992,7 +971,7 @@ export function Explorer({
       followedSelection.current = null;
       if (!autoPreview && pane.open && occupied) { setPane({ open: false }); return; }
     }
-    if (dismissedOnEntry || (!autoPreview && !pane.open) || followedSelection.current === selection) return;
+    if (selection.contextOnly || dismissedOnEntry || (!autoPreview && !pane.open) || followedSelection.current === selection) return;
     if (!selectedEntries.length && selection.keys.size) return;
     followedSelection.current = selection;
     const target = highlightedFile;
@@ -1044,7 +1023,7 @@ export function Explorer({
   const resumeFile = useCallback((absolute, name, size, line, surface) => {
     // A user may have moved the highlight while the document was in a float.
     // Returning explicitly should restore the matching row as well.
-    if (!selection.keys.has(pathKey(absolute))) {
+    if (selection.contextOnly || !selection.keys.has(pathKey(absolute))) {
       if (rows.some(entry => samePath(entry.path, absolute))) setSelection(selectOne(absolute));
       else locateFile(absolute, name);
     }
@@ -1060,25 +1039,26 @@ export function Explorer({
     if (index >= 0) setPageAnchor(offset + index);
   }
 
+  function highlightOnly(absolute) {
+    const keepReader = previewOpen && (selection.contextOnly ? selection.keepReader : selection.keys.has(selectedFileKey));
+    const next = { ...selectOne(absolute), contextOnly: true, keepReader };
+    setSelection(next);
+    return next;
+  }
+
   function select(event, entry) {
+    cancelClick();
     const additive = selectionModifier(event);
     if (term && !additive && !event.shiftKey) anchorSearchEntry(entry);
-    if (autoPreview && !previewOpen && entry.type === 'file' && event.detail === 1 &&
-        event.type === 'click' && !additive && !event.shiftKey && !event.altKey) {
-      firstClick.current = { x: event.clientX, y: event.clientY, row: event.currentTarget };
-    }
-    // Commit the common file click and its new title in one React update.
-    // Read the row before the list changes size, not after a partial commit.
-    if ((autoPreview || previewOpen) && !additive && !event.shiftKey && entry.type === 'file' && event.type === 'click') {
-      const next = selectOne(entry.path);
-      followedSelection.current = next;
-      if (!previewOpen) pendingRow.current = readPreviewRow(scroll.current, event.currentTarget);
-      else positionPreviewRow(scroll.current, event.currentTarget);
-      setSelection(next);
-      if (next.anchor !== selectedFileKey || (!activePreview?.surface && !mediaElsewhere)) {
-        openPreview(entry.path, entry.name, entry.size);
+    if ((autoPreview || previewOpen) && !additive && !event.shiftKey && entry.type === 'file' &&
+        event.type === 'click' && event.detail > 0) {
+      // Highlight immediately, but keep the list stationary for the second click.
+      const next = highlightOnly(entry.path);
+      if (event.detail !== 2) {
+        clickTimer.current = setTimeout(() => {
+          setSelection(current => current === next ? selectOne(entry.path) : current);
+        }, 200);
       }
-      if (!pane.open || pane.key !== next.anchor) setPane({ open: true, key: next.anchor });
     } else setSelection(current => selectEntries(current, entry, rows, event.shiftKey, additive));
     setActionError('');
     setActionNotice('');
@@ -1093,6 +1073,7 @@ export function Explorer({
   }
 
   function activate(entry, source, doubleClick = false) {
+    cancelClick();
     const action = preferences.get().fileDoubleClick;
     const destination = entry.path ?? joinPath(path, entry.name);
     if (entry.type === 'directory' || entry.type === 'drive') {
@@ -1100,6 +1081,7 @@ export function Explorer({
       navigate(destination);
       if (point) setReturnPoint(point);
     } else if (entry.type === 'file') {
+      if (doubleClick) highlightOnly(destination);
       dismissEmptySearch();
       if (action === 'native') void openWithSystem(destination);
       else if (action === 'reveal') void runAction('reveal', [entry]);
@@ -1124,8 +1106,11 @@ export function Explorer({
     event.stopPropagation();
     const absolute = entry && (entry.path ?? joinPath(path, entry.name));
     const keepSelection = entry && selection.keys.has(pathKey(absolute));
-    // Keep the active reader and selection intact. Menu commands already
-    // receive the row under the pointer, or its existing multi-selection.
+    cancelClick();
+    if (entry && !keepSelection) {
+      if (term) anchorSearchEntry(entry);
+      highlightOnly(absolute);
+    }
     const allowCreateFolder = !entry && path && !term && !event.target.closest?.('.dwe-head');
     setMenu({ entry, absolute, allowCreateFolder, entries: keepSelection ? selectedEntries : entry ? [entry] : [], x: event.clientX, y: event.clientY,
       focus: event.target.closest?.('.dwe-row') ?? scroll.current });
@@ -1355,6 +1340,11 @@ export function Explorer({
     else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowright') historyStep(1);
     else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'arrowup') goUp();
     else if (key === 'escape' && searchOpen) exitSearch();
+    else if (mod && !event.shiftKey && key === 'v' && (isLinux || scroll.current?.contains(event.target))) {
+      if (canWriteHere) { dismissEmptySearch(); void runAction('paste'); }
+      else if (term) setActionError('搜索结果没有粘贴目标，请先打开所在文件夹');
+      else return;
+    }
     else if (!scroll.current?.contains(event.target) || event.altKey) return;
     else if (term && (key === 'pageup' || key === 'pagedown')) {
       scroll.current.focus();
@@ -1367,9 +1357,6 @@ export function Explorer({
     } else if (mod && !event.shiftKey && ['c', 'x'].includes(key) && modifySelected) {
       dismissEmptySearch();
       void runAction(key === 'c' ? 'copy' : 'cut', selectedEntries);
-    } else if (mod && !event.shiftKey && key === 'v') {
-      if (canWriteHere) { dismissEmptySearch(); void runAction('paste'); }
-      else if (term) setActionError('搜索结果没有粘贴目标，请先打开所在文件夹');
     } else if (event.ctrlKey || event.metaKey) return;
     else if (key === 'escape') { setSelection(emptySelection); setActionError(''); }
     else if (key === 'f2' && modifySelected && selectedEntries.length === 1) { dismissEmptySearch(); void runAction('rename', selectedEntries); }
@@ -1430,6 +1417,16 @@ export function Explorer({
     setMenu({ source: 'more', trigger, focus: trigger, x: bounds.right, y: bounds.bottom });
   }
 
+  function favoritesPanel(nested = false) {
+    const close = nested ? () => closeMenu(true) : closeFavorites;
+    return h(Favorites, {
+      nested, anchor: favoritesButton, close, folders: favorites, currentPath: path, workspaceMode, root,
+      navigate: destination => { navigate(destination); close(); },
+      openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); close(); },
+      removeIcon: icon('close', 18),
+    });
+  }
+
   function moreGroups() {
     const choice = (id, label, checked, disabled, glyph, divider = false) => ({
       id, label, checked, disabled, divider, icon: glyph && icon(glyph),
@@ -1437,6 +1434,9 @@ export function Explorer({
     return [
       { label: '查找和位置', items: [
         { id: 'search', label: searchOpen ? '关闭搜索' : '搜索或筛选', icon: icon('search') },
+        { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
+        { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
+        ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
         { id: 'view', label: '视图调整', icon: icon(grid ? 'grid' : 'list'),
           submenu: { label: recursive ? '本页排序与视图' : '排序与视图', items: [
             choice('name', '按名称排序', !sortByModified, !sortKey),
@@ -1446,10 +1446,17 @@ export function Explorer({
             choice('list', '列表', !grid, !!term, 'list', true),
             choice('grid', '大图标', grid, !!term, 'grid'),
           ] } },
-        { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
-        { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
-        ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
       ] },
+      ...(favoritesDisplay === 'more' || workspaceButtonDisplay === 'more' ? [{ label: '地址栏', items: [
+        ...(favoritesDisplay === 'more' ? [{
+          id: 'favorites', label: '收藏夹', icon: icon('favorites'),
+          submenu: { label: '收藏夹', content: favoritesPanel(true) },
+        }] : []),
+        ...(workspaceButtonDisplay === 'more' ? [{
+          id: 'workspace-scope', label: '仅浏览工作区', checked: workspaceMode, toggle: true,
+          disabled: !workspace && !workspaceMode, icon: icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope'),
+        }] : []),
+      ] }] : []),
       { label: '文件管理', items: [
         { id: 'create-folder', label: '新建文件夹', icon: icon('folder-add'), disabled: !canWriteHere || !!newFolder },
         { id: 'copy', icon: icon('copy'), label: '复制', disabled: !modifySelected },
@@ -1465,6 +1472,7 @@ export function Explorer({
     if (id === 'search') searchOpen ? exitSearch() : startSearch();
     else if (id === 'home') navigate(root);
     else if (id === 'workspace') navigate(workspace);
+    else if (id === 'workspace-scope') toggleWorkspaceMode();
     else if (id === 'composer-text') void sendToComposer(composerItems(selectedEntries), 'text');
     else if (id === 'time' || id === 'name') {
       if (sortKey && sortByModified !== (id === 'time')) {
@@ -1484,6 +1492,7 @@ export function Explorer({
   // Parking a folder or moving it between sessions must not rebuild its
   // entire list. Keep event handlers bound to the latest committed session.
   const rowActions = { showMenu, select, activate, rowKeyboard, drag(event, entry, tab) {
+    if (entry.type === 'other') return;
     if (!sessionId) return event.preventDefault();
     startDrag(event, composerItems(dragEntries(entry)), tab);
   } };
@@ -1509,8 +1518,8 @@ export function Explorer({
           type: 'button', className: term ? 'dwe-row dwe-search-hit' : grid ? 'dwe-row dwe-tile' : 'dwe-columns dwe-row',
           ref: highlighted ? highlightedRow : undefined,
           title: term ? entry.path : entry.name, 'aria-pressed': pressed,
-          disabled: entry.type === 'other', draggable: entry.type !== 'other',
-          onDragStart: event => {
+          disabled: entry.type === 'other', draggable: !isLinux && entry.type !== 'other',
+          [isLinux ? 'onPointerDown' : 'onDragStart']: event => {
             const tab = entry.type === 'file' ? { preview: { absolute: entry.path, name: entry.name, size: entry.size } }
               : { folder: entry.path };
             rowEvents.current.drag(event, entry, tab);
@@ -1560,8 +1569,8 @@ export function Explorer({
     'data-dwe-preview-leaving': Boolean(leaving) || undefined,
     'data-workspace-mode': workspaceMode || undefined, 'data-search-open': searchOpen || undefined,
     'data-dwe-auto-row': highlightedFile ? (grid ? 'grid' : 'list') : undefined,
-    style: { '--dwe-upper': compactAudio ? '1fr' : splitRatio + 'fr',
-      '--dwe-lower': compactAudio ? 'min(118px, 44%)' : (1 - splitRatio) + 'fr', '--dwe-reader-share': 1 - splitRatio },
+    style: { '--dwe-upper': compactAudio ? '1fr' : splitRatio * 100 + 'fr',
+      '--dwe-lower': compactAudio ? 'min(118px, 44%)' : (1 - splitRatio) * 100 + 'fr', '--dwe-reader-share': 1 - splitRatio },
   },
     h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表', onAuxClickCapture: sideButtonHistory },
       h('div', { className: 'dwe-address-bar' },
@@ -1579,13 +1588,13 @@ export function Explorer({
             }))
             : h(Breadcrumb, { path, navigate, dragFolder, showPathMenu, workspaceMode, root }),
           tool('star', favorited ? '取消收藏当前文件夹' : '收藏当前文件夹', () => toggleFavorite(path), !path, favorited)),
-        h('button', {
+        favoritesDisplay !== 'more' && h('button', {
           type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-favorites-tool', 'aria-label': '收藏夹', 'data-dwe-tool': 'favorites',
           'data-dwe-label-display': favoritesDisplay,
           ref: favoritesButton, 'aria-expanded': favoritesOpen, onClick: () => setFavoritesOpen(open => !open),
         }, h('span', { className: 'dwe-expanding-icon' }, icon('favorites')),
         h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '收藏夹'))),
-        h('button', {
+        workspaceButtonDisplay !== 'more' && h('button', {
           type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-scope-tool', 'aria-label': '仅浏览工作区', 'data-dwe-tool': 'scope',
           title: workspaceMode ? '退出工作区限制' : '仅浏览工作区', 'data-dwe-label-display': workspaceButtonDisplay,
           'aria-pressed': workspaceMode, disabled: !workspace && !workspaceMode, onClick: toggleWorkspaceMode,
@@ -1608,12 +1617,7 @@ export function Explorer({
           tool('delete', '删除', () => runAction('delete', selectedEntries), !modifySelected),
           h(ExtensionButtons, { preferences, area: extensionAreas.fileToolbar, context: folderContext, onError: setActionError }),
           tool('more', '更多操作', moreMenu, false, undefined, moreOpen))),
-      sessionId && favoritesOpen && h(Favorites, {
-        anchor: favoritesButton, close: closeFavorites, folders: favorites, currentPath: path, workspaceMode, root,
-        navigate: destination => { navigate(destination); closeFavorites(); },
-        openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); closeFavorites(); },
-        removeIcon: icon('close', 18),
-      }),
+      sessionId && favoritesDisplay !== 'more' && favoritesOpen && favoritesPanel(),
       h('div', { className: 'dwe-folder-content' },
         searchOpen && h('div', { className: 'dwe-search-bar' },
           h('div', { className: 'dwe-search' }, icon('search', 16),

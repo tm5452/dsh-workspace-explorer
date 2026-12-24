@@ -205,6 +205,11 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
         if (target?.sessionId !== sessionId || !target?.floating || entry.window?.maximized
             || entry.window?.dockOrder !== undefined || !element.isConnected
             || element.closest('[hidden], [aria-hidden="true"]')) continue;
+        if (element.hasAttribute('data-dwe-snapped') ||
+            (entry.window?.snapSide && element.hasAttribute('data-dwe-snap-moving'))) {
+          if (entry === forcedEntry) forcedEntry = undefined;
+          continue;
+        }
         const pane = layout.nodes[target.paneId];
         if (pane?.host === 'float' && pane.rect) {
           viewport ??= previewFloatViewport();

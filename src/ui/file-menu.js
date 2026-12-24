@@ -81,11 +81,14 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
     if (!active || closing || !submenu.current) return;
     const panel = submenu.current;
     const node = root.current;
-    positionSubmenu(node, active.trigger, panel);
+    const position = () => positionSubmenu(node, active.trigger, panel);
+    position();
+    const observer = panel.hasAttribute?.('data-dwe-favorites-column') ? new ResizeObserver(position) : null;
+    observer?.observe(panel);
     (panel.querySelector('button:not(:disabled)') || panel).focus({ preventScroll: true });
     const collapse = () => setExpanded(null);
     node.addEventListener('scroll', collapse);
-    return () => node.removeEventListener('scroll', collapse);
+    return () => { observer?.disconnect(); node.removeEventListener('scroll', collapse); };
   }, [active, closing]);
 
   useLayoutEffect(() => {
@@ -120,7 +123,7 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
       ...items.map((item, index) => h(Fragment, { key: item.id },
         index > 0 && (item.divider || item.id === 'reveal') && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
         h('button', {
-          type: 'button', role: item.checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.checked, disabled: item.disabled, 'data-dwe-action': item.id,
+          type: 'button', role: item.checked === undefined ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio', 'aria-checked': item.checked, disabled: item.disabled, 'data-dwe-action': item.id,
           'data-dwe-destructive': item.destructive || undefined,
           ...(item.submenu && { 'aria-haspopup': 'menu', 'aria-expanded': active?.id === item.id }),
           onClick: closing ? undefined : event => {
@@ -133,7 +136,10 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
   }
   const panels = groups.filter(group => group.items.length).map(group => renderPanel(group));
   const child = active && groups.flatMap(group => group.items).find(item => item.id === active.id)?.submenu;
-  if (child) panels.push(renderPanel(child, true));
+  if (child?.content) {
+    panels.push(h('div', { key: active.id, ref: submenu, tabIndex: -1, role: 'menu',
+      'aria-label': child.label, 'data-dwe-favorites-column': true }, child.content));
+  } else if (child) panels.push(renderPanel(child, true));
 
   return reactDom.createPortal(h('div', {
     // A portal mounted on body still belongs to its originating preview window.

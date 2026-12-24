@@ -1,4 +1,5 @@
-import { maxDrawerWidth } from './sidebar-width.js';
+import { setScrollExtension, startConversationFade } from './conversation-layout.js';
+import { maxDrawerWidth, rightTrackWidth } from './sidebar-width.js';
 
 // Reserve a usable conversation before the native grid clamps the right track.
 export function drawerGeometry(viewport, left, preferred, explicitFullscreen = false) {
@@ -21,37 +22,47 @@ export function installCompactDrawer(sidebar, getWidth) {
     closeFrame = closeTimer = undefined;
   }
 
-  function release(animate) {
-    clearTimeout(settle);
-    if (!frozen) return;
-    conversation.removeAttribute('data-dwe-reflow-hold');
-    conversation.style.removeProperty('--dwe-held-width');
-    const { width, changed } = frozen;
-    frozen = null;
-    if (!animate || !changed || document.documentElement.hasAttribute('data-dwe-motion-off') ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const dx = (width - conversation.clientWidth) / 2;
-    if (Math.abs(dx) < 1) return;
-    animation?.cancel();
-    const content = conversation.querySelector('[data-phase="active"] [data-conversation-content]') ?? conversation;
-    animation = content.animate([{ transform: 'translateX(' + dx + 'px)', opacity: .72 },
-      { transform: 'none', opacity: 1 }], { duration: 230, easing: 'cubic-bezier(.22,.75,.24,1)' });
+  let reserved = 0, movingUntil = 0;
+  function canFade() {
+    return conversation && !document.documentElement.hasAttribute('data-dwe-motion-off') &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   }
 
-  // Only the conversation is held at its last laid-out width. The drawer
-  // and rail remain right anchored and follow every resize immediately.
-  function hold(changed) {
+  function release(fade) {
+    clearTimeout(settle);
+    animation?.cancel();
+    animation = undefined;
+    if (!frozen) return;
+    const commit = () => {
+      // ResizeObserver runs too late for the new view-transition snapshot.
+      // Change the gutter in the same commit that releases the old width.
+      if (fade && frozen.extension != null) setScrollExtension(conversation, frozen.extension);
+      conversation.removeAttribute('data-dwe-reflow-hold');
+      conversation.style.removeProperty('--dwe-held-width');
+      frozen = null;
+    };
+    if (!fade || !canFade()) return commit();
+    animation = startConversationFade(conversation, frozen.useScrollport, commit);
+  }
+
+  function hold(target, delay, fade, extension) {
     if (!conversation || !lastWidth) return;
+    const width = frozen?.width ?? lastWidth - lastLeft - reserved;
+    if (width < 1 || Math.abs(target - width) < 1 || (fade && !canFade())) return release(false);
+    animation?.cancel();
+    animation = undefined;
     if (!frozen) {
-      const width = lastWidth - lastLeft - (overlay || !lastOpen ? 0 : preferred || 0);
-      if (width < 1) return;
-      frozen = { width, changed };
+      frozen = { width };
       conversation.style.setProperty('--dwe-held-width', width + 'px');
       conversation.setAttribute('data-dwe-reflow-hold', '');
     }
-    frozen.changed ||= changed;
+    frozen.extension = extension;
+    // In an already open drawer the scrollport keeps its physical width
+    // across both layouts. Capture it instead of the shrinking outer grid.
+    frozen.useScrollport = extension != null || target > width;
     clearTimeout(settle);
-    settle = setTimeout(() => release(true), 95);
+    if (delay > 0) settle = setTimeout(() => release(fade), delay);
+    else release(fade);
   }
 
   function releaseBridge() {
@@ -61,11 +72,21 @@ export function installCompactDrawer(sidebar, getWidth) {
     manual = false;
   }
 
+  // DockKit can publish the panel variable and the grid on different frames.
+  // Hold both at the requested track until the native grid agrees, even if
+  // its update arrives after the conversation transition has finished.
+  function clearPending() {
+    if (!frame?.hasAttribute('data-dwe-pending-frame')) return;
+    frame.removeAttribute('data-dwe-pending-frame');
+    frame.style.removeProperty('--dwe-pending-width');
+  }
+
   function reset() {
+    clearPending();
     observer.disconnect();
     cancelClose();
     release(false);
-    animation?.cancel();
+    reserved = movingUntil = 0;
     clearTimeout(restoreTimer);
     releaseBridge();
     frame?.removeAttribute('data-dwe-center-only');
@@ -74,6 +95,7 @@ export function installCompactDrawer(sidebar, getWidth) {
     panel?.style.removeProperty('--dwe-wide-width');
     frame?.removeAttribute('data-dwe-overlay-frame');
     frame?.style.removeProperty('--dwe-left-track');
+    panel?.style.removeProperty('--dwe-pending-track');
     panel?.removeAttribute('data-dwe-overlay');
     panel?.style.removeProperty('--dwe-overlay-width');
     panel = frame = conversation = lastWidth = lastLeft = lastOpen = lastFull = preferred = overlay = restoreLeft = undefined;
@@ -89,8 +111,6 @@ export function installCompactDrawer(sidebar, getWidth) {
     frame.toggleAttribute('data-dwe-center-only', centered);
     if (!open) {
       cancelClose();
-      release(false);
-      animation?.cancel();
       if (conversation?.hasAttribute('data-dwe-scroll-extension')) {
         conversation.removeAttribute('data-dwe-scroll-extension');
         conversation.style.removeProperty('--dwe-scroll-extension');
@@ -123,6 +143,8 @@ export function installCompactDrawer(sidebar, getWidth) {
       left = 0;
     }
     if (!panel) {
+      if (lastOpen && reserved) hold(viewport - left, 0, true);
+      reserved = 0;
       lastLeft = left;
       lastWidth = viewport;
       lastOpen = false;
@@ -137,7 +159,13 @@ export function installCompactDrawer(sidebar, getWidth) {
     if (native >= 300 && (!preferred || (!overlay && !lastFull && !bridge && !resized &&
         mode !== 'fullscreen' && native <= viewport - left - 400))) preferred = native;
     const requested = getWidth?.()?.requested?.();
-    const wanted = Math.max(300, compactWidth || requested || preferred || native || Math.round(viewport * .45));
+    const desired = compactWidth || requested || preferred || native || Math.round(viewport * .45);
+    // Sub-minimum settings are requests to DSH. Respect its actual track,
+    // including a smaller minimum on compact hosts, without saving the clamp.
+    // A merge can still expose the former pair width until DSH commits.
+    if (compactWidth && desired < 300 && native !== desired) getWidth?.()?.resize?.(desired);
+    const floor = compactWidth ? Math.min(300, native || 300) : native || 300;
+    const wanted = desired < 300 ? Math.max(desired, floor) : desired;
     // Below 700px of remaining space DSH removes push panels altogether.
     // Borrow the native non-tracking mode for that range only. CSS and
     // the panel stack still treat it as a drawer, not a fullscreen visit.
@@ -149,9 +177,11 @@ export function installCompactDrawer(sidebar, getWidth) {
       sidebar.actionsFor(session).setMode(session, 'fullscreen');
     }
     const size = drawerGeometry(viewport, left, wanted, explicit);
+    // On a compact host the native minimum itself may be below 300px.
+    if (size && wanted < 300) size.width = Math.min(size.width, wanted);
     // NEXT caps the native column at 70%. On large screens a wider
     // track can still leave 400px for chat, so size that grid locally.
-    const wide = !explicit && !size && wanted > viewport * .7;
+    const wide = !explicit && !size && desired >= 300 && wanted > viewport * .7;
     const wasWide = frame.hasAttribute('data-dwe-wide-frame');
     frame.toggleAttribute('data-dwe-wide-frame', wide && open);
     if (wide && open) {
@@ -161,13 +191,36 @@ export function installCompactDrawer(sidebar, getWidth) {
       frame.style.removeProperty('--dwe-wide-width');
       panel.style.removeProperty('--dwe-wide-width');
     }
+    const toggle = lastOpen !== undefined && lastOpen !== open;
+    const targetTrack = open ? wanted : 0;
+    const pending = frame.hasAttribute('data-dwe-pending-frame') &&
+      parseFloat(frame.style.getPropertyValue('--dwe-pending-width')) === targetTrack;
+    const gridTrack = rightTrackWidth(frame.style.gridTemplateColumns);
+    const gridBehind = gridTrack != null && Math.abs(gridTrack - targetTrack) >= 1;
+    const awaitingHost = !explicit && !size && (pending || compactWidth || (toggle && canFade())) &&
+      (open ? !wide && (gridBehind || (desired >= 300 && native !== wanted)) : gridBehind);
+    if (awaitingHost) {
+      frame.setAttribute('data-dwe-pending-frame', '');
+      frame.style.setProperty('--dwe-pending-width', targetTrack + 'px');
+    } else clearPending();
+    if (awaitingHost && open) panel.style.setProperty('--dwe-pending-track', wanted + 'px');
+    else panel.style.removeProperty('--dwe-pending-track');
     if (compactWidth) delete panel.dataset.dweCompactWidth;
-    if (!size && !explicit && !wide && (compactWidth || wasWide || overlay || lastFull) && native !== wanted) {
+    if (desired >= 300 && !size && !explicit && !wide && (compactWidth || wasWide || overlay || lastFull) && native !== wanted) {
       getWidth?.()?.resize?.(wanted);
     }
-    if (open && !explicit && !lastFull && (resized || (overlay !== undefined && overlay !== Boolean(size)))) {
-      hold(overlay !== Boolean(size));
-    } else if (explicit) release(false);
+    const nextReserved = open && !explicit && !size ? wanted : 0;
+    const pairChange = compactWidth && panel.hasAttribute('data-dwe-changing-pair');
+    if (toggle) movingUntil = 0;
+    else if (pairChange) movingUntil = performance.now() + 230;
+    else if (compactWidth) movingUntil = 0;
+    if (explicit || lastFull) release(false);
+    else if (toggle || (open && (resized || nextReserved !== reserved))) {
+      const delay = toggle ? 0 : Math.max(resized ? 95 : 0, Math.ceil(movingUntil - performance.now()));
+      hold(viewport - left - nextReserved, delay, !resized || Boolean(size) !== overlay,
+        !toggle && open && lastOpen ? nextReserved : undefined);
+    }
+    reserved = nextReserved;
     if (compactWidth || requested) preferred = wanted;
     lastFull = explicit;
     lastWidth = viewport;
@@ -176,8 +229,8 @@ export function installCompactDrawer(sidebar, getWidth) {
     overlay = Boolean(size);
     frame.toggleAttribute('data-dwe-overlay-frame', overlay && open);
     panel.toggleAttribute('data-dwe-overlay', overlay);
-    if (size || wide) {
-      if (open) frame.style.setProperty('--dwe-left-track', left + 'px');
+    if (size || wide || awaitingHost) {
+      if (open || awaitingHost) frame.style.setProperty('--dwe-left-track', left + 'px');
       else frame.style.removeProperty('--dwe-left-track');
       if (size) panel.style.setProperty('--dwe-overlay-width', size.width + 'px');
       else panel.style.removeProperty('--dwe-overlay-width');
@@ -191,13 +244,14 @@ export function installCompactDrawer(sidebar, getWidth) {
     const col = next?.closest('[data-rightbar-col]') ?? document.querySelector?.('[data-rightbar-col]');
     if (next !== panel || col?.parentElement !== frame || col?.previousElementSibling !== conversation) {
       const sameFrame = frame && col?.parentElement === frame;
-      const previousLeft = lastLeft, previousWidth = lastWidth, previousOpen = lastOpen;
+      const previousLeft = lastLeft, previousWidth = lastWidth, previousOpen = lastOpen, previousReserved = reserved;
       reset();
       if (!sameFrame) lastDockShown = undefined;
       if (sameFrame) {
         lastLeft = previousLeft;
         lastWidth = previousWidth;
         lastOpen = previousOpen;
+        reserved = previousReserved;
       }
       if (!col) return;
       panel = next;

@@ -52,32 +52,3 @@ export function watchPreviewRow(list, row, initial) {
   observer.observe(list);
   return () => observer.disconnect();
 }
-
-// The first click may put another file (or an iframe) under the mouse.
-// Keep just the original double-click point until the mouse leaves it.
-// Rely on the browser's click count instead of delaying the preview.
-export function retainPreviewClick(point, activate) {
-  const spot = document.createElement('span');
-  spot.setAttribute('aria-hidden', 'true');
-  Object.assign(spot.style, {
-    position: 'fixed', left: point.x - 4 + 'px', top: point.y - 4 + 'px',
-    width: '9px', height: '9px', zIndex: '99998',
-  });
-  document.body.append(spot);
-  const controller = new AbortController();
-  const options = { signal: controller.signal, capture: true };
-  const timer = setTimeout(clear, 600);
-  function clear() {
-    clearTimeout(timer);
-    controller.abort();
-    spot.remove();
-  }
-  spot.addEventListener('pointerleave', clear, options);
-  for (const type of ['wheel', 'keydown', 'blur', 'resize']) window.addEventListener(type, clear, options);
-  spot.addEventListener('mousedown', event => event.preventDefault(), options);
-  spot.addEventListener('click', event => {
-    clear();
-    if (event.detail === 2 && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) activate();
-  }, options);
-  return clear;
-}

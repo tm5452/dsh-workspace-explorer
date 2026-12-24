@@ -147,3 +147,125 @@ test('a left column survives first mount and only auto-collapses on a narrow win
   assert.deepEqual(events, ['restore', 'collapse']);
   drawer.dispose();
 });
+
+test('native minima, interrupted toggles and post-split reflow respect the visible track', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const element = () => {
+    const flags = new Set(), values = new Map();
+    return {
+      dataset: {}, hasAttribute: k => flags.has(k), setAttribute: k => flags.add(k),
+      removeAttribute: k => flags.delete(k), toggleAttribute: (k,v) => v ? flags.add(k) : flags.delete(k),
+      style: { setProperty: (k,v) => values.set(k,v), getPropertyValue: k => values.get(k), removeProperty: k => values.delete(k) },
+    };
+  };
+  const frame = element(), panel = element(), chat = element();
+  const win = Object.assign(new EventTarget(), { innerWidth: 1200 });
+  const doc = Object.assign(new EventTarget(), { documentElement: element() });
+  for (const [key, value] of Object.entries({ document: doc, window: win, cancelAnimationFrame() {},
+    MutationObserver: class { observe() {} disconnect() {} } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  panel.closest = () => ({ parentElement: frame, previousElementSibling: chat });
+  panel.setAttribute('data-sidebar-right-open');
+  frame.style.gridTemplateColumns = '280px 1fr 300px';
+  const sizes = [], fades = [];
+  let preference = 81;
+  const drawer = installCompactDrawer({}, () => ({ requested: () => preference, resize: w => sizes.push(w) }));
+  for (const floor of [300, 210]) {
+    panel.style.setProperty('--dsh-sidebar-right-panel-width', String(floor));
+    drawer.sync(panel);
+    assert.equal(frame.hasAttribute('data-dwe-wide-frame'), false);
+    win.innerWidth = 1020;
+    drawer.sync(panel);
+    assert.equal(panel.style.getPropertyValue('--dwe-overlay-width'), floor+'px');
+    win.innerWidth = 1200;
+  }
+  panel.style.setProperty('--dsh-sidebar-right-panel-width', '470px');
+  panel.dataset.dweCompactWidth = '195';
+  drawer.sync(panel);
+  assert.equal(sizes.at(-1),195);
+  preference = 470;
+  drawer.sync(panel);
+  t.mock.timers.tick(400);
+  chat.startViewTransition = commit => {
+    const animation = { commit, ready: Promise.resolve(), finished: new Promise(()=>{}), skipTransition() {} };
+    fades.push(animation);
+    return animation;
+  };
+  const held = () => chat.style.getPropertyValue('--dwe-held-width');
+  panel.removeAttribute('data-sidebar-right-open');
+  drawer.sync(panel);
+  assert.equal(held(),'450px');
+  assert.equal(frame.style.getPropertyValue('--dwe-pending-width'),'0px');
+  assert.equal(fades.length,1);
+  fades.shift().commit();
+  assert.equal(held(),undefined);
+  t.mock.timers.tick(160);
+  panel.setAttribute('data-sidebar-right-open');
+  drawer.sync(panel);
+  assert.equal(held(),'920px');
+  assert.equal(frame.style.getPropertyValue('--dwe-pending-width'),'470px');
+  assert.equal(fades.length,1);
+  fades.shift().commit();
+  assert.equal(held(),undefined);
+  panel.setAttribute('data-dwe-changing-pair');
+  panel.dataset.dweCompactWidth = '900';
+  preference = 900;
+  drawer.sync(panel);
+  t.mock.timers.tick(200);
+  assert.equal(held(),'450px');
+  assert.equal(fades.length,0);
+  t.mock.timers.tick(40);
+  assert.equal(chat.dataset.dweSidebarConversationFade,'');
+  assert.equal(held(),'450px');
+  fades[0].commit();
+  assert.equal(held(),undefined);
+  assert.equal(fades.length,1);
+  panel.removeAttribute('data-dwe-changing-pair');
+  panel.dataset.dweCompactWidth = '470';
+  preference = 470;
+  drawer.sync(panel);
+  t.mock.timers.tick(300);
+  assert.equal(fades.length,2);
+  panel.dataset.dweCompactWidth = '410';
+  preference = 410;
+  drawer.sync(panel);
+  fades[1].commit();
+  assert.equal(held(),'920px');
+  t.mock.timers.tick(300);
+  fades[2].commit();
+  assert.equal(held(),undefined);
+  assert.equal(frame.style.getPropertyValue('--dwe-pending-width'),'410px');
+  panel.style.setProperty('--dsh-sidebar-right-panel-width','410px');
+  drawer.sync(panel);
+  assert.ok(frame.hasAttribute('data-dwe-pending-frame'));
+  frame.style.gridTemplateColumns = '280px 1fr 410px';
+  drawer.sync(panel);
+  assert.equal(frame.hasAttribute('data-dwe-pending-frame'),false);
+  assert.equal(fades.length,3);
+  // A narrower chat must retain the full scrollport through both snapshots.
+  const scroll = element();
+  chat.querySelector = selector => selector.includes('data-conversation-scroll') ? scroll : null;
+  scroll.startViewTransition = chat.startViewTransition;
+  const gutter = () => parseFloat(chat.style.getPropertyValue('--dwe-scroll-extension'));
+  for (const [next, split] of [[480,false],[515,true]]) {
+    const old = preference;
+    panel.toggleAttribute('data-dwe-changing-pair', split);
+    panel.dataset.dweCompactWidth = String(next);
+    preference = next;
+    drawer.sync(panel);
+    t.mock.timers.tick(250);
+    assert.equal(scroll.dataset.dweSidebarConversationFade,'');
+    assert.equal(chat.dataset.dweSidebarConversationFade,undefined);
+    assert.equal(gutter(),old);
+    assert.equal(parseFloat(held()) + gutter(),920);
+    fades.at(-1).commit();
+    assert.equal(held(),undefined);
+    assert.equal(gutter(),next);
+  }
+  drawer.dispose();
+  assert.equal(scroll.dataset.dweSidebarConversationFade,undefined);
+  assert.equal(chat.dataset.dweSidebarConversationFade,undefined);
+});

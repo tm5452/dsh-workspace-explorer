@@ -25,14 +25,28 @@ export function installScrollThumbs(doc, embedded = false) {
     @media (prefers-reduced-motion: reduce) { .dwe-scroll-thumb { transition: none; } }
   `;
   doc.head.append(style);
-  let active, frame, timer, drag, hover, lastMove = 0, lastDraw = 0, linked = false;
+  let active, frame, timer, drag, intent, lastDraw = 0, linked = false;
   const thumbs = [];
   const root = doc.scrollingElement;
+  const geometry = new win.MutationObserver(invalidate);
+  const resize = new win.ResizeObserver(entries => {
+    if (active && entries.some(item => item.target === active &&
+        (active.clientWidth !== viewWidth || active.clientHeight !== viewHeight))) invalidate();
+  });
+  let viewWidth, viewHeight;
+  function invalidate() {
+    intent = null;
+    if (!active || drag) return;
+    hide();
+    for (const thumb of thumbs) if (thumb) thumb.hidden = true;
+  }
   function hide() {
     if (drag) return;
     win.clearTimeout(timer);
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    geometry.disconnect();
+    resize.disconnect();
     active = null;
     linked = false;
     for (const thumb of thumbs) {
@@ -71,7 +85,7 @@ export function installScrollThumbs(doc, embedded = false) {
       defer();
     });
     node.addEventListener('pointermove', e => {
-      if (!drag) return defer();
+      if (!drag) return;
       if (e.pointerId !== drag.id) return;
       const delta = (axis === 'y' ? e.clientY : e.clientX) - drag.pointer;
       active[drag.key] = drag.start + delta * drag.ratio;
@@ -84,6 +98,7 @@ export function installScrollThumbs(doc, embedded = false) {
     node.addEventListener('wheel', e => {
       if (!active || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      arm(active);
       active.scrollBy(e.deltaX, e.deltaY);
     }, { passive: false });
     doc.body.append(node);
@@ -101,6 +116,8 @@ export function installScrollThumbs(doc, embedded = false) {
     const floating = active.closest('[data-dockkit-float]');
     const z = embedded ? 2147483640 : floating ? 62 :
       active.closest('[data-sidebar-right-panel="fullscreen"]') ? 41 : 14;
+    viewWidth = active.clientWidth;
+    viewHeight = active.clientHeight;
     const data = [
       [box.height, active.clientHeight, active.scrollHeight, active.scrollTop],
       [box.width, active.clientWidth, active.scrollWidth, active.scrollLeft],
@@ -145,45 +162,66 @@ export function installScrollThumbs(doc, embedded = false) {
         linked = false;
         node.style.transform = translate(travel * Math.max(0, Math.min(1, offset / range)));
       }
+      node.hidden = false;
       node.toggleAttribute('data-shown', true);
     }
   }
   function show(node) {
     if (!node || drag && node !== active) return;
-    active = node;
+    if (active !== node) {
+      geometry.disconnect();
+      resize.disconnect();
+      active = node;
+      resize.observe(node);
+      // Only watch the current scrollport's ancestors while its thumb is visible.
+      for (let parent = node; parent; parent = parent.parentElement) {
+        geometry.observe(parent, { attributeFilter: ['hidden', 'inert', 'data-sidebar-right-panel',
+          'data-sidebar-right-open', 'data-dwe-overlay', 'data-dwe-stack-resizing',
+          'data-dwe-sidebar-fullscreen-enter', 'data-dwe-sidebar-fullscreen-exit',
+          'data-dwe-float-maximized', 'data-dwe-float-minimized', 'data-dwe-snap-moving',
+          'data-dwe-edge-sizing', 'data-dwe-float-sidebar-moving'] });
+      }
+    }
     if (!frame) frame = win.requestAnimationFrame(draw);
     defer();
   }
+  // Restoring a document, resizing and reflow can all fire trusted scroll
+  // events. Require a scroll gesture in the same ancestor chain as well.
+  function arm(target) {
+    intent = { target, until: win.performance.now() + 350 };
+  }
+  doc.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey && (e.deltaX || e.deltaY)) arm(e.target);
+  }, options);
+  doc.addEventListener('touchmove', e => {
+    if (e.touches.length === 1) arm(e.target);
+  }, options);
+  doc.addEventListener('keydown', e => {
+    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) arm(e.target);
+  }, options);
   doc.addEventListener('scroll', e => {
     const node = e.target === doc ? root : e.target;
-    if (active && active === node && linked && win.performance.now() - lastDraw < 160) return defer();
-    if (node?.matches?.(targets) && !doc.documentElement.hasAttribute('data-dwe-stack-resizing')) show(node);
-    else if (active) hide();
-  }, options);
-  // Scroll events cover keyboard, wheel and touch. Find a draggable thumb
-  // on first entry, without installing a resize observer on every row.
-  doc.addEventListener('pointerover', e => {
-    if (drag || e.buttons || thumbs.includes(e.target)) return;
-    let node = e.target.closest?.(targets);
-    if (!node) { hover = null; return; }
-    if (node === hover && active) return;
-    const candidate = node.closest('.dwe-list, .dwe-pdf-scroll, .dwe-text, .dwe-markdown-scroll, .dwe-markdown-scroll pre, .dshpx-scroll, .de-scroll, .de-grid, .de-tabs, .de-outline, .dwe-favorites ul, .dwe-feedback');
-    node = candidate || (embedded ? root : node.closest('.dwe-preview-body'));
-    if (node && (hover !== node || !active)) {
-      hover = node;
-      show(node);
+    if (!node?.matches?.(targets) || doc.documentElement.hasAttribute('data-dwe-stack-resizing')) return;
+    const now = win.performance.now();
+    if (node.hasAttribute('data-dwe-panning')) arm(node);
+    if (!drag) {
+      if (!intent || now > intent.until || !node.contains(intent.target)) return;
+      // Follow inertial scrolling, without transferring the gesture to a sibling.
+      intent.target = node;
+      intent.until = now + 180;
     }
+    if (active === node && linked && now - lastDraw < 160) return defer();
+    show(node);
   }, options);
-  doc.addEventListener('pointermove', e => {
-    if (drag || e.buttons || !hover || e.timeStamp - lastMove < 70) return;
-    lastMove = e.timeStamp;
-    if (active && active.contains(e.target)) defer();
-    else if (!active && hover.contains(e.target)) show(hover);
+  doc.addEventListener('scrollend', e => {
+    if (intent?.target === (e.target === doc ? root : e.target)) intent = null;
   }, options);
-  doc.addEventListener('pointerdown', e => { if (!thumbs.includes(e.target)) hide(); }, options);
-  doc.addEventListener('keydown', hide, options);
-  win.addEventListener('resize', hide, options);
-  win.addEventListener('blur', hide, options);
+  doc.addEventListener('pointerdown', e => {
+    if (!thumbs.includes(e.target)) intent = null;
+    if (e.target.closest?.('[data-dockkit-float-grip], [data-dockkit-float-resize], [data-dwe-float-resize]')) invalidate();
+  }, options);
+  win.addEventListener('resize', invalidate, options);
+  win.addEventListener('blur', invalidate, options);
   return () => {
     drag = null;
     hide();

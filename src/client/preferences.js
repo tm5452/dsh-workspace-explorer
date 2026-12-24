@@ -12,10 +12,13 @@ export const tabScopes = {
 
 export const fileGutterRange = { min: 0, max: 48, defaultValue: 24 };
 
+export const sidebarPixelRange = { min: 50, max: 1500, step: 50, defaultValue: 500 };
+
 export const buttonDisplays = {
   expanded: '常态展开',
   auto: '自动折叠',
   collapsed: '常态折叠',
+  more: '折叠到更多选项内',
 };
 
 export const conversationFileViews = {
@@ -84,6 +87,8 @@ const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none'
 function normalize(value) {
   const previewFloatPercent = Number(value?.previewFloatPercent);
   const fileGutter = value?.fileGutter;
+  const pixels = Number(value?.initialSidebarPixels);
+  const { min, max, step, defaultValue } = sidebarPixelRange;
   return {
     tabScope: Object.hasOwn(tabScopes, value?.tabScope) ? value.tabScope : 'global',
     conversationFileView: Object.hasOwn(conversationFileViews, value?.conversationFileView) ? value.conversationFileView : defaultFileOpenSettings.conversationFileView,
@@ -94,13 +99,16 @@ function normalize(value) {
     quickFloatMinimize: Object.hasOwn(quickFloatMinimizeActions, value?.quickFloatMinimize) ? value.quickFloatMinimize : 'blank',
     autoPreview: value?.autoPreview !== false,
     motionEnabled: value?.motionEnabled !== false,
+    initialSidebarPixels: pixels >= min && pixels <= max && (pixels - min) % step === 0 ? pixels : defaultValue,
+    // Preserve the 1.x choice in the shared preference record.
+    sidebarWidthMode: value?.sidebarWidthMode === 'fixed' ? 'fixed' : 'ratio',
     initialSidebarPercent: Number.isFinite(Number(value?.initialSidebarPercent)) && Number(value.initialSidebarPercent) >= 15 && Number(value.initialSidebarPercent) <= 80
       ? Number(value.initialSidebarPercent) : 31.22,
     fileGutter: Number.isInteger(fileGutter) && fileGutter >= fileGutterRange.min && fileGutter <= fileGutterRange.max
       ? fileGutter : fileGutterRange.defaultValue,
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
-    favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
-    workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',
+    favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'more',
+    workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'more',
     showComputerButton: value?.showComputerButton === true,
     showWorkspaceButton: value?.showWorkspaceButton === true,
     gesturesEnabled: value?.gesturesEnabled !== false,

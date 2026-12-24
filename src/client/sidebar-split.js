@@ -108,7 +108,7 @@ export function createSidebarSplitControls(mergePane) {
       const paneId = strip.dataset.dockkitStrip;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'dwe-merge-sidebar-pane';
+      button.className = 'dwe-pane-control dwe-merge-sidebar-pane';
       button.title = '取消分栏';
       button.setAttribute('aria-label', button.title);
       button.setAttribute('data-window-drag-exclude', '');

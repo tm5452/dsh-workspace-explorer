@@ -42,7 +42,28 @@ test('Linux desktop routes preserve names and handle staged moves and workspace 
   assert.ok(listing.value.entries.some(item => item.name === 'a\\中文 #% .txt'));
   assert.equal((await request('list', join(workspace, 'outside'))).status, 403);
   assert.equal((await request('text', original)).value.text, 'preview\n');
+  const folder = join(workspace, 'docs.v1');
+  await mkdir(folder);
+  await writeFile(join(folder, 'inner'), 'nested');
+  await writeFile(join(workspace, '.config'), 'hidden');
+  const items = [original, folder, join(workspace, '.config')];
+  assert.equal((await request('copy', items)).status, 200);
+  for (const suffix of [' - 副本', ' - 副本 (2)']) {
+    const result = await request('paste', workspace);
+    assert.equal(result.value.completed, 3, JSON.stringify(result.value));
+    assert.equal(await readFile(join(workspace, filename.slice(0,-4) + suffix + '.txt'), 'utf8'), 'preview\n');
+    assert.equal(await readFile(join(workspace, 'docs.v1' + suffix, 'inner'), 'utf8'), 'nested');
+    assert.equal(await readFile(join(workspace, '.config' + suffix), 'utf8'), 'hidden');
+  }
+  const conflict = join(destination, '.config');
+  await writeFile(conflict, 'existing');
+  assert.equal((await request('copy', items[2])).status, 200);
+  assert.equal((await request('paste', destination)).status, 409);
+  assert.equal(await readFile(conflict, 'utf8'), 'existing');
+  assert.equal((await request('copy', folder)).status, 200);
+  assert.equal((await request('paste', folder)).status, 409);
   assert.equal((await request('cut', original)).status, 200);
+  assert.equal((await request('paste', workspace)).status, 409);
   assert.equal((await request('paste', destination)).value.completed, 1);
   const moved = join(destination, filename);
   assert.equal(await readFile(moved, 'utf8'), 'preview\n');

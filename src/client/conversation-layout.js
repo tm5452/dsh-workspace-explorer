@@ -122,3 +122,43 @@ export function installConversationHistory(sidebar) {
     measuring.clear();
   };
 }
+
+// The scrollport extends to the right edge, including the space under the
+// drawer. Change its negative margin and compensating padding together.
+export function setScrollExtension(conversation, extension) {
+  conversation.toggleAttribute('data-dwe-scroll-extension', extension > 0);
+  if (extension > 0) conversation.style.setProperty('--dwe-scroll-extension', extension + 'px');
+  else conversation.style.removeProperty('--dwe-scroll-extension');
+}
+
+// Both drawer modes capture the old and new wrapping in the same scoped
+// transition. Never fade the live transcript to transparent on its own.
+export function startConversationFade(conversation, useScrollport, commit) {
+  const content = useScrollport && (conversation.querySelector?.('[data-phase="active"] [data-conversation-content] [data-conversation-scroll]')
+    ?? conversation.querySelector?.('[data-conversation-content] [data-conversation-scroll]'));
+  const scope = typeof content?.startViewTransition === 'function' ? content : conversation;
+  if (typeof scope.startViewTransition !== 'function') {
+    commit();
+    return;
+  }
+  let active = true;
+  function cleanup() {
+    if (!active) return;
+    active = false;
+    delete scope.dataset.dweSidebarConversationFade;
+  }
+  scope.dataset.dweSidebarConversationFade = '';
+  try {
+    const transition = scope.startViewTransition(() => { if (active) commit(); });
+    transition.ready.catch(() => {});
+    const finished = transition.finished.then(cleanup, cleanup);
+    return { finished, cancel() {
+      if (!active) return;
+      cleanup();
+      transition.skipTransition();
+    } };
+  } catch {
+    cleanup();
+    commit();
+  }
+}

@@ -76,7 +76,7 @@ function moveFavorite(from, to, after) {
   update(next);
 }
 
-export function Favorites({ anchor, close, folders, navigate, currentPath, removeIcon, workspaceMode, root, openLocalTab }) {
+export function Favorites({ nested = false, anchor, close, folders, navigate, currentPath, removeIcon, workspaceMode, root, openLocalTab }) {
   const panel = useRef(null);
   const dragged = useRef(null);
   const dropRow = useRef(null);
@@ -107,6 +107,11 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
 
   useLayoutEffect(() => {
     const popup = panel.current;
+    if (nested) {
+      // The parent FileMenu owns positioning and outside-click dismissal.
+      if (editing) popup.querySelector('.dwe-favorites-exit')?.focus({ preventScroll: true });
+      return;
+    }
     const button = anchor.current;
     const parent = popup.offsetParent;
     if (!button || !parent) return;
@@ -147,9 +152,16 @@ export function Favorites({ anchor, close, folders, navigate, currentPath, remov
       } else outside(event);
     }, options);
     return () => { observer.disconnect(); lifetime.abort(); };
-  }, [anchor, close, editing]);
+  }, [anchor, nested, nested ? null : close, editing]);
 
-  return h('section', { ref: panel, className: 'dwe-favorites', 'aria-label': '收藏夹', 'data-editing': editing || undefined },
+  return h('section', { ref: panel, className: 'dwe-favorites dwe-file-menu-panel', 'aria-label': '收藏夹',
+    'data-editing': editing || undefined,
+    onKeyDown: nested && editing ? event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      stopEditing();
+    } : undefined },
     h('header', null, h('strong', null, '收藏夹'),
       editing && h('button', { type: 'button', className: 'dwe-clear-favorites',
         disabled: !folders.length, onClick: () => {

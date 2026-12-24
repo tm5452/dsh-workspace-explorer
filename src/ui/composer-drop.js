@@ -1,3 +1,4 @@
+import { createTabDragIcon } from './drag-icon.js';
 import { disks } from './workspace.js';
 import { localPath, pathName, underPath } from './navigation.js';
 import { createDropFrame } from './drop-overlay.js';
@@ -7,7 +8,7 @@ const { useEffect, useRef } = react;
 const dragType = 'application/x-dsh-workspace-explorer-file';
 const stripSelector = '[data-dockkit-strip]';
 const conversationContent = '[data-conversation-content]';
-const editable = '[data-composer-input][contenteditable="true"]';
+const editable = '[data-composer-input]:is([contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"])';
 const imageTypes = new Map([
   ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
   ['gif', 'image/gif'], ['webp', 'image/webp'],
@@ -16,6 +17,23 @@ const imageTypes = new Map([
 function tabFrameBounds(strip) {
   const { left, top, right, bottom } = strip.getBoundingClientRect();
   return { left: left + 3, top: top + 2, right, bottom: bottom + 8 };
+}
+
+function sessionStrip(strip, sessionId) {
+  return Boolean(strip && strip.closest('[data-sidebar-right-session]')?.dataset.sidebarRightSession === sessionId
+    && strip.getClientRects().length && !strip.closest('[hidden], [inert], [aria-hidden="true"], [data-dockkit-float]'));
+}
+
+export function sourceStrip(source, sessionId) {
+  const owner = source.closest('[data-sidebar-right-session]');
+  if (owner && owner.dataset.sidebarRightSession !== sessionId) return;
+  const paneId = source.closest('[data-dockkit-pane]')?.dataset.dockkitPane
+    || source.closest('[data-dwe-origin-pane]')?.dataset.dweOriginPane;
+  const strips = [...document.querySelectorAll('[data-sidebar-right-session="' + CSS.escape(sessionId) + '"] ' + stripSelector)]
+    .filter(strip => sessionStrip(strip, sessionId));
+  return strips.find(strip => paneId && (strip.dataset.dockkitStrip === paneId ||
+    strip.closest('[data-dockkit-pane]')?.dataset.dockkitPane === paneId)) ??
+    strips.find(strip => owner?.contains(strip)) ?? strips[0];
 }
 
 function tabStripAt(target, x, y) {
@@ -113,7 +131,9 @@ function conversationDropArea(sessionId) {
 }
 
 export function insertPaths(input, items) {
-  if (!input?.addFiles) return false;
+  const referencesOnly = typeof input?.addReferences === 'function';
+  if (!referencesOnly && typeof input?.addFiles !== 'function') return false;
+  if (input.canInsertReferences?.() === false) return false;
   if (items.some(({ path }) => path.startsWith('/') && /[\u0000-\u001f\u007f-\u009f"]/u.test(path))) {
     input.notify?.('error', '此文件名无法作为路径引用，可改用附件或复制路径');
     return true;
@@ -126,8 +146,9 @@ export function insertPaths(input, items) {
     return { source: 'reference', ref, label, appearance: folder ? 'folder' : 'file', clipboardText: ref };
   });
   // Restore the draft selection before the insertion moves it past the new chips.
-  input.focus();
-  return input.addFiles(references, []);
+  input.focus?.();
+  // Do not retry a rejected public insertion through the shell's internal API.
+  return (referencesOnly ? input.addReferences(references) : input.addFiles(references, [])) !== false;
 }
 
 export function installConversationPathDrop(mounted, getInput) {
@@ -153,9 +174,8 @@ export function installConversationPathDrop(mounted, getInput) {
       && !previewPageAt(event.target, sessionId);
     showFrame(bounds, active);
     if (!desktop || !active) return;
-    // The host also observes file drags on document. Use only the path drop feedback.
+    // Let DSH arm its native fallback until we have paths and a working input.
     event.preventDefault();
-    event.stopImmediatePropagation();
     event.dataTransfer.dropEffect = 'copy';
   }
 
@@ -166,24 +186,24 @@ export function installConversationPathDrop(mounted, getInput) {
     const area = conversationDropArea(sessionId)?.area;
     if (!conversationHit(area, sessionId, event.target, event.clientX, event.clientY)
         || previewPageAt(event.target, sessionId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
     const files = event.dataTransfer?.files;
     const bridge = window.__DSH_HOST_PATHS__;
-    const input = getInput(sessionId);
     if (!files?.length) return;
     let items;
     try {
-      const entries = [...event.dataTransfer.items].filter(item => item.kind === 'file');
+      const entries = [...(event.dataTransfer.items ?? [])].filter(item => item.kind === 'file');
       items = [...files].map((file, index) => ({
         path: localPath(bridge.pathFor(file)), name: file.name,
         folder: entries[index]?.webkitGetAsEntry?.()?.isDirectory === true,
       }));
     }
     catch { /* The host could not resolve the native file paths. */ }
-    if (!items || items.some(item => !item.path) || !insertPaths(input, items)) {
-      input?.notify('error', '当前无法引用文件路径');
-    }
+    if (!items || items.some(item => !item.path)) return;
+    try {
+      if (!insertPaths(getInput(sessionId), items)) return;
+    } catch { return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   const stop = mounted.subscribe(reset);
@@ -215,12 +235,12 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
       .find(card => card.getClientRects().length && targetCard(card) === card);
   }
 
-  const card = target ?? currentCard();
-  if (!card || targetCard(card) !== card) throw new Error('当前会话没有可用的输入框');
   if (mode === 'reference') {
     if (!insertPaths(getInput(sessionId), items)) throw new Error('当前无法引用文件路径');
     return;
   }
+  const card = target ?? currentCard();
+  if (!card || targetCard(card) !== card) throw new Error('当前会话没有可用的输入框');
   const data = new DataTransfer();
   if (mode === 'text') {
     data.setData('text/plain', items.map(item => item.path).join('\n'));
@@ -250,6 +270,7 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
 
 export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, reportError, root, getInput, progress) {
   const nativeDrag = useRef(null);
+  const pointerStart = useRef(null);
   const sendToComposer = useRef(null);
 
   useEffect(() => {
@@ -280,15 +301,14 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       const drag = nativeDrag.current;
       const source = event.target;
       if (!(drag?.folder || drag?.preview) || !event.dataTransfer?.types.includes(drag.type) || !(source instanceof Element)) return;
-      const panel = source.closest('[data-sidebar-right-panel]');
-      if (panel?.dataset.sidebarRightSession !== sessionId) return;
-      const paneId = source.closest('[data-dockkit-pane]')?.dataset.dockkitPane
-        || source.closest('[data-dwe-origin-pane]')?.dataset.dweOriginPane;
-      const selector = paneId ? '[data-dockkit-strip="' + CSS.escape(paneId) + '"]' : '[data-dockkit-strip]';
-      drag.strip = panel.querySelector(selector);
+      showTargets(drag, source);
+    }
+
+    function showTargets(drag, source) {
+      if (drag.folder) drag.strip = sourceStrip(source, sessionId);
       if (drag.folder && drag.strip) stripFrame.show(tabFrameBounds(drag.strip), false);
+      if (drag.preview || drag.pointer) document.documentElement.setAttribute('data-dwe-explorer-file-drag', '');
       if (drag.preview) {
-        document.documentElement.setAttribute('data-dwe-explorer-file-drag', '');
         previewFrame.show(visiblePreviewPage(sessionId), false);
       }
     }
@@ -296,16 +316,26 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
     function over(event) {
       const drag = nativeDrag.current;
       if (!drag || !event.dataTransfer?.types.includes(drag.type)) return;
+      if (!hoverAt(event, drag)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    }
+
+    function hoverAt(event, drag) {
       const page = drag.preview && previewPageAt(event.target, sessionId);
       const strip = dropStrip(event, drag);
       if (strip) drag.strip = strip;
-      if (drag.folder && !page && drag.strip?.isConnected) stripFrame.show(tabFrameBounds(drag.strip), Boolean(strip));
+      if (drag.folder && !page && sessionStrip(drag.strip, sessionId)) stripFrame.show(tabFrameBounds(drag.strip), Boolean(strip));
       else stripFrame.hide();
       if (drag.preview) previewFrame.show(page ?? visiblePreviewPage(sessionId), Boolean(page));
-      if (!page && !strip && !conversationHit(conversationDropArea(sessionId)?.area,
-          sessionId, event.target, event.clientX, event.clientY)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
+      const area = conversationDropArea(sessionId)?.area;
+      const bounds = area && conversationFrameBounds(area, sessionId);
+      const chat = !page && !strip && conversationHit(area, sessionId, event.target, event.clientX, event.clientY, bounds);
+      if (drag.pointer) {
+        if (bounds) chatFrame.show(bounds, chat);
+        else chatFrame.hide();
+      }
+      return page || strip || chat;
     }
 
     function resetNative() {
@@ -318,30 +348,107 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
     function dropStrip({ target, clientX, clientY }, drag) {
       if (!drag.folder || !(target instanceof Element)) return null;
       const strip = tabStripAt(target, clientX, clientY);
-      return drag.folder || strip?.closest('[data-sidebar-right-panel]')?.dataset.sidebarRightSession === sessionId
-        ? strip : null;
+      if (strip) return sessionStrip(strip, sessionId) ? strip : null;
+      const owner = target.closest('[data-sidebar-right-session]');
+      if (owner && owner.dataset.sidebarRightSession !== sessionId) return null;
+      if (!sessionStrip(drag.strip, sessionId) || target.closest('[data-dockkit-float]')) return null;
+      const { left, top, right, bottom } = tabFrameBounds(drag.strip);
+      return clientX >= left && clientX < right && clientY >= top && clientY < bottom ? drag.strip : null;
     }
 
     function drop(event) {
       const drag = nativeDrag.current;
       if (!drag || event.dataTransfer?.getData(drag.type) !== drag.token) return;
+      dropAt(event, drag);
+    }
+
+    function dropAt(event, drag) {
       const page = drag.preview && previewPageAt(event.target, sessionId);
       const strip = dropStrip(event, drag);
       const destination = strip || page ? null : conversationDropArea(sessionId);
       resetNative();
       if (!page && !strip && !conversationHit(destination?.area, sessionId, event.target, event.clientX, event.clientY)) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (!drag.pointer) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       if (page || strip) {
         reportError('');
-        const paneId = page?.dataset.dwePreviewPane ?? strip?.dataset.dockkitStrip;
+        const paneId = page?.dataset.dwePreviewPane ?? (strip?.closest('[data-dockkit-pane]')?.dataset.dockkitPane || strip?.dataset.dockkitStrip);
         if (drag.preview) {
           const files = drag.items.filter(item => !item.folder).map(item => ({ absolute: item.path, name: item.name, size: item.size }));
           openPreviewFiles(files, root, paneId, sessionId, page?.dataset.dwePreviewPage);
         }
         else openFolderTab(drag.folder, paneId);
-      } else void insert(drag.items, 'reference', destination.content.querySelector(editable).closest('[data-composer-card]'));
+      } else void insert(drag.items, 'reference');
     }
+
+    // Linux desktop shells may cancel HTML drag or discard custom MIME data.
+    // Track only primary drags initiated by this explorer's own React handlers.
+    const chatFrame = createDropFrame('conversation');
+    let cancelPointer;
+    pointerStart.current = (event, data) => {
+      if (event.button !== 0 || event.isPrimary === false || event.pointerType === 'touch') return;
+      const source = event.currentTarget;
+      if (source.disabled || !event.nativeEvent?.isTrusted) return;
+      const owner = source.closest('[data-sidebar-right-session]');
+      if (owner && owner.dataset.sidebarRightSession !== sessionId) return;
+      cancelPointer?.();
+      const { pointerId, clientX, clientY } = event;
+      const drag = { ...data, pointer: true };
+      const controller = new AbortController();
+      const options = { capture: true, signal: controller.signal };
+      let badge;
+      function cancel() {
+        controller.abort();
+        cancelPointer = undefined;
+        if (!badge) return;
+        badge.dispose();
+        if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
+        chatFrame.hide();
+        document.documentElement.removeAttribute('data-dwe-explorer-file-drag');
+        resetNative();
+      }
+      function point(e) {
+        return { target: document.elementFromPoint(e.clientX, e.clientY), clientX: e.clientX, clientY: e.clientY };
+      }
+      function move(e) {
+        if (e.pointerId !== pointerId) return;
+        if (!(e.buttons & 1) || !source.isConnected) return cancel();
+        if (!badge) {
+          if (Math.hypot(e.clientX - clientX, e.clientY - clientY) < 5) return;
+          source.setPointerCapture(pointerId);
+          badge = createTabDragIcon(source.querySelector('svg, img'));
+          showTargets(drag, source);
+          const guard = new AbortController();
+          const guardOptions = { capture: true, signal: guard.signal };
+          window.addEventListener('click', click => {
+            if (click.detail === 0) return;
+            guard.abort();
+            click.preventDefault();
+            click.stopImmediatePropagation();
+          }, guardOptions);
+          window.addEventListener('pointerdown', () => guard.abort(), guardOptions);
+          signal.addEventListener('abort', () => guard.abort(), { once: true, signal: guard.signal });
+        }
+        badge.move(e.clientX, e.clientY);
+        hoverAt(point(e), drag);
+      }
+      cancelPointer = cancel;
+      window.addEventListener('pointermove', move, options);
+      window.addEventListener('pointerup', e => {
+        if (e.pointerId !== pointerId) return;
+        const release = badge && e.button === 0 && point(e);
+        cancel();
+        if (release?.target && source.isConnected) dropAt(release, drag);
+      }, options);
+      const lost = e => { if (e.pointerId === pointerId) cancel(); };
+      window.addEventListener('pointercancel', lost, options);
+      source.addEventListener('lostpointercapture', lost, options);
+      window.addEventListener('keydown', e => { if (e.key === 'Escape') cancel(); }, options);
+      window.addEventListener('blur', e => { if (e.target === window) cancel(); }, options);
+      window.addEventListener('dragstart', e => { if (source.contains(e.target)) e.preventDefault(); }, options);
+    };
 
     document.addEventListener('dragstart', start, { signal });
     document.addEventListener('dragenter', over, capture);
@@ -358,6 +465,9 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
     return () => {
       lifetime.abort();
       if (reading) progress?.('');
+      cancelPointer?.();
+      pointerStart.current = null;
+      chatFrame.dispose();
       sendToComposer.current = null;
       resetNative();
       stripFrame.dispose();
@@ -370,6 +480,7 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       event.preventDefault();
       return;
     }
+    if (event.type === 'pointerdown') return pointerStart.current?.(event, data);
     const token = crypto.randomUUID();
     nativeDrag.current = { token, type, ...data };
     event.dataTransfer.effectAllowed = 'copy';

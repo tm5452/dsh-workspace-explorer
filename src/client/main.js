@@ -3,8 +3,9 @@ import { createPanelStack } from './panel-stack.js';
 import { installCompactDrawer } from './compact-drawer.js';
 import { HiddenPreviewTabs } from '../ui/preview-pin.js';
 import { PreviewFloatControls, PreviewFloatDock } from '../ui/preview-float-dock.js';
+import { initialSnapBounds } from './preview-float-snap.js';
 import { createPreviewFloatDock } from './preview-float-dock.js';
-import { dockKitFloatRect, visibleFloatRect, watchFloatHeight, installFloatEdges, placePreviewFloat, previewFloatViewport, previewFloatCenter, previewFloatSize, translatePreviewFloat } from './preview-float-size.js';
+import { dockKitFloatRect, visibleFloatRect, watchFloatHeight, installFloatEdges, placePreviewFloat, previewFloatViewport, previewFloatCenter, previewFloatSize } from './preview-float-size.js';
 import { Preview, PreviewBoundary } from '../ui/preview.js';
 import { removeStackPreviews } from '../ui/preview-stack.js';
 import { loadSidebarLayout, saveSidebarLayout, savedBrowserState, sessionExpansion, applyExpansion, waitForSidebarOpen } from './sidebar-layout-state.js';
@@ -14,7 +15,7 @@ import { Explorer, ExplorerTitle } from '../ui/explorer.js';
 import { ExplorerPreferences } from '../ui/preferences.js';
 import { explorerCss } from '../ui/styles.js';
 import { installScrollThumbs } from '../ui/scroll-thumbs.js';
-import { scrollHorizontally } from '../ui/horizontal-wheel.js';
+import { scrollHorizontally, scrollSidebarTabs } from '../ui/horizontal-wheel.js';
 import { localPath, parentOf, pathKey, pathName, resourceAddress, samePath, sessionFilePath, underPath } from '../ui/navigation.js';
 import { localHomeLabel, supportedPlatform } from '../ui/platform.js';
 import { isDesktopFilesPage } from '../desktop-capability.js';
@@ -119,7 +120,6 @@ function apply(ctx) {
     const listeners = new Set();
     const previews = createPreviewCollections(sidebar, openNextToActive, notify);
     const initialFloatFits = new WeakMap();
-    const minimizedFloatCenters = new WeakMap();
     const placedFloatFrames = new WeakMap();
     let previewSidebarFrame;
     const floatDockHost = document.createElement('div');
@@ -130,19 +130,27 @@ function apply(ctx) {
     parking.setAttribute('aria-hidden', 'true');
     const floatDock = createPreviewFloatDock({
       parking,
+      snap: {
+        begin: entry => initialFloatFits.delete(entry),
+        defaultSize: (entry, viewport) => previewFloatPlacement(undefined, undefined, true, activeFloatItem(entry), viewport),
+        commit(entry, box) {
+          if (entry.sessionId !== sidebar.mounted.getSnapshot()) return;
+          const pane = previewPaneFor(entry);
+          if (pane?.host !== 'float' || pane.id !== entry.target?.paneId) return;
+          const { x, y, width, height } = box;
+          sidebar.actionsFor?.(entry.sessionId)?.resizeFloat?.(entry.sessionId, pane.id,
+            dockKitFloatRect({ x, y, width, height }, previewFloatViewport()));
+          capturePresentation(entry.sessionId);
+          scheduleLayoutSave();
+        },
+      },
       focus: entry => {
         if (entry.sessionId === sidebar.mounted.getSnapshot()) sidebar.focus(entry.tabId);
       },
       close: closePreviewShortcut,
       persist: entry => { if (!entry.review) previews.persistWindow(entry); },
       pin: entry => previews.setPinned(entry, true),
-      onMinimize: entry => {
-        initialFloatFits.delete(entry);
-        const pane = previewPaneFor(entry);
-        if (pane?.host === 'float') {
-          minimizedFloatCenters.set(entry, { paneId: pane.id, center: defaultPreviewFloatCenter() });
-        }
-      },
+      onMinimize: entry => initialFloatFits.delete(entry),
       onRestore: restorePreviewFloatPosition,
       motionEnabled: () => preferences.get().motionEnabled,
     });
@@ -189,7 +197,7 @@ function apply(ctx) {
     let activeView;
     let presentedSession;
     let presentedGroup;
-    const panelStack = createPanelStack(() => sidebarWidth, () => presentedGroup);
+    const panelStack = createPanelStack(() => sidebarWidth, () => presentedGroup, sidebar, scheduleLayoutSave);
     let workspace;
     let expanded;
     let waitingForDock;
@@ -209,6 +217,7 @@ function apply(ctx) {
     const tabKind = OWN_KIND;
 
     function getInput(sessionId) {
+      if (!sessionId || sessionId !== sidebar.mounted.getSnapshot()) return;
       const session = scope.get('sessions').scope(sessionId);
       return session && scope.get('conversation').input.for(session);
     }
@@ -924,6 +933,7 @@ function apply(ctx) {
     }
 
     function prepareInitialPreviewFloat(entry, point) {
+      if (entry.window?.snapSide) return;
       const item = activeFloatItem(entry);
       const type = thumbnailType(item?.file.name ?? '');
       if (!type?.startsWith('image/') && !type?.startsWith('video/')) return;
@@ -974,20 +984,9 @@ function apply(ctx) {
       })) rememberPresentation();
     }
 
-    function restorePreviewFloatPosition(entry, positionProvided) {
-      const saved = minimizedFloatCenters.get(entry);
-      minimizedFloatCenters.delete(entry);
-      if (!saved || positionProvided || entry.sessionId !== sidebar.mounted.getSnapshot()) return false;
-      const pane = previewPaneFor(entry);
-      if (pane?.host !== 'float' || pane.id !== saved.paneId || !pane.rect) return false;
-      const viewport = previewFloatViewport();
-      const rect = translatePreviewFloat(visibleFloatRect(pane.rect, viewport), viewport, saved.center, defaultPreviewFloatCenter(viewport));
-      if (rect.x === pane.rect.x && rect.y === pane.rect.y) return false;
-      const actions = sidebar.actionsFor?.(entry.sessionId);
-      if (!actions?.moveFloat) return false;
-      actions.moveFloat(entry.sessionId, pane.id, rect.x, rect.y);
-      placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter(viewport).x });
-      return true;
+    function restorePreviewFloatPosition(entry, positionProvided, maximized) {
+      if (positionProvided || maximized || entry.sessionId !== sidebar.mounted.getSnapshot()) return false;
+      return positionPreviewFloat(entry, undefined, true);
     }
 
     function previewFloatPlacement(rect, point, initial = false, item, viewport = previewFloatViewport()) {
@@ -1001,7 +1000,15 @@ function apply(ctx) {
       const pane = previewPaneFor(entry);
       if (pane?.host !== 'float' || !pane.rect) return;
       const viewport = previewFloatViewport();
-      const rect = previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry), viewport);
+      // An explicit drop keeps its pointer destination even if this file
+      // previously occupied the entire sidebar.
+      if (point && entry.window?.snapSide) initial = true;
+      const bounds = initial ? initialSnapBounds(entry.sessionId, sidebar.isExpanded(), point) : undefined;
+      if (initial) {
+        initialFloatFits.delete(entry);
+        floatDock.placeInitial(entry, bounds);
+      }
+      const rect = bounds ?? previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry), viewport);
       placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter().x });
       const actions = sidebar.actionsFor?.(entry.sessionId);
       if (initial) actions?.resizeFloat?.(entry.sessionId, pane.id, dockKitFloatRect(rect, viewport));
@@ -1010,6 +1017,7 @@ function apply(ctx) {
       } else return;
       if (initial) floatDock.fitBackdrop(entry);
       else floatDock.refreshBackdrop();
+      return true;
     }
 
     function openSmallPreview(entry, point) {
@@ -1562,7 +1570,7 @@ function apply(ctx) {
         // File I/O can overlap a squeeze, but don't mount a new document
         // engine into a reader whose viewport still changes on every frame.
         if (!surface.ready && surface.inlineAnchor && !surface.standaloneAnchor) {
-          const remaining = panelStack.squeezeRemaining();
+          const remaining = panelStack.squeezeRemaining(surface.inlineAnchor);
           if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
         }
       }, [surface]);
@@ -2144,10 +2152,7 @@ function apply(ctx) {
         if (!(event.target instanceof Element)) return;
         const scroller = event.target.closest('.dwe-path, .dwe-preview-tabs, .dwe-toolbar, [data-dwe-extension-area="file-footer"]');
         if (scroller) scrollHorizontally(event, scroller);
-        else {
-          const strip = event.target.closest('[data-dockkit-strip-tabs]');
-          if (strip?.querySelector('[data-dwe-tab-title]')) scrollHorizontally(event, strip, true);
-        }
+        else scrollSidebarTabs(event);
       }
       document.addEventListener('wheel', wheel, { passive: false, capture: true });
       const disposeReviews = reviews.install();

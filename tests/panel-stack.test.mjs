@@ -1,42 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarTrackWidth, installSidebarWidth } from '../src/client/sidebar-width.js';
+import { sidebarTrackWidth, installSidebarWidth, trackForPair, trackForSurvivor } from '../src/client/sidebar-width.js';
 import { panelStyles } from '../src/ui/panel-styles.js';
-import { nativeResizeClass, panelHeights, resizePanels, unit } from '../src/client/panel-stack.js';
+import { boundedShare, panelHeights, resizePanels, unit } from '../src/client/panel-stack.js';
 
-test('opening a document preserves the design height and gap', () => {
-  const available = (1548 - 113 - 48) * unit;
-  const normal = panelHeights(available);
-  const open = panelHeights(available, {}, true);
-  assert.equal(open.upper, 747 * unit);
-  assert.equal(open.upper, normal.upper);
-  assert.equal(open.lower, 469 * unit);
-  assert.equal(normal.lower, 0);
-  assert.equal(Math.round(open.upper / unit + 113 + 22), 882);
+test('the stack always fills the available height, even with legacy upper preferences', () => {
+  const available = 850;
+  const closed = panelHeights(available, { upper: 360 });
+  assert.equal(closed.upper, available);
+  assert.equal(closed.lower, 0);
+  const open = panelHeights(available, { upper: 360, lower: 220 }, true);
+  assert.equal(open.lower, 220);
+  assert.equal(open.upper + open.lower + 22 * unit, available);
+  assert.deepEqual(resizePanels(available, open, 'lower', -80), {upper: open.upper, lower: open.lower});
+  assert.deepEqual(resizePanels(available, closed, 'upper', 90), {upper: available, lower: 0});
 });
 
-test('the shared gap holds the lower edge fixed, including both limits', () => {
-  const original = panelHeights(840, { upper: 360, lower: 220 }, true);
+test('each vertical gap moves independently while the two bottoms stay fixed', () => {
+  const first = panelHeights(840, { lower: 220 }, true);
+  const second = panelHeights(840, { lower: 370 }, true);
   for (const dy of [-999, -40, 0, 50, 999]) {
-    const next = resizePanels(840, original, 'upper', dy);
-    assert.equal(next.upper + next.lower, 580);
-    assert.equal(next.upper, Math.max(210, Math.min(462, 360 + dy)));
+    const next = resizePanels(840, first, 'upper', dy);
+    assert.ok(Math.abs(next.upper + next.lower + 22 * unit - 840) < .001);
+    assert.equal(next.upper, Math.max(210, Math.min(first.upper + 102, first.upper + dy)));
     assert.ok(next.lower >= 118);
+    assert.equal(second.lower, 370);
   }
-  const moved = resizePanels(840, original, 'lower', -80);
-  assert.deepEqual(moved, { upper: 360, lower: 140 });
-  const closed = panelHeights(840, moved, false);
-  const resized = { ...moved, ...resizePanels(840, closed, 'upper', 90) };
-  const restored = panelHeights(840, resized, true);
-  assert.equal(restored.upper, 450);
-  assert.equal(restored.lower, 140);
 });
 
-test('DockKit NEXT handles may only have a module prefix or live in a layer', () => {
-  const doc = {querySelector: () => null, styleSheets: [], adoptedStyleSheets: [
-    {cssRules:[{cssRules:[{selectorText:'.mlNM7W_floatResize::after'}]}]},
-  ]};
-  assert.equal(nativeResizeClass(doc),'mlNM7W_floatResize');
+test('the column gap can resize a pair even on a small display', () => {
+  for (const width of [250, 400, 800, 1440]) {
+    assert.equal(boundedShare(.5, width), .5);
+    assert.ok(boundedShare(.1, width) < .5);
+    assert.ok(boundedShare(.9, width) > .5);
+  }
 });
 
 test('extreme sizes and viewport shrink stay inside the available space without losing preferences', () => {
@@ -48,18 +45,8 @@ test('extreme sizes and viewport shrink stay inside the available space without 
       assert.ok(upper + lower + 22 * unit <= available + .001);
     }
   }
-  assert.equal(panelHeights(840, pref, true).upper, 500);
+  assert.equal(panelHeights(840, pref, true).upper, 840 - 22 * unit - 270);
   assert.equal(panelHeights(840, pref, true).lower, 270);
-});
-
-test('corner grips use the DockKit class even before the first float opens', () => {
-  const doc = { querySelector: () => null, styleSheets: [
-    { get cssRules() { throw new Error('cross-origin'); } },
-    { cssRules: [{selectorText:'._floatResize_ab_1::after'}, {selectorText:'._floatResize_ab_1'}] }
-  ] };
-  assert.equal(nativeResizeClass(doc), '_floatResize_ab_1');
-  doc.querySelector = () => ({classList:['other', '_floatResize_new_7']});
-  assert.equal(nativeResizeClass(doc), '_floatResize_new_7');
 });
 
 test('the open drawer uses the persistent host width with a legacy fallback', () => {
@@ -77,7 +64,7 @@ test('the open drawer uses the persistent host width with a legacy fallback', ()
 });
 
 test('a short tab or a moving grid track cannot override the stored panel width', t => {
-  const saved = new Map();
+  const saved = new Map([['dsh-workspace-explorer.width:demo', '0.4']]);
   const frames = [];
   for (const [name, value] of Object.entries({
     localStorage: { getItem: key => saved.get(key), setItem: (key,v) => saved.set(key,v) },
@@ -91,10 +78,10 @@ test('a short tab or a moving grid track cannot override the stored panel width'
   const col = {getBoundingClientRect: () => ({width:117})};
   col.parentElement = {clientWidth:1500, hasAttribute:()=>false,
     querySelector: selector => selector === '[data-rightbar-col]' ? col : panel};
-  const doc = { defaultView: new EventTarget(), addEventListener:()=>{}, querySelector:()=>col };
+  const doc = { defaultView: new EventTarget(), addEventListener:()=>{}, dispatchEvent:()=>{}, querySelector:()=>col };
   const updates = [];
   const width = installSidebarWidth({panels:{setRightbar:w=>updates.push(w)}}, doc,
-    {get:()=>({initialSidebarPercent:40})}, ()=>'demo');
+    {get:()=>({initialSidebarPixels:50})}, ()=>'demo');
   width.initialize();
   assert.deepEqual(updates,[]);
   width.remember('demo');
@@ -102,6 +89,41 @@ test('a short tab or a moving grid track cannot override the stored panel width'
   assert.equal(saved.get('dsh-workspace-explorer.width:demo'),'0.4');
   width.commit('demo', 1360);
   assert.equal(width.requested(), 1360);
-  assert.equal(Number(saved.get('dsh-workspace-explorer.width:demo')), 1360 / 1500);
+  assert.equal(Number(saved.get('dsh-workspace-explorer.drawer-px:demo')), 1360);
+  width.setPair('demo', true, 1160);
+  assert.equal(width.requested(), 1160);
+  assert.equal(Number(saved.get('dsh-workspace-explorer.split-drawer-px:demo')), 1160);
+  assert.equal(Number(saved.get('dsh-workspace-explorer.drawer-px:demo')), 1360);
+  width.setPair('demo', false, 460);
+  assert.equal(width.requested(), 460);
+  col.parentElement.clientWidth = 1800;
+  width.setPair('demo', true);
+  assert.equal(width.requested(), 1160);
+  width.setPair('demo', false);
+  assert.equal(width.requested(), 460);
+  width.setPair('demo', true);
+  assert.equal(width.applyCurrent(), true);
+  assert.equal(width.requested(), trackForPair(81));
+  width.setPair('demo', false);
+  assert.equal(width.requested(), 460);
+  width.setPair('demo', true);
+  assert.equal(width.requested(), trackForPair(81));
+  width.setPair('demo', false);
+  assert.equal(width.applyCurrent(), true);
+  assert.equal(width.requested(), 81);
+  assert.equal(saved.get('dsh-workspace-explorer.drawer-px:demo'), 'default');
   width.dispose();
+});
+
+test('adding a sibling preserves both visible widths and merging keeps either actual width', () => {
+  for (const width of [231, 300, 450, 790, 1055]) {
+    const pair = trackForPair(width);
+    const visible = (pair - 73 * unit) / 2;
+    assert.ok(Math.abs(visible - (width - 51 * unit)) < .5);
+    assert.equal(trackForSurvivor(pair, .5), width);
+    for (const share of [.2, .35, .65, .8]) {
+      const kept = trackForSurvivor(pair, share) - 51 * unit;
+      assert.ok(Math.abs(kept - visible * 2 * share) <= .5);
+    }
+  }
 });

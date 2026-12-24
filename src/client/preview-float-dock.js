@@ -1,3 +1,4 @@
+import { installFloatSnap } from './preview-float-snap.js';
 import { animatePreviewBounds } from '../ui/preview-shortcut-release.js';
 import { createPreviewShortcutMotion } from './preview-shortcut-motion.js';
 import { installPreviewFloatBackdrop } from './preview-float-backdrop.js';
@@ -7,7 +8,7 @@ const motionAttribute = 'data-dwe-float-motion';
 const sidebarMotionAttribute = 'data-dwe-float-sidebar-moving';
 const collapsingAttribute = 'data-dwe-float-collapsing';
 
-export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled, showFolder, parking }) {
+export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled, showFolder, parking, snap }) {
   const windows = new Map();
   const slots = new WeakMap();
   const fileOpenings = new Map();
@@ -264,6 +265,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
             || entry.window?.dockOrder !== undefined || !element.isConnected) continue;
         const pane = layout.nodes[entry.target.paneId];
         if (pane?.host !== 'float' || !pane.rect) continue;
+        if (element.hasAttribute('data-dwe-snapped') || element.hasAttribute('data-dwe-snap-moving')) continue;
         const previous = window.sidebarShift;
         const paneX = previous?.paneId === pane.id && previous.x === pane.rect.x && previous.width === pane.rect.width
           ? previous.unclampedX : pane.rect.x;
@@ -372,6 +374,17 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       }, options);
       return () => lifetime.abort();
     },
+    placeInitial(entry, bounds) {
+      // A native review can already be mounted. A new file can still be
+      // waiting for React, so also carry the target through its first mount.
+      const side = bounds ? 'all' : undefined;
+      entry.snapReturnSize = undefined;
+      if (entry.window?.snapSide !== side) {
+        entry.window = { ...entry.window, snapSide: side };
+        persist(entry);
+      }
+      windows.get(entry)?.snap?.place(bounds);
+    },
     connect(entry, element) {
       const window = { entry, element, slot: slots.get(entry) };
       windows.set(entry, window);
@@ -379,11 +392,15 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       order = Math.max(order, shortcutOrder);
       element.setAttribute('data-dwe-file-preview-float', '');
       const disconnectInput = connectInput(window);
+      window.snap = snap && installFloatSnap(entry, element, {
+        ...snap, persist, motion: playFullMotion, refresh: () => backdrop?.schedule(),
+      });
       setState(window, { ...entry.window, shortcutOrder });
       if (!element.inert && !entry.window?.maximized) backdrop?.resume();
       publish();
       return () => {
         disconnectInput();
+        window.snap?.dispose();
         if (windows.get(entry) !== window) return;
         cancelMotion(window);
         delete entry.floatControls;
@@ -462,7 +479,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         : window.slot?.getBoundingClientRect());
       cancelMotion(window);
       window.sidebarShift = undefined;
-      const moved = onRestore?.(entry, positionProvided);
+      const moved = onRestore?.(entry, positionProvided, state?.maximized ?? entry.window.maximized);
       if (animateRestore) window.element.setAttribute(motionAttribute, '');
       setState(window, { ...entry.window, ...state, dockOrder: undefined });
       focus(entry);

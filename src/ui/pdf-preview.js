@@ -176,8 +176,13 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
         requestedWidth = next;
         restoring.current = true;
         clearTimeout(settle);
-        if (!committedWidth.current) setWidth(next);
-        else {
+        // A snap exposes just one settled width. Start its canvas update
+        // under the cover instead of waiting for the manual-resize debounce.
+        const snap = viewport.closest('[data-dwe-file-preview-float]')?.querySelector(':scope > .dwe-snap-cover:not([data-ready])');
+        if (!committedWidth.current || snap) {
+          if (committedWidth.current === next) restoring.current = !restorePosition(viewport, position);
+          else setWidth(next);
+        } else {
           // Let CSS fit the existing bitmaps while the edge is moving.
           // Rebuild the visible canvases only after the last sample.
           if (position.page) restorePosition(viewport, position);

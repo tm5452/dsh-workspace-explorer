@@ -1,15 +1,11 @@
+import { rightTrackWidth } from './sidebar-width.js';
+import { startConversationFade } from './conversation-layout.js';
 import { unit } from './panel-stack.js';
 const dockItems = ':is([data-dockkit-host="dock"], [data-dockkit-empty], [data-dockkit-divider])';
 const panelSelector = '[data-sidebar-right-panel]';
 const fullscreenPanel = '[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]';
 const toggleButtons = 'button:is([data-sidebar-right-expand], [data-sidebar-right-toggle], [data-dwe-sidebar-toggle-proxy])';
 const conversationWidthProperty = '--dwe-sidebar-conversation-width';
-
-function rightTrackWidth(columns) {
-  const match = typeof columns === 'string'
-    && columns.match(/(?:^|\s)(?:minmax\(\s*0(?:px)?\s*,\s*)?(\d+(?:\.\d+)?)px\s*\)?\s*(?:\[[^\]]*\]\s*)*$/);
-  return match ? Number(match[1]) : undefined;
-}
 
 export function installSidebarMotion(sidebar, syncStack) {
   const root = document.documentElement;
@@ -60,8 +56,7 @@ export function installSidebarMotion(sidebar, syncStack) {
     if (!motion) return;
     delete motion.frame.dataset.dweSidebarTrackInstant;
     clearTimeout(motion.waitForToggle);
-    motion.conversationTransition?.skipTransition();
-    if (motion.fadeScope) delete motion.fadeScope.dataset.dweSidebarConversationFade;
+    motion.conversationTransition?.cancel();
     releaseConversationWidth(motion);
   }
 
@@ -79,24 +74,9 @@ export function installSidebarMotion(sidebar, syncStack) {
     const commit = () => {
       if (allowed === motion) conversation.style.setProperty(conversationWidthProperty, targetWidth + 'px');
     };
-    const content = collapsed && conversation.querySelector('[data-conversation-content] [data-conversation-scroll]');
-    const scope = content && typeof content.startViewTransition === 'function' ? content : conversation;
-    if (typeof scope.startViewTransition !== 'function' || !motionOff() || reducedMotion.matches) {
-      commit();
-      return;
-    }
-    motion.fadeScope = scope;
-    scope.dataset.dweSidebarConversationFade = '';
-    try {
-      const transition = scope.startViewTransition(commit);
-      motion.conversationTransition = transition;
-      transition.ready.catch(() => {});
-      return transition.finished;
-    } catch {
-      delete scope.dataset.dweSidebarConversationFade;
-      motion.fadeScope = undefined;
-      commit();
-    }
+    if (!motionOff() || reducedMotion.matches) return commit();
+    motion.conversationTransition = startConversationFade(conversation, collapsed, commit);
+    return motion.conversationTransition?.finished;
   }
 
   function startSidebarToggle(motion) {

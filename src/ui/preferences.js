@@ -1,4 +1,4 @@
-import { buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
+import { sidebarPixelRange, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
   quickFloatMinimizeActions, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
 import { localHomeLabel } from './platform.js';
@@ -22,11 +22,17 @@ function PreferenceRow({ label, illustration, description, value, options, range
   const id = useId();
   const displayValue = range && value + (range.unit ?? '%');
   const control = { id, 'aria-describedby': description ? id + '-description' : undefined };
+  const slider = range && h('input', { ...control, type: 'range', min: range.min, max: range.max,
+    step: range.step ?? 1, value, 'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) });
   return h('div', { className: 'dwe-preference-row' },
     h(PreferenceLabel, { id, label, illustration, description }),
     range ? h('div', { className: 'dwe-preference-range' },
-      h('input', { ...control, type: 'range', min: range.min, max: range.max, step: range.step ?? 1, value,
-        'aria-valuetext': displayValue, onChange: event => change(event.target.valueAsNumber) }),
+      range.major ? h('div', { className: 'dwe-width-scale' }, slider,
+        h('div', { className: 'dwe-width-ticks', 'aria-hidden': true },
+          Array.from({ length: (range.max - range.min) / range.step + 1 }, (_, index) => {
+            const px = range.min + index * range.step;
+            return h('span', { key: px }, (index === 0 || px % range.major === 0) && h('b', null, px));
+          }))) : slider,
       h('output', { htmlFor: id }, displayValue))
       : options ? h('div', { className: 'dwe-preference-select' },
       h('select', { ...control, value, onChange: event => change(event.target.value) },
@@ -48,7 +54,7 @@ export function ExplorerPreferences({ preferences }) {
   const presetGroup = useId();
   const currentPreset = matchingFileOpenPreset(state);
   const { tabScope, gesturesEnabled, gestures, workspaceTabsAutoCollapse,
-    favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPercent, fileDoubleClick, motionEnabled } = state;
+    favoritesDisplay, workspaceButtonDisplay, conversationFileView, initialSidebarPixels, fileDoubleClick, motionEnabled } = state;
   const setting = (name, label, value, options, detail) => h(PreferenceRow, {
     label, value, options, ...detail, change: next => preferences.update({ [name]: next }),
   });
@@ -64,7 +70,7 @@ export function ExplorerPreferences({ preferences }) {
         h('div', { className: 'dwe-preference-rows' },
           setting('conversationFileView', '点击会话文件', conversationFileView, conversationFileViews),
           setting('autoPreview', '点击文件时自动开关预览窗', state.autoPreview, undefined,
-            { description: '开启后，选中文件时打开预览窗，取消选择时收起。关闭后，用文件浏览窗右下角的按钮手动开关。' }),
+            { description: '开启后，单击文件展开预览，取消选择时收起。右键和双击不展开预览。关闭后，用文件浏览窗右下角的按钮手动开关。' }),
           setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions))),
       h('div', { className: 'dwe-preference-motion' },
         h(PreferenceRow, {
@@ -74,11 +80,15 @@ export function ExplorerPreferences({ preferences }) {
     h('fieldset', null,
       h('legend', null, '通用布局'),
       h('div', { className: 'dwe-preference-rows' },
-        setting('initialSidebarPercent', '初始侧栏占窗口宽度', initialSidebarPercent, undefined,
-          { range: { min: 15, max: 80, step: 0.01 }, description: '首次使用时生效。已调整过的侧栏宽度会随布局保存。' }),
+        h(PreferenceRow, {
+          label: '右侧栏默认宽度', value: initialSidebarPixels,
+          range: { ...sidebarPixelRange, unit: ' px', major: 300 },
+          description: '实际宽度受宿主最小栏宽和可用空间限制。手动拖动后，当前布局会记住实际宽度。',
+          change: initialSidebarPixels => { setWidthFeedback(''); preferences.update({ initialSidebarPixels }); },
+        }),
         h('div', { className: 'dwe-apply-width' },
           h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
-            ? '已应用 ' + initialSidebarPercent + '%' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
+            ? '已应用 ' + initialSidebarPixels + ' px' : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
           h('span', { role: 'status' }, widthFeedback)),
         setting('fileGutter', '文件浏览两侧安全区', state.fileGutter, undefined,
           { range: { ...fileGutterRange, unit: ' px' },

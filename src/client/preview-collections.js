@@ -69,6 +69,7 @@ function restore(group, address, sessionId) {
     return {
       stack: { ...stack, active: active ?? stack.active },
       window: { maximized: maximized === true, dockOrder: Number.isSafeInteger(dockOrder) ? dockOrder : undefined,
+        snapSide: ['left', 'right', 'all'].includes(data.window?.snapSide) ? data.window.snapSide : undefined,
         restoreToInline: maximized === true && restoreToInline === true,
         minimizedFromInline: minimizedFromInline === true,
         shortcutOrder: Number.isSafeInteger(data.window?.shortcutOrder) ? data.window.shortcutOrder
@@ -155,9 +156,9 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
         const tabs = stack.tabs.map(({ file, root }) => ({ file: { absolute: file.absolute,
           origin: file.origin, originFolder: file.originFolder, originWorkspace: file.originWorkspace,
           originOutsideFolder: file.originOutsideFolder }, root }));
-        const { maximized, minimizedFromInline, shortcutOrder } = entry.window ?? {};
+        const { maximized, minimizedFromInline, shortcutOrder, snapSide } = entry.window ?? {};
         localStorage.setItem(entry.key, JSON.stringify({ tabs, floating: entry.shortcut?.floating,
-          window: { maximized, minimizedFromInline, shortcutOrder } }));
+          window: { maximized, minimizedFromInline, shortcutOrder, snapSide } }));
       }
       const index = new Set(shortcutAddresses(entry.group));
       const pinned = Boolean(stack.tabs.length && !entry.unpinned);

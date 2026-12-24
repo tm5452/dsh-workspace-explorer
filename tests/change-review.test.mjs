@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { diffRows } from '../src/ui/file-comparison.js';
 import { reviewTarget, reviewTurn, changesReviewPrefix } from '../src/client/change-review.js';
 import { diffKind, hasUnifiedDiff } from '../src/ui/review-button.js';
-import { scrollHorizontally } from '../src/ui/horizontal-wheel.js';
+import { scrollHorizontally, scrollSidebarTabs } from '../src/ui/horizontal-wheel.js';
 
 test('review routing accepts only the mounted session and a complete turn address', () => {
   const prefix = changesReviewPrefix + encodeURIComponent('s/中') + '/';
@@ -57,4 +57,21 @@ test('paired and unified changes retain offsets, context, empty edits and litera
   assert.equal(pairs[4].right.next, 9);
   assert.equal(pairs[5].right.text, '');
   assert.throws(() => diffRows([{ ...hunks[0], lines: ['invalid'] }], false));
+});
+
+test('native-only right sidebar strips scroll independently without folder titles', () => {
+  const strip = { scrollLeft: 0, scrollWidth: 500, clientWidth: 250,
+    scrollTo({ left }) { this.scrollLeft = left; } };
+  const event = { target: { closest: selector =>
+    selector === '[data-sidebar-right-panel] [data-dockkit-strip-tabs]' ? strip : null },
+    deltaX: 0, deltaY: 100, preventDefault() {}, stopPropagation() {} };
+  scrollSidebarTabs(event);
+  assert.equal(strip.scrollLeft, 36);
+  scrollSidebarTabs({ ...event, deltaX: -25, deltaY: 0 });
+  assert.equal(strip.scrollLeft, 11);
+  scrollSidebarTabs({ ...event, target: { closest: () => null } });
+  scrollSidebarTabs({ ...event, ctrlKey: true });
+  assert.equal(strip.scrollLeft, 11);
+  strip.scrollWidth = strip.clientWidth;
+  scrollSidebarTabs({ ...event, preventDefault: () => assert.fail('no overflow') });
 });

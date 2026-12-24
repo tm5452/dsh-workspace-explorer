@@ -99,7 +99,7 @@ function backdropFixture(t) {
     window.dispatchEvent(click);
     assert.equal(layer.hasAttribute('data-dwe-float-backdrop-visible'), false);
   }
-  return { open, visible, dismiss, backdrop };
+  return { open, visible, dismiss, backdrop, windows };
 }
 
 test('a late media fit can activate edge blur, dragging keeps it and resizing returns to coverage', t => {
@@ -164,4 +164,27 @@ test('only a direct conversation open forces blur for a small non-edge float', t
   assert.equal(visible(), true);
   other.window.maximized = true;
   assert.equal(visible(), false);
+});
+
+test('snapping excludes both forced and area blur until the float is dragged free', t => {
+  const { open, visible, backdrop, windows } = backdropFixture(t);
+  const bounds = rect(0, 0, 100, 100);
+  const entry = open('snapped', bounds);
+  const { element } = windows.get(entry);
+  backdrop.showFor(entry);
+  assert.equal(visible(), true);
+  element.toggleAttribute('data-dwe-snapped', true);
+  assert.equal(visible(), false);
+  backdrop.showFor(entry);
+  assert.equal(visible(), false);
+  element.toggleAttribute('data-dwe-snapped', false);
+  entry.window.snapSide = 'all';
+  element.toggleAttribute('data-dwe-snap-moving', true);
+  assert.equal(visible(), false);
+  element.toggleAttribute('data-dwe-snap-moving', false);
+  entry.window.snapSide = undefined;
+  Object.assign(bounds, rect(0, 0, 30, 40));
+  assert.equal(visible(), false);
+  Object.assign(bounds, rect(0, 0, 80, 80));
+  assert.equal(visible(), true);
 });

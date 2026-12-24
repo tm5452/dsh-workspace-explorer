@@ -525,6 +525,34 @@ test('floating windows share More and swap maximize for exit fullscreen without 
   }
 });
 
+test('address bar actions fold independently and reuse workspace and favorites behavior', async()=>{
+  await setup();
+  assert.equal(props.preferences.get().favoritesDisplay,'more');
+  assert.equal(props.preferences.get().workspaceButtonDisplay,'more');
+  const pref=props.preferences.get();
+  assert.equal(pref.initialSidebarPixels,500);
+  for (const px of [50,100,1500,51,1550]) {
+    props.preferences.update({initialSidebarPixels:px});
+    assert.equal(props.preferences.get().initialSidebarPixels,[51,1550].includes(px)?500:px);
+  }
+  props.favoritesDisplay=pref.favoritesDisplay;
+  props.workspaceButtonDisplay=pref.workspaceButtonDisplay;
+  render();
+  assert.ok(!by('dwe-favorites-tool')&&!by('dwe-scope-tool'));
+  toggleMore();
+  assert.equal(menu().groups[0].items.at(-1).id,'view');
+  assert.deepEqual(menu().groups[1].items.map(i=>i.id),['favorites','workspace-scope']);
+  assert.ok(option('favorites').submenu.content.p.nested);
+  assert.ok(option('view').submenu.items.length);
+  assert.equal(option('workspace-scope').checked,true);
+  menu().invoke('workspace-scope');render();
+  toggleMore();assert.equal(option('workspace-scope').checked,false);
+  props.favoritesDisplay='auto';render();
+  assert.ok(by('dwe-favorites-tool')&&!option('favorites')&&option('workspace-scope'));
+  assert.deepEqual(menu().groups[1].items.map(i=>i.id),['workspace-scope']);
+  props.workspaceButtonDisplay='auto';render();
+  assert.equal(menu().groups[1].label,'文件管理');
+});
 test('More toggles on a second click and keeps sort and layout choices in the view submenu',async()=>{
   await setup();
   const menuNode=()=>elem(n=>n.t.name==='FileMenu');
@@ -1180,12 +1208,37 @@ test('inline loading cover follows the active surface, disappears on close and r
   assert.ok(!cover().surface.ready);
 });
 
-test('direct file clicks replace the preview label and cover together outside the scrolling body',async()=>{
+test('context and double clicks highlight without starting a pending preview',async t=>{
   await setup();
+  t.mock.timers.enable({apis:['setTimeout']});
+  const click=detail=>{const item=row();item.p.onClick({...ev,type:'click',detail,currentTarget:item});render()};
+  click(1);
+  assert.ok(row().p['aria-pressed']);
+  t.mock.timers.tick(160);click(2);row().p.onDoubleClick(ev);render();
+  t.mock.timers.tick(300);render();
+  assert.equal(saved.state.previewOpen,false);
+  assert.equal(requests.filter(r=>r[0]==='float').length,1);
+  click(1);rightClick(row('draft'));t.mock.timers.tick(300);render();
+  assert.ok(row('draft').p['aria-pressed']);
+  assert.equal(saved.state.previewOpen,false);
+  menu().close();render();click(1);t.mock.timers.tick(199);render();
+  assert.equal(saved.state.previewOpen,false);
+  t.mock.timers.tick(1);render();
+  assert.equal(saved.state.previewOpen,true);
+  const previous=saved.state.previewStack.tabs[0];
+  rightClick(row('draft'));
+  assert.equal(saved.state.previewOpen,true);
+  assert.equal(saved.state.previewStack.tabs[0],previous);
+});
+
+test('direct file clicks replace the preview label and cover together outside the scrolling body',async t=>{
+  await setup();
+  t.mock.timers.enable({apis:['setTimeout']});
   for(const file of [name,'z.txt',name]) {
     const item=row(file);
     item.p.onClick({...ev,type:'click',detail:1,currentTarget:item});
     render();
+    t.mock.timers.tick(200);render();
     const panel=by('dwe-preview');
     const cover=panel.kids.find(child=>child?.t?.name==='InlinePreviewLoadingCover');
     assert.ok(cover);
