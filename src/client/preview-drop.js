@@ -48,6 +48,14 @@ export function isDesktopFileDrag(event) {
     && !types.includes('application/x-dsh-file') && !types.includes('application/x-dsh-workspace-explorer-file');
 }
 
+// The native attachment overlay listens for a bubbling drop or a window
+// dragend. OS drags end outside the page, so finish only drops we consume.
+// Never forward the original files to DSH a second time.
+export function consumeDesktopDrop(event) {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  window.dispatchEvent(new (window.DragEvent ?? Event)('dragend'));
+}
 export function installDesktopPreviewDrop(mounted, openFiles) {
   const lifetime = new AbortController();
   const capture = { signal: lifetime.signal, capture: true };
@@ -85,13 +93,12 @@ export function installDesktopPreviewDrop(mounted, openFiles) {
     const sessionId = mounted.getSnapshot();
     const page = previewPageAt(event.target, sessionId);
     if (!page) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
     const { dwePreviewPane: paneId, dwePreviewPage: address } = page.dataset;
     const paths = [...event.dataTransfer.files].map(file => {
       try { return localPath(window.__DSH_HOST_PATHS__.pathFor(file)); }
       catch { return null; }
     }).filter(Boolean);
+    consumeDesktopDrop(event);
     const lookup = new AbortController();
     const { signal } = lookup;
     pending.add(lookup);

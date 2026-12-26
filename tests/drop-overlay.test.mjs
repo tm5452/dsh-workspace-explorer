@@ -183,18 +183,30 @@ test('the detached rail accepts tab and desktop references only inside the conve
   const paths = [];
   const dispose = installConversationPathDrop({ getSnapshot: () => 'one', subscribe: () => () => {} },
     () => ({ focus() {}, addFiles: files => paths.push(files[0].ref) }));
-  const dispatch = type => {
+  const dispatch = (type, handled = true) => {
     const e = new Event(type, { cancelable: true });
     Object.defineProperties(e, { isTrusted: { value: true }, target: { value: button },
       clientX: { value: 780 }, clientY: { value: 185 },
       dataTransfer: { value: { types: ['Files'], files: [{ name: 'a.xlsx' }], items: [] } } });
     document.dispatchEvent(e);
-    assert.equal(e.defaultPrevented, true);
+    assert.equal(e.defaultPrevented, handled);
   };
+  // DSH arms on dragover and clears on either a native drop or window dragend.
+  let attached = 0, ended = 0, visible = false;
+  document.addEventListener('dragover', () => { visible = true; });
+  document.addEventListener('drop', () => { attached++; visible = false; });
+  window.addEventListener('dragend', () => { ended++; visible = false; });
   dispatch('dragover');
+  assert.equal(visible, true);
+  assert.equal(ended, 0);
   assert.equal(active(body.children[0]), true);
   dispatch('drop');
   assert.deepEqual(paths, ['@/demo/a.xlsx']);
+  assert.deepEqual({ visible, attached, ended }, { visible: false, attached: 0, ended: 1 });
+  window.__DSH_HOST_PATHS__.pathFor = () => '';
+  dispatch('dragover');
+  dispatch('drop', false);
+  assert.deepEqual({ visible, attached, ended }, { visible: false, attached: 1, ended: 1 });
   assert.equal(body.children.length, 0);
   dispose();
 });
@@ -280,4 +292,38 @@ test('folder drag resolves visible strips by session and pane, including detache
   assert.equal(sourceStrip(source(owner, 'right'), 'one'), right);
   assert.equal(sourceStrip(source(null, 'old'), 'one'), visible);
   assert.equal(sourceStrip(source(other, 'right'), 'one'), undefined);
+});
+
+test('desktop preview resets the native overlay before lookup without attaching the file', async t => {
+  setup();
+  const { disks } = await import('../src/ui/workspace.js');
+  let resolve;
+  t.mock.method(disks, 'locate', () => new Promise(done => { resolve = done; }));
+  const page = new Node();
+  page.dataset = { dwePreviewSession: 'one', dwePreviewPage: 'preview' };
+  page.getClientRects = () => [{}];
+  page.closest = sel => sel === '[data-dwe-preview-page]' ? page : null;
+  const opened = [];
+  t.after(installDesktopPreviewDrop({ getSnapshot: () => 'one', subscribe: () => () => {} },
+    files => opened.push(files)));
+  let ended = 0, attached = 0;
+  window.addEventListener('dragend', () => ended++);
+  document.addEventListener('drop', () => attached++);
+  window.__DSH_HOST_PATHS__.pathFor = () => '/demo/a.txt';
+  const drop = (trusted, types) => {
+    const event = new Event('drop', { cancelable: true });
+    Object.defineProperties(event, { isTrusted: { value: trusted }, target: { value: page },
+      dataTransfer: { value: { types, files: [{}] } } });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(drop(false, ['Files']), false);
+  assert.equal(drop(true, ['Files', 'application/x-dsh-file']), false);
+  assert.equal(ended, 0);
+  assert.equal(drop(true, ['Files']), true);
+  assert.deepEqual([ended, attached, opened.length], [1, 2, 0]);
+  resolve({ type: 'file', name: 'a.txt', path: '/demo/a.txt' });
+  await new Promise(done => setImmediate(done));
+  assert.equal(opened[0][0].absolute, '/demo/a.txt');
+  assert.equal(ended, 1);
 });

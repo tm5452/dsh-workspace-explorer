@@ -2,7 +2,7 @@ import { createTabDragIcon } from './drag-icon.js';
 import { disks } from './workspace.js';
 import { localPath, pathName, underPath } from './navigation.js';
 import { createDropFrame } from './drop-overlay.js';
-import { createPreviewPageOverlay, isDesktopFileDrag, previewPageAt, visiblePreviewPage } from '../client/preview-drop.js';
+import { consumeDesktopDrop, createPreviewPageOverlay, isDesktopFileDrag, previewPageAt, visiblePreviewPage } from '../client/preview-drop.js';
 
 const { useEffect, useRef } = react;
 const dragType = 'application/x-dsh-workspace-explorer-file';
@@ -183,8 +183,7 @@ export function installConversationPathDrop(mounted, getInput) {
     try {
       if (!insertPaths(getInput(sessionId), items)) return;
     } catch { return; }
-    event.preventDefault();
-    event.stopImmediatePropagation();
+    consumeDesktopDrop(event);
   }
 
   const stop = mounted.subscribe(reset);
