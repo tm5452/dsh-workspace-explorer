@@ -1,3 +1,4 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { pdfAssetsPath } from '../document-types.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
 import { pdfPageAt, pdfZoomStep, previewTopInset, usePreviewZoom } from './preview-zoom.js';
@@ -42,6 +43,7 @@ function loadRuntime() {
 const pageBatch = 24;
 
 const PdfPage = react.memo(function PdfPage({ pdf, number, initialSize, width, visible, renderZoom, position, onReady }) {
+  useExplorerLocale();
   const [size, setSize] = useState(() => position.sizes?.get(number) ?? initialSize);
   const [failed, setFailed] = useState(false);
   const bitmapHost = useRef(null);
@@ -97,8 +99,8 @@ const PdfPage = react.memo(function PdfPage({ pdf, number, initialSize, width, v
     style: { aspectRatio: size.width + ' / ' + size.height,
       '--dwe-fit-width': size.width + 'px', '--dwe-fit-height': size.height + 'px',
       '--dwe-preview-zoom': 'var(--dwe-pdf-scale, ' + fit + ')' },
-  }, visible && h('div', { ref: bitmapHost, className: 'dwe-pdf-bitmap', role: 'img', 'aria-label': '文档第 ' + number + ' 页', hidden: failed }),
-  failed && h('p', { className: 'dwe-preview-hint' }, '第 ' + number + ' 页无法显示'));
+  }, visible && h('div', { ref: bitmapHost, className: 'dwe-pdf-bitmap', role: 'img', 'aria-label': trExplorer('ui.pageNumber', { n: number }), hidden: failed }),
+  failed && h('p', { className: 'dwe-preview-hint' }, trExplorer('ui.page') + number + trExplorer('ui.unavailable')));
 });
 
 function rememberPosition(viewport, position) {
@@ -125,16 +127,16 @@ function restorePosition(viewport, position) {
 // and panning never include a toolbar. Wheel feedback renders only this group.
 function PdfZoomControls({ viewport, renderAtZoom, position }) {
   const { scale, change } = usePreviewZoom(viewport, renderAtZoom, position);
-  const toggle = scale == null ? '显示原始大小 (100%)' : '适合宽度';
+  const toggle = scale == null ? trExplorer('ui.actualSize100') : trExplorer('ui.fitWidth');
   const step = (direction, label) => h('button', {
     type: 'button', title: label, 'aria-label': label, className: 'dwe-zoom-step',
     disabled: scale != null && pdfZoomStep(scale, direction) == null, onClick: () => change(direction),
   });
-  return h('div', { className: 'dwe-zoom-controls', role: 'group', 'aria-label': 'PDF 缩放' },
-    step(-1, '缩小'),
+  return h('div', { className: 'dwe-zoom-controls', 'data-dwe-pdf-zoom': '', role: 'group', 'aria-label': trExplorer('ui.pdfZoom') },
+    step(-1, trExplorer('ui.zoomOut')),
     h('button', { type: 'button', className: 'dwe-zoom-value', title: toggle, 'aria-label': toggle,
       onClick: () => change(0) }, scale == null ? 'Fit' : Math.round(scale * 100) + '%'),
-    step(1, '放大'));
+    step(1, trExplorer('ui.zoomIn')));
 }
 
 function PdfPages({ pdf, initialSize, position, onReady }) {
@@ -176,8 +178,13 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
         requestedWidth = next;
         restoring.current = true;
         clearTimeout(settle);
-        if (!committedWidth.current) setWidth(next);
-        else {
+        // A snap exposes just one settled width. Start its canvas update
+        // under the cover instead of waiting for the manual-resize debounce.
+        const snap = viewport.closest('[data-dwe-file-preview-float]')?.querySelector(':scope > .dwe-snap-cover:not([data-ready])');
+        if (!committedWidth.current || snap) {
+          if (committedWidth.current === next) restoring.current = !restorePosition(viewport, position);
+          else setWidth(next);
+        } else {
           // Let CSS fit the existing bitmaps while the edge is moving.
           // Rebuild the visible canvases only after the last sample.
           if (position.page) restorePosition(viewport, position);
@@ -233,7 +240,7 @@ function PdfPages({ pdf, initialSize, position, onReady }) {
     return () => observer.disconnect();
   }, [count, measured, pdf]);
 
-  const pages = h('div', { className: 'dwe-pdf-scroll', ref: scroll, tabIndex: 0, 'aria-label': '文档预览，共 ' + pdf.numPages + ' 页' },
+  const pages = h('div', { className: 'dwe-pdf-scroll', ref: scroll, tabIndex: 0, 'aria-label': trExplorer('ui.pageCount', { n: pdf.numPages }) },
     measured && Array.from({ length: count }, (_, index) => h(PdfPage, {
       key: index + 1, pdf, number: index + 1, initialSize, width, renderZoom, position, onReady, visible: visible.has(index + 1),
     })),
@@ -255,7 +262,7 @@ export function PdfPreview({ source, standalone, position, beforePresent, onRead
       try {
         const { getDocument, PDFDataRangeTransport } = await loadRuntime();
         if (signal.aborted) return;
-        if (!Number.isSafeInteger(source.size) || source.size <= 0) throw new Error('文档为空');
+        if (!Number.isSafeInteger(source.size) || source.size <= 0) throw new Error(trExplorer('ui.emptyDocument'));
         const range = new PDFDataRangeTransport(source.size, null);
         range.abort = () => controller.abort();
         range.requestDataRange = (begin, end) => {
@@ -265,10 +272,10 @@ export function PdfPreview({ source, standalone, position, beforePresent, onRead
             const response = await fetch(source.url, { signal, headers: { Range: 'bytes=' + span } });
             if (response.status !== 206 || response.headers.get('content-range') !== expected) {
               await response.body?.cancel();
-              throw new Error('无法读取文档分段');
+              throw new Error(trExplorer('ui.cannotReadDocumentSection'));
             }
             const chunk = new Uint8Array(await response.arrayBuffer());
-            if (chunk.length !== end - begin) throw new Error('文档分段不完整');
+            if (chunk.length !== end - begin) throw new Error(trExplorer('ui.incompleteDocumentSection'));
             if (!signal.aborted) range.onDataRange(begin, chunk);
           })().catch(() => {
             if (signal.aborted) return;
@@ -309,5 +316,5 @@ export function PdfPreview({ source, standalone, position, beforePresent, onRead
   }, [failed, onReady]);
 
   if (failed) return h(PreviewUnavailable, { standalone });
-  return document ? h(PdfPages, { ...document, position: reading, onReady }) : h('p', { className: 'dwe-preview-hint', role: 'status' }, '正在加载文档页面…');
+  return document ? h(PdfPages, { ...document, position: reading, onReady }) : h('p', { className: 'dwe-preview-hint', role: 'status' }, trExplorer('ui.loadingPages'));
 }

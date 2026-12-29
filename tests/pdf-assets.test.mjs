@@ -5,7 +5,7 @@ import { registerPdfAssets } from '../src/host/pdf-assets.js';
 
 test('the PDF route serves the bundled runtime and supporting assets', async () => {
   let route;
-  registerPdfAssets({ connection: { fetch: { register: handler => { route = handler; } } } });
+  registerPdfAssets({ connection: { fetch: { register: handler => { route = handler; } } } }, { allows: () => true });
   const request = file => {
     const url = new URL(route.path, 'https://example.test');
     url.searchParams.set('file', file);

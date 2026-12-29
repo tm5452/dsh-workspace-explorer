@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 export function createNativeFileOpener(ctx) {
   const openers = new Map();
 
@@ -20,7 +21,7 @@ export function createNativeFileOpener(ctx) {
 
   return async (path, action) => {
     const open = openers.get('desktopFiles') ?? openers.get('session');
-    if (!open) throw new Error('当前 DSH 未提供本机文件打开接口');
+    if (!open) throw new Error(trExplorer('ui.thisVersionOfDSHCannotOpen'));
     const result = await open({ path, action });
     if (!result.ok) throw result.error;
   };

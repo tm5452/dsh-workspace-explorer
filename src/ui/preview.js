@@ -1,3 +1,5 @@
+import { t as trExplorer, useExplorerLocale, previewText } from '../locales/index.js';
+import { installScrollThumbs } from './scroll-thumbs.js';
 import { PREVIEW_IDS, previewBodies, previewDefinitions } from '../vendor/ui/views.js';
 import { officeExtensions } from '../document-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
@@ -18,16 +20,16 @@ import { icon } from './interface-icon.js';
 
 const { createElement: h, useEffect, useRef, useState } = react;
 const coverActions = {
-  [PREVIEW_IDS.archive]: '解压预览',
-  [PREVIEW_IDS.model]: '查看模型',
-  [PREVIEW_IDS.font]: '查看字样',
-  [PREVIEW_IDS.subtitle]: '查看字幕',
-  [PREVIEW_IDS.toml]: '查看配置',
-  [PREVIEW_IDS.vcd]: '查看波形',
-  [PREVIEW_IDS.jcamp]: '查看光谱',
-  [PREVIEW_IDS.kicad]: '查看电路图',
-  [PREVIEW_IDS.ihex]: '查看固件',
-  [PREVIEW_IDS.dfu]: '查看固件',
+  get [PREVIEW_IDS.archive]() { return trExplorer('ui.previewArchive'); },
+  get [PREVIEW_IDS.model]() { return trExplorer('ui.viewModel'); },
+  get [PREVIEW_IDS.font]() { return trExplorer('ui.viewFontSample'); },
+  get [PREVIEW_IDS.subtitle]() { return trExplorer('ui.viewSubtitles'); },
+  get [PREVIEW_IDS.toml]() { return trExplorer('ui.viewConfiguration'); },
+  get [PREVIEW_IDS.vcd]() { return trExplorer('ui.viewWaveform'); },
+  get [PREVIEW_IDS.jcamp]() { return trExplorer('ui.viewSpectrum'); },
+  get [PREVIEW_IDS.kicad]() { return trExplorer('ui.viewSchematic'); },
+  get [PREVIEW_IDS.ihex]() { return trExplorer('ui.viewFirmware'); },
+  get [PREVIEW_IDS.dfu]() { return trExplorer('ui.viewFirmware'); },
 };
 
 export class PreviewBoundary extends react.Component {
@@ -76,7 +78,7 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
   const scroll = useRef(null);
   const { modified, reset } = useMediaViewport(scroll);
   return h(react.Fragment, null,
-    h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': '图片预览' },
+    h('div', { className: 'dwe-image-scroll', ref: scroll, tabIndex: 0, 'aria-label': trExplorer('ui.imagePreview') },
       h('img', {
         className: 'dwe-image', src: url, alt: name, decoding: 'async', fetchPriority: 'high', draggable: false, 'data-dwe-zoom-surface': '',
         onLoad: async ({ currentTarget: image }) => {
@@ -87,7 +89,7 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
       })),
     h('div', { className: 'dwe-zoom-controls' },
       h('button', {
-        type: 'button', className: 'dwe-image-fit', title: '贴合窗口', 'aria-label': '贴合窗口',
+        type: 'button', className: 'dwe-image-fit', title: trExplorer('ui.fitToWindow'), 'aria-label': trExplorer('ui.fitToWindow'),
         disabled: !modified, onClick: reset,
       }, icon('image-fit', 18))));
 }
@@ -95,6 +97,7 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
 export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,
   onConfirm, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize,
 }) {
+    useExplorerLocale();
   const dot = file.name.lastIndexOf('.');
   const extension = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '';
   const mediaType = thumbnailType(file.name);
@@ -110,6 +113,7 @@ export function Preview({ file, root, openImmediately = false, confirmed = openI
 }
 
 function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extension, mime, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize }) {
+  useExplorerLocale();
   const [result, setResult] = useState({ kind: 'loading' });
   const isHtml = extension === 'html' || extension === 'htm';
   const definition = previewDefinitions.find(entry => entry.extensions.includes(extension));
@@ -136,7 +140,12 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
           await beforePresent?.();
           if (signal.aborted) return;
           if (isHtml) {
-            objectUrl = URL.createObjectURL(new Blob([data], { type: 'text/html' }));
+            // Keep the original bytes, encoding and opaque-origin iframe.
+            // This local script only paints scrollbars inside the sandbox.
+            const dark = document.body.hasAttribute('data-ds-dark-theme');
+            const thumbs = '<script>document.documentElement.toggleAttribute("data-dwe-dark-scroll",' +
+              dark + ');(' + installScrollThumbs.toString() + ')(document,true)</script>';
+            objectUrl = URL.createObjectURL(new Blob([data, thumbs], { type: 'text/html' }));
             setResult({ kind: 'html', url: objectUrl });
           } else {
             setResult({ kind: 'vendor', Body, data });
@@ -179,7 +188,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
     key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately, onQuote, beforePresent, onReady,
   });
   if (waiting) {
-    const label = isHtml ? '打开网页预览' : coverActions[definition?.id] ?? '查看预览';
+    const label = isHtml ? trExplorer('ui.openWebPreview') : coverActions[definition?.id] ?? trExplorer('ui.showPreview');
     return h(PreviewCover, { file, root, label, start: onConfirm });
   }
   if (isOffice) return h(OfficePreview, {
@@ -193,6 +202,7 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
       });
     case 'vendor':
       return h(result.Body, {
+        t: previewText,
         content: { kind: 'bytes', data: result.data }, resourceAddress: file.address, wrap: true,
         detailInitiallyOpen: openImmediately, detailToggleIcon: definition?.id === PREVIEW_IDS.archive ? icon('preview', 18) : undefined,
       });
@@ -207,6 +217,6 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
       return h(PreviewUnavailable, { standalone: openImmediately, error: result.error });
     default:
       return h('p', { className: 'dwe-preview-hint', role: 'status' },
-        isDocument ? '正在加载文档…' : '正在读取文件…');
+        isDocument ? trExplorer('ui.loadingDocument') : trExplorer('ui.readingFile'));
   }
 }

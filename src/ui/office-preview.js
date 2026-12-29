@@ -1,6 +1,8 @@
+import { t as trExplorer } from '../locales/index.js';
+import { installScrollThumbs } from './scroll-thumbs.js';
 import { officeAssetsPath } from '../document-types.js';
 import { previewMovedEvent } from './preview-surface.js';
-import { prepareOfficeFrame } from './office-frame.js';
+import { installOutlineDismissal, prepareOfficeFrame } from './office-frame.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
 import { disks } from './workspace.js';
 import { selectionElement, selectionOffset, usePreviewQuote } from './preview-quote.js';
@@ -15,23 +17,23 @@ function wordTablePoint(element) {
   const numbered = table.closest('[data-dwe-word-table]');
   const outer = numbered?.querySelector('table.de-tbl');
   const number = numbered?.dataset.dweWordTable;
-  const parts = [number ? `正文第 ${number} 个表格` : '表格'];
+  const parts = [number ? trExplorer('ui.table', { p0: number }) : trExplorer('ui.table2')];
   const nested = [];
   for (let current = cell; current;) {
     const grid = current.closest('table.de-tbl');
     const parentCell = grid.parentElement.closest('td, th');
-    nested.unshift(`第 ${current.parentElement.rowIndex + 1} 行第 ${current.cellIndex + 1} 个单元格`);
+    nested.unshift(trExplorer('ui.rowCell', { p0: current.parentElement.rowIndex + 1, p1: current.cellIndex + 1 }));
     if (grid === outer || !parentCell) break;
     const children = [...parentCell.querySelectorAll('table.de-tbl')]
       .filter(item => item.parentElement.closest('td, th') === parentCell);
-    nested.unshift(`第 ${children.indexOf(grid) + 1} 个内嵌表格`);
+    nested.unshift(trExplorer('ui.nestedTable', { p0: children.indexOf(grid) + 1 }));
     current = parentCell;
   }
   const paragraph = element.closest('.de-p');
   const paragraphs = [...cell.querySelectorAll('.de-p')].filter(item => item.closest('td, th') === cell);
   const index = paragraphs.indexOf(paragraph);
   parts.push(...nested);
-  if (index >= 0) parts.push(`单元格内第 ${index + 1} 段`);
+  if (index >= 0) parts.push(trExplorer('ui.cellParagraph', { p0: index + 1 }));
   return { position: parts.join(' · '), container: index >= 0 ? paragraph : cell };
 }
 
@@ -41,18 +43,18 @@ function officePoint(node, offset, end = false) {
   if (!page) return;
   const section = element.closest('[data-pa], [data-sid], [data-top]');
   const { page: pageNumber, slide } = page.dataset;
-  const position = pageNumber ? `预览第 ${pageNumber} 页` : `第 ${slide} 张幻灯片`;
+  const position = pageNumber ? trExplorer('ui.previewPage', { p0: pageNumber }) : trExplorer('ui.slide', { p0: slide });
   const table = pageNumber && wordTablePoint(element);
   if (table) {
     const character = Math.max(1, selectionOffset(table.container, node, offset) + Number(!end));
-    return `${position} · ${table.position} · 第 ${character} 字符`;
+    return trExplorer('ui.character', { p0: position, p1: table.position, p2: character });
   }
   if (!section || !page.contains(section)) return position;
   const { pa, sid, top } = section.dataset;
   const id = pageNumber ? pa : sid ?? top;
   if (id === undefined) return position;
   const character = Math.max(1, selectionOffset(section, node, offset) + Number(!end));
-  return `${position} · ${pageNumber ? '段落' : '对象'} ${id} · 第 ${character} 字符`;
+  return trExplorer('ui.character2', { p0: position, p1: pageNumber ? trExplorer('ui.paragraph') : trExplorer('ui.object'), p2: id, p3: character });
 }
 
 function columnName(index) {
@@ -79,7 +81,7 @@ function sheetTextSelection(selection, event, range) {
   const address = field.dataset.dweCell ?? workbook?.querySelector('.de-grid')?.dataset.dweActiveCell;
   if (!name || !address) return;
   const [row, col] = address.split(',').map(Number);
-  return { text: selection.toString(), location: `${name}!${cellAddress(row, col)} · 单元格内文字`,
+  return { text: selection.toString(), location: trExplorer('ui.cellText', { p0: name, p1: cellAddress(row, col) }),
     rect: range.getClientRects()[0] };
 }
 
@@ -109,7 +111,7 @@ function officeAppearance(surface) {
   const start = parseFloat(style?.getPropertyValue('--dwe-preview-action-inset')) || 10;
   // Read the layout overlap, independent of any in-progress window scale.
   const inset = Math.max(0, -parseFloat(style?.marginBlockStart) || 0);
-  return { dark: darkTheme(), inset, outlineTop: start };
+  return { dark: darkTheme(), inset, outlineTop: start, motionOff: document.documentElement.hasAttribute('data-dwe-motion-off') };
 }
 
 export function OfficePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
@@ -131,7 +133,7 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
     const from = officePoint(range.startContainer, range.startOffset);
     const to = officePoint(range.endContainer, range.endOffset, true);
     if (!from || !to) return;
-    return { text: selection.toString(), location: from === to ? from : from + ' 至 ' + to,
+    return { text: selection.toString(), location: from === to ? from : from + trExplorer('ui.to') + to,
       rect: range.getClientRects()[0] };
   }, frame, src);
 
@@ -186,11 +188,12 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
     if (!src) return;
     let ready = false;
     let lastAppearance;
+    let disposeFrame;
     const controller = new AbortController();
     const update = () => {
       if (!ready || !surface.current?.isConnected) return;
       const appearance = officeAppearance(surface.current);
-      if (lastAppearance?.dark === appearance.dark && lastAppearance.inset === appearance.inset &&
+      if (lastAppearance?.dark === appearance.dark && lastAppearance.motionOff === appearance.motionOff && lastAppearance.inset === appearance.inset &&
           lastAppearance.outlineTop === appearance.outlineTop) return;
       lastAppearance = appearance;
       frame.current?.contentWindow?.postMessage({ type: 'dwe-office-appearance', ...appearance }, location.origin);
@@ -199,7 +202,7 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
       setFailure(new Error(message));
       setStatus('failed');
     }
-    let bootTimer = setTimeout(() => fail('Office 阅读器启动超时，请重试'), 15_000);
+    let bootTimer = setTimeout(() => fail(trExplorer('ui.officeReaderStartupTimedOutTry')), 15_000);
     window.addEventListener('message', event => {
       if (!frame.current || event.source !== frame.current.contentWindow
         || event.origin !== location.origin || event.data?.type !== 'dwe-office-state') return;
@@ -211,13 +214,23 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
         frame.current.contentWindow.postMessage({
           type: 'dwe-office-open', file: src.file, name, ...officeAppearance(surface.current),
         }, location.origin);
-        bootTimer = setTimeout(() => fail('Office 阅读器启动超时，请重试'), 15_000);
+        bootTimer = setTimeout(() => fail(trExplorer('ui.officeReaderStartupTimedOutTry')), 15_000);
       } else if (event.data.state === 'ready') {
         ready = true;
+        disposeFrame?.();
+        const doc = frame.current.contentDocument;
+        if (doc?.body) {
+          const disposeThumbs = installScrollThumbs(doc, true);
+          const disposeOutline = installOutlineDismissal(doc, document);
+          disposeFrame = () => {
+            disposeThumbs?.();
+            disposeOutline();
+          };
+        }
         update();
-        bootTimer = setTimeout(() => fail('Office 文档解析超时，请重试'), 90_000);
+        bootTimer = setTimeout(() => fail(trExplorer('ui.documentParsingTimedOutTryAgain')), 90_000);
       } else if (event.data.state === 'loaded') setStatus('loaded');
-      else if (event.data.state === 'failed') fail(event.data.message || 'Office 文档解析失败，请确认文件格式或加密状态');
+      else if (event.data.state === 'failed') fail(event.data.message || trExplorer('ui.cannotParseDocumentCheckFileFormat'));
     }, { signal: controller.signal });
     // A cached iframe can move between the inline and standalone hosts
     // without resizing. Update the document inset only when its owner moves.
@@ -226,21 +239,23 @@ export function OfficePreview({ file, root, standalone, onQuote, beforePresent, 
       if (reader && event.target === reader.closest('.dwe-preview-surface') && reader.closest('.dwe-preview-body')) update();
     }, { signal: controller.signal });
     const theme = new MutationObserver(update);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dwe-motion-off'] });
     theme.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
     return () => {
       clearTimeout(bootTimer);
       controller.abort();
+      disposeFrame?.();
       theme.disconnect();
     };
   }, [src, name]);
 
   if (status === 'failed') return h(PreviewUnavailable, { standalone, error: failure });
-  return h('div', { ref: surface, className: 'dwe-office-preview', 'data-dwe-outline': /\.docx?$/i.test(name) || undefined },
+  return h('div', { ref: surface, className: 'dwe-office-preview' },
     src && h('iframe', {
       ref: frame, src: src.url, srcDoc: src.document, title: name, className: 'dwe-office-frame',
       sandbox: 'allow-scripts allow-same-origin', referrerPolicy: 'no-referrer',
       'data-loading': status === 'loading' || undefined,
     }),
-    status === 'loading' && h('p', { className: 'dwe-preview-hint', role: 'status' }, '正在打开 Office 文档…'),
+    status === 'loading' && h('p', { className: 'dwe-preview-hint', role: 'status' }, trExplorer('ui.openingOfficeDocument')),
     quoteButton);
 }

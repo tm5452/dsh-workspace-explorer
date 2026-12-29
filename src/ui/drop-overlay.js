@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 // Keep the hit rectangle stationary. Only the inner card scales on entry.
 export function createDropHint(frame) {
   const area = document.createElement('div');
@@ -34,9 +35,9 @@ export function createDropHint(frame) {
 }
 
 const labels = {
-  conversation: '引用到会话',
-  tabs: '在新标签中打开文件夹',
-  shortcut: '在此窗格打开',
+  get conversation() { return trExplorer('ui.referenceInChat'); },
+  get tabs() { return trExplorer('ui.openFolderInNewTab'); },
+  get shortcut() { return trExplorer('ui.openInThisPane'); },
 };
 
 export function createDropFrame(kind) {
@@ -78,7 +79,7 @@ export function createSidebarDropOverlay() {
       frame.style.left = (right?.width && right.left > left ? right.left : (left + innerWidth) / 2) + 'px';
       bounds = undefined;
     },
-    show(x, y, { label = '拖到此处打开文件', covered = false } = {}) {
+    show(x, y, { label = trExplorer('ui.dropHereToOpen'), covered = false } = {}) {
       // The sidebar can be closed, so measure the original frame after attaching it.
       if (!frame.isConnected) document.body.append(frame);
       const active = !covered && contains(x, y);

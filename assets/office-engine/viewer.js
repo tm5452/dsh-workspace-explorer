@@ -59,6 +59,7 @@
     setAppearance(dark, topInset, outlineTop);
     window.addEventListener('message', event => {
       if (event.source !== parent || event.origin !== origin || event.data?.type !== 'dwe-office-appearance') return;
+      document.documentElement.toggleAttribute('data-dwe-motion-off', event.data.motionOff === true);
       setAppearance(event.data.dark === true, event.data.inset, event.data.outlineTop);
     });
 

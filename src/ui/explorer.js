@@ -1,3 +1,5 @@
+import { copyPathText } from '../browser-tools.js';
+import { t as trExplorer, localText, useExplorerLocale, currentLanguage } from '../locales/index.js';
 import { previewActions } from './preview-actions.js';
 import { isOfficeSheet } from '../document-types.js';
 import { readPreviewRow, positionPreviewRow, watchPreviewRow, retainPreviewClick } from './preview-row-position.js';
@@ -26,14 +28,21 @@ import { ExtensionButtons, folderExtensionContext, IconButton, PreviewExtensionB
 import { extensionAreas } from '../extensions/registry.js';
 
 const { createElement: h, useEffect, useLayoutEffect, useRef, useState, useCallback, useSyncExternalStore } = react;
-const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const collator = (() => {
+  const cache = new Map();
+  return () => {
+    const lang = currentLanguage();
+    if (!cache.has(lang)) cache.set(lang, new Intl.Collator(lang, { numeric: true, sensitivity: 'base' }));
+    return cache.get(lang);
+  };
+})();
 
 function tool(name, label, onClick, disabled = false, pressed, expanded) {
   return h(IconButton, { name: name === 'star' && pressed ? 'star-on' : name === 'preview' ? 'preview-pane' : name, label, onClick, disabled, pressed, expanded, toolId: name });
 }
 
 function compareEntries(a, b) {
-  return Number(b.type === 'directory') - Number(a.type === 'directory') || collator.compare(a.name, b.name);
+  return Number(b.type === 'directory') - Number(a.type === 'directory') || collator().compare(a.name, b.name);
 }
 
 function compareModified(a, b) {
@@ -47,11 +56,11 @@ function canModify(entry) {
 }
 
 function entryType(entry) {
-  if (entry.type === 'drive') return '磁盘';
-  if (entry.type === 'directory') return '文件夹';
-  if (entry.type !== 'file') return '其他';
+  if (entry.type === 'drive') return trExplorer('ui.drive');
+  if (entry.type === 'directory') return trExplorer('ui.folder');
+  if (entry.type !== 'file') return trExplorer('ui.other');
   const dot = entry.name.lastIndexOf('.');
-  return dot > 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() + ' 文件' : '文件';
+  return dot > 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() + trExplorer('ui.file') : trExplorer('ui.file2');
 }
 
 function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, root }) {
@@ -73,9 +82,9 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
   const crumbs = [];
   for (let item = path; item && !samePath(item, root); item = parentOf(item)) crumbs.unshift(item);
   const folded = crumbs.length > 3 && expandedPath !== path;
-  const baseLabel = root ? pathName(root) : workspaceMode ? '工作区不可用' : localHomeLabel;
+  const baseLabel = root ? pathName(root) : workspaceMode ? trExplorer('ui.workspaceUnavailable') : localText(localHomeLabel);
   return h('nav', {
-    ref, className: 'dwe-path', 'aria-label': '当前文件夹路径', title: path ?? baseLabel,
+    ref, className: 'dwe-path', 'aria-label': trExplorer('ui.currentFolderPath'), title: path ?? baseLabel,
   },
   h('button', {
     type: 'button', onClick: () => navigate(root), 'aria-current': crumbs.length === 0 ? 'location' : undefined,
@@ -83,7 +92,7 @@ function Breadcrumb({ path, navigate, dragFolder, showPathMenu, workspaceMode, r
     onContextMenu: root ? event => showPathMenu(event, root) : undefined,
     draggable: Boolean(root) && !isLinux, [isLinux ? 'onPointerDown' : 'onDragStart']: root ? event => dragFolder(event, root) : undefined,
   }, root ? fileIcon('', 'directory') : icon('drive'), baseLabel),
-  folded && h('button', { type: 'button', 'aria-label': '展开中间路径', title: crumbs.slice(0, -2).join('\n'),
+  folded && h('button', { type: 'button', 'aria-label': trExplorer('ui.expandPath'), title: crumbs.slice(0, -2).join('\n'),
     onClick: () => { expand(path); requestAnimationFrame(() => ref.current?.querySelector('.dwe-crumb button')?.focus()); } }, '…'),
   ...(folded ? crumbs.slice(-2) : crumbs).map(destination => h('span', { key: destination, className: 'dwe-crumb' },
     icon('chevron', 16),
@@ -170,7 +179,7 @@ function PreviewDivider({ root, ratio, setRatio }) {
   }, []);
   return h('div', {
     className: 'dwe-divider', role: 'separator', tabIndex: 0,
-    'aria-label': '调整文件预览分栏高度', 'aria-orientation': 'horizontal',
+    'aria-label': trExplorer('ui.resizePreviewPane'), 'aria-orientation': 'horizontal',
     'aria-valuemin': splitMin * 100, 'aria-valuemax': splitMax * 100,
     'aria-valuenow': Math.round(ratio * 100),
     'data-dwe-resize-ready': hovered || undefined,
@@ -227,9 +236,10 @@ export function Explorer({
   workspaceButtonDisplay, bindFileActions, getTarget, onPath, openLocal,
   openDocument, openFolderTab, openFileTab,
   openPreviewFiles, refreshDirectories, updateRenamedPath, getInput,
-  preferences, previewPane, promotePreview, floatPreview, fullscreenPreview, onDoubleClickPreview, saveLayout,
+  preferences, previewPane, floatPreview, fullscreenPreview, onDoubleClickPreview, saveLayout,
   surfaceFor, parkSurface, bindInlinePreview, openInlinePreviewAs, subscribePreviewShortcuts, previewShortcutStatus, claimInlineMedia,
 }) {
+    useExplorerLocale();
   const showComputer = useSyncExternalStore(preferences.subscribe, () => preferences.get().showComputerButton);
   const showWorkspace = useSyncExternalStore(preferences.subscribe, () => preferences.get().showWorkspaceButton);
   const workspace = localPath(cwd);
@@ -304,6 +314,7 @@ export function Explorer({
   const favorites = useFavorites();
   const favoritesButton = useRef(null);
   const closeFavorites = useCallback(() => setFavoritesOpen(false), []);
+  useEffect(() => { if (favoritesDisplay === 'more') closeFavorites(); }, [favoritesDisplay, closeFavorites]);
   const { startDrag, startPreviewDrag, send: sendToComposer } = useComposerDrop(
     sessionId, openFolderTab, openPreviewFiles, setActionError, root, getInput, setActionNotice,
   );
@@ -329,9 +340,9 @@ export function Explorer({
   const scope = (scopeChoice === 'workspace' && !workspaceRoot || scopeChoice === 'tree' && !path)
     ? 'local' : scopeChoice;
   const scopeOptions = [
-    ...(workspaceRoot ? [{ id: 'workspace', label: '工作区 · ' + pathName(workspaceRoot) }] : []),
-    { id: 'local', label: '仅当前页面内文件' },
-    { id: 'tree', label: '当前目录内全部文件', disabled: !path },
+    ...(workspaceRoot ? [{ id: 'workspace', label: trExplorer('ui.workspace') + pathName(workspaceRoot) }] : []),
+    { id: 'local', label: trExplorer('ui.thisPageOnly') },
+    { id: 'tree', label: trExplorer('ui.allFilesInThisFolder'), disabled: !path },
   ];
   const scopeLabel = scopeOptions.find(item => item.id === scope).label;
   const scopeOpen = menu?.source === 'search-scope';
@@ -342,7 +353,7 @@ export function Explorer({
   const setSelection = term ? setResultSelection : setDirectorySelection;
   const queryIdentity = recursive ? searchRoot : path;
   useEffect(() => {
-    if (!working && actionNotice && !actionNotice.startsWith('正在')) {
+    if (!working && actionNotice && !actionNotice.startsWith(trExplorer('ui.working'))) {
       const timer = setTimeout(() => setActionNotice(''), 3500);
       return () => clearTimeout(timer);
     }
@@ -363,10 +374,10 @@ export function Explorer({
     ? descending.value : sortByModified;
   const sortRows = useCallback((a, b) => {
     const byType = Number(b.type === 'directory') - Number(a.type === 'directory');
-    const byName = collator.compare(a.name, b.name) || collator.compare(a.path, b.path);
+    const byName = collator().compare(a.name, b.name) || collator().compare(a.path, b.path);
     return byType || (sortByModified ? (reversed ? 1 : -1) * compareModified(a, b) || byName
       : (reversed ? -1 : 1) * byName);
-  }, [sortByModified, reversed]);
+  }, [sortByModified, reversed, currentLanguage()]);
   const entries = react.useMemo(() => (ready?.entries ?? []).map(entry => ({
     ...entry, path: entry.path ?? joinPath(path, entry.name),
   })).sort(sortRows), [ready, path, sortRows]);
@@ -454,7 +465,7 @@ export function Explorer({
       }
       if (pending && ready.truncated) {
         resultToReveal.current = null;
-        setActionError('此项目未列入前 10,000 项，可在系统文件管理器中定位');
+        setActionError(trExplorer('ui.notAmongTheFirst10000'));
       } else if (pending) resultToReveal.current = null;
       setDirectorySelection(current => pruneSelection(current, entries));
     }
@@ -465,7 +476,7 @@ export function Explorer({
     () => sessionId && activePreview ? previewShortcutStatus(activePreview.file) : undefined);
   const shortcutAdded = shortcutStatus === 'pinned';
   const [pinLabel, pinGlyph] = previewActions.shortcut;
-  const shortcutLabel = shortcutAdded ? '取消固定' : pinLabel;
+  const shortcutLabel = shortcutAdded ? trExplorer('ui.unpin') : pinLabel;
   // Hidden tabs temporarily lose their session (and thus shortcutStatus).
   // Never allocate a background player for an unbound media placeholder.
   const mediaElsewhere = activePreview && !activePreview.surface && isPlaybackFile(activePreview.file.name)
@@ -965,7 +976,7 @@ export function Explorer({
     try {
       await openSystemFile(path, root, openLocal);
     } catch (error) {
-      setActionError('无法使用本机程序打开文件 · ' + (error?.message || String(error)));
+      setActionError(trExplorer('ui.cannotOpenFile') + (error?.message || String(error)));
     }
   }
 
@@ -984,13 +995,13 @@ export function Explorer({
         const file = { ...entry, absolute: destination };
         if (action === 'shortcut') {
           if (previewShortcutStatus(file) !== 'pinned' && !openInlinePreviewAs(file, root, 'minimized', source)) {
-            setActionError('无法添加到侧列快捷键');
+            setActionError(trExplorer('ui.cannotPinToSidebar'));
           }
           return;
         }
-        const open = action === 'sidebar' ? promotePreview : action === 'fullscreen' ? fullscreenPreview : floatPreview;
-        if (!open(file, root)) setActionError('无法打开文件预览');
-        else if (doubleClick) onDoubleClickPreview?.(file, action !== 'sidebar');
+        const open = action === 'fullscreen' ? fullscreenPreview : floatPreview;
+        if (!open(file, root)) setActionError(trExplorer('ui.cannotOpenPreview'));
+        else if (doubleClick) onDoubleClickPreview?.(file);
       }
     }
   }
@@ -1024,34 +1035,34 @@ export function Explorer({
   }
 
   const pasteTarget = pasteDestination(path, menu?.entry, term);
-  const pasteLabel = '粘贴到当前文件夹';
+  const pasteLabel = trExplorer('ui.pasteIntoCurrentFolder');
   const mutable = menu?.entries?.length > 0 && menu.entries.every(canModify);
   const oneEntry = menu?.entries?.length === 1;
   const conversationActions = menu?.entry ? [
-    { id: 'composer-path', label: '引用到会话', icon: icon('path') },
-    { id: 'composer-attach', label: '添加为附件', icon: icon('copy'),
+    { id: 'composer-path', label: trExplorer('ui.referenceInChat'), icon: icon('path') },
+    { id: 'composer-attach', label: trExplorer('ui.attachFile'), icon: icon('copy'),
       disabled: !menu.entries.every(entry => entry.type === 'file') },
   ] : [];
   const openActions = oneEntry ? [
-    ...(term && menu.entry.type !== 'drive' ? [{ id: 'locate', label: '打开所在文件夹', icon: icon('file-folder') }] : []),
+    ...(term && menu.entry.type !== 'drive' ? [{ id: 'locate', label: trExplorer('ui.openContainingFolder'), icon: icon('file-folder') }] : []),
     ...(menu.entry.type === 'file' ? [
-      { id: 'preview-file', label: '在侧栏预览', icon: icon('preview-open-sidebar') },
-      { id: 'run-native', label: '用默认应用打开', icon: icon('external') },
+      { id: 'preview-file', label: previewActions.float[0], icon: icon(previewActions.float[1]) },
+      { id: 'run-native', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
     ] : []),
   ] : [];
   const pasteItem = { id: 'paste', label: menu?.entry && ['directory', 'drive'].includes(menu.entry.type)
-    ? '粘贴到此文件夹' : pasteLabel, icon: icon('paste'), disabled: !pasteTarget || working };
+    ? trExplorer('ui.pasteIntoThisFolder') : pasteLabel, icon: icon('paste'), disabled: !pasteTarget || working };
   const actions = menu?.entry ? [
-    { id: 'copy', label: '复制', icon: icon('copy'), disabled: !mutable || working },
-    { id: 'cut', label: '剪切', icon: icon('cut'), disabled: !mutable || working },
+    { id: 'copy', label: trExplorer('ui.copy'), icon: icon('copy'), disabled: !mutable || working },
+    { id: 'cut', label: trExplorer('ui.cut'), icon: icon('cut'), disabled: !mutable || working },
     ...(!term && oneEntry ? [pasteItem] : []),
-    ...(oneEntry ? [{ id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal') }] : []),
-    { id: 'path', label: '复制路径', icon: icon('path') },
-    ...(oneEntry ? [{ id: 'rename', label: '重命名', icon: icon('edit'), disabled: !mutable || working }] : []),
-    { id: 'delete', label: '删除', icon: icon('delete'), disabled: !mutable || working },
+    ...(oneEntry ? [{ id: 'reveal', label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') }] : []),
+    { id: 'path', label: trExplorer('ui.copyPath'), icon: icon('path') },
+    ...(oneEntry ? [{ id: 'rename', label: trExplorer('ui.rename'), icon: icon('edit'), disabled: !mutable || working }] : []),
+    { id: 'delete', label: trExplorer('ui.delete'), icon: icon('delete'), disabled: !mutable || working },
   ] : [
-    ...(menu?.allowCreateFolder ? [{ id: 'create-folder', label: '新建文件夹', icon: icon('folder-add'), disabled: !canWriteHere }] : []),
-    ...(term ? [{ id: 'exit-search', label: '退出搜索', icon: icon('close') }] : [pasteItem]),
+    ...(menu?.allowCreateFolder ? [{ id: 'create-folder', label: trExplorer('host.newFolder'), icon: icon('folder-add'), disabled: !canWriteHere }] : []),
+    ...(term ? [{ id: 'exit-search', label: trExplorer('ui.exitSearch'), icon: icon('close') }] : [pasteItem]),
   ];
 
   function runMenuAction(action) {
@@ -1079,7 +1090,7 @@ export function Explorer({
       const { entry, absolute } = menu;
       closeMenu();
       if (action === 'run-native') void openWithSystem(absolute);
-      else if (!promotePreview({ ...entry, absolute }, root)) setActionError('无法打开文件预览');
+      else if (!floatPreview({ ...entry, absolute }, root)) setActionError(trExplorer('ui.cannotOpenPreview'));
       return;
     }
     closeMenu(action !== 'rename');
@@ -1090,7 +1101,7 @@ export function Explorer({
     if (working) return;
     if (action === 'paste' && (term || !destination)) return;
     if (['copy', 'cut', 'delete'].includes(action) && entries.length > 128) {
-      setActionError('已选 ' + entries.length + ' 项，单次最多操作 128 项，请分批选择');
+      setActionError(trExplorer('ui.selected') + entries.length + trExplorer('ui.itemsSelectUpTo128At'));
       return;
     }
     if (action === 'create-folder') {
@@ -1123,17 +1134,17 @@ export function Explorer({
         await disks.stage(paths, action === 'cut', root);
         globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
         setCutCount(action === 'cut' ? paths.length : 0);
-        const count = paths.length === 1 ? '' : ' ' + paths.length + ' 项';
-        setActionNotice(action === 'cut' ? '已剪切' + count + '，选择目标文件夹后粘贴' : '已复制' + count + '到剪贴板');
+        const count = paths.length === 1 ? '' : ' ' + paths.length + trExplorer('ui.items');
+        setActionNotice(action === 'cut' ? trExplorer('ui.cut2') + count + trExplorer('ui.chooseADestinationAndPaste') : trExplorer('ui.copied') + count + trExplorer('ui.toClipboard'));
       } else if (action === 'path') {
-        await navigator.clipboard.writeText(paths.join('\r\n'));
+        await copyPathText(paths.join('\r\n'));
         globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
-        setActionNotice(paths.length === 1 ? '已复制路径' : '已复制 ' + paths.length + ' 个路径');
+        setActionNotice(paths.length === 1 ? trExplorer('ui.pathCopied') : trExplorer('ui.copied2') + paths.length + trExplorer('ui.paths'));
       } else if (action === 'reveal') {
         const target = await disks.locate(absolute, undefined, root);
         await openLocal(target.path, 'reveal');
       } else if (action === 'paste') {
-        setActionNotice('正在粘贴…');
+        setActionNotice(trExplorer('ui.pasting'));
         const result = await disks.paste(destination, root, retry);
         globalThis.window?.dispatchEvent(new Event('dwe-clipboard-change'));
         setCutCount(0);
@@ -1143,7 +1154,7 @@ export function Explorer({
           setActionNotice('');
           return;
         }
-        setActionNotice((result.cut ? '已移动 ' : '已粘贴 ') + result.completed + ' 项至 ' + destination);
+        setActionNotice((result.cut ? trExplorer('ui.moved') : trExplorer('ui.pasted')) + result.completed + trExplorer('ui.itemsTo') + destination);
       }
     } catch (error) {
       setActionNotice('');
@@ -1162,7 +1173,7 @@ export function Explorer({
     setNewFolder(null);
     resultToReveal.current = { folder: path, name: result.name };
     setDirectorySelection(selectOne(result.path));
-    setActionNotice('已新建 ' + result.name);
+    setActionNotice(trExplorer('ui.created') + result.name);
     scroll.current?.focus();
   }
 
@@ -1172,7 +1183,7 @@ export function Explorer({
     setSelection(emptySelection);
     refreshDirectories(result.changed, result.removed);
     if (result.failed) setFailure({ ...result, recycle: true, root });
-    else setActionNotice('已移入' + trashLabel + (deleting.length === 1 ? '' : ' ' + result.completed + ' 项'));
+    else setActionNotice(trExplorer('ui.movedTo') + localText(trashLabel) + (deleting.length === 1 ? '' : ' ' + result.completed + trExplorer('ui.items')));
     scroll.current?.focus();
   }
 
@@ -1182,7 +1193,7 @@ export function Explorer({
     setRenaming(null);
     setSelection(selectOne(result.path));
     updateRenamedPath(absolute, result.path);
-    setActionNotice('已重命名');
+    setActionNotice(trExplorer('ui.renamed'));
     scroll.current.focus();
   }
 
@@ -1253,7 +1264,7 @@ export function Explorer({
       void runAction(key === 'c' ? 'copy' : 'cut', selectedEntries);
     } else if (mod && !event.shiftKey && key === 'v') {
       if (canWriteHere) { dismissEmptySearch(); void runAction('paste'); }
-      else if (term) setActionError('搜索结果没有粘贴目标，请先打开所在文件夹');
+      else if (term) setActionError(trExplorer('ui.openTheContainingFolderBeforePasting'));
     } else if (event.ctrlKey || event.metaKey) return;
     else if (key === 'escape') { setSelection(emptySelection); setActionError(''); }
     else if (key === 'f2' && modifySelected && selectedEntries.length === 1) { dismissEmptySearch(); void runAction('rename', selectedEntries); }
@@ -1297,7 +1308,7 @@ export function Explorer({
     if (event.key === 'Enter') {
       event.preventDefault();
       if (!event.repeat && selectedEntries.length <= 1) activate(entry, event.currentTarget);
-      else if (selectedEntries.length > 1) setActionNotice('请选择一个项目打开');
+      else if (selectedEntries.length > 1) setActionNotice(trExplorer('ui.selectOneItemToOpen'));
     }
   }
 
@@ -1310,33 +1321,53 @@ export function Explorer({
     setMenu({ source: 'more', trigger, focus: trigger, x: bounds.right, y: bounds.bottom });
   }
 
+  function favoritesPanel(nested = false) {
+    const close = nested ? () => closeMenu(true) : closeFavorites;
+    return h(Favorites, {
+      nested, anchor: favoritesButton, close, folders: favorites, currentPath: path, workspaceMode, root,
+      navigate: destination => { navigate(destination); close(); },
+      openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); close(); },
+      removeIcon: icon('close', 18),
+    });
+  }
+
   function moreGroups() {
     const choice = (id, label, checked, disabled, glyph, divider = false) => ({
       id, label, checked, disabled, divider, icon: glyph && icon(glyph),
     });
     return [
-      { label: '查找和位置', items: [
-        { id: 'search', label: searchOpen ? '关闭搜索' : '搜索或筛选', icon: icon('search') },
-        { id: 'view', label: '视图调整', icon: icon(grid ? 'grid' : 'list'),
-          submenu: { label: recursive ? '本页排序与视图' : '排序与视图', items: [
-            choice('name', '按名称排序', !sortByModified, !sortKey),
-            choice('time', '按修改时间排序', sortByModified, !sortKey, 'recent'),
-            choice('asc', '升序', !reversed, !sortKey, null, true),
-            choice('desc', '降序', reversed, !sortKey),
-            choice('list', '列表', !grid, !!term, 'list', true),
-            choice('grid', '大图标', grid, !!term, 'grid'),
+      { label: trExplorer('ui.searchAndLocation'), items: [
+        { id: 'search', label: searchOpen ? trExplorer('ui.closeSearch') : trExplorer('ui.searchOrFilter'), icon: icon('search') },
+        { id: 'home', icon: icon('home'), label: root ? trExplorer('ui.workspaceRoot') : localText(localHomeLabel), disabled: path === root },
+        { id: 'workspace', icon: icon('workspace'), label: trExplorer('ui.goToWorkspace'), disabled: !workspace || workspaceMode || samePath(path, workspace) },
+        ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: trExplorer('ui.insertPathAsPlainText') }] : []),
+        { id: 'view', label: trExplorer('ui.viewOptions'), icon: icon(grid ? 'grid' : 'list'),
+          submenu: { label: recursive ? trExplorer('ui.sortAndViewThisPage') : trExplorer('ui.sortAndView'), items: [
+            choice('name', trExplorer('ui.sortByName'), !sortByModified, !sortKey),
+            choice('time', trExplorer('ui.sortByDateModified'), sortByModified, !sortKey, 'recent'),
+            choice('asc', trExplorer('ui.ascending'), !reversed, !sortKey, null, true),
+            choice('desc', trExplorer('ui.descending'), reversed, !sortKey),
+            choice('list', trExplorer('ui.list'), !grid, !!term, 'list', true),
+            choice('grid', trExplorer('ui.largeIcons'), grid, !!term, 'grid'),
           ] } },
-        { id: 'home', icon: icon('home'), label: root ? '工作区根目录' : localHomeLabel, disabled: path === root },
-        { id: 'workspace', icon: icon('workspace'), label: '前往工作区', disabled: !workspace || workspaceMode || samePath(path, workspace) },
-        ...(selectedEntries.length ? [{ id: 'composer-text', icon: icon('path'), label: '将路径作为纯文本插入草稿' }] : []),
       ] },
-      { label: '文件管理', items: [
-        { id: 'create-folder', label: '新建文件夹', icon: icon('folder-add'), disabled: !canWriteHere || !!newFolder },
-        { id: 'copy', icon: icon('copy'), label: '复制', disabled: !modifySelected },
-        { id: 'cut', icon: icon('cut'), label: '剪切', disabled: !modifySelected },
+      ...(favoritesDisplay === 'more' || workspaceButtonDisplay === 'more' ? [{ label: trExplorer('ui.addressBar'), items: [
+        ...(favoritesDisplay === 'more' ? [{
+          id: 'favorites', label: trExplorer('ui.favorites'), icon: icon('favorites'),
+          submenu: { label: trExplorer('ui.favorites'), content: favoritesPanel(true) },
+        }] : []),
+        ...(workspaceButtonDisplay === 'more' ? [{
+          id: 'workspace-scope', label: trExplorer('ui.workspaceOnly'), checked: workspaceMode, toggle: true,
+          disabled: !workspace && !workspaceMode, icon: icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope'),
+        }] : []),
+      ] }] : []),
+      { label: trExplorer('ui.manageFiles'), items: [
+        { id: 'create-folder', label: trExplorer('host.newFolder'), icon: icon('folder-add'), disabled: !canWriteHere || !!newFolder },
+        { id: 'copy', icon: icon('copy'), label: trExplorer('ui.copy'), disabled: !modifySelected },
+        { id: 'cut', icon: icon('cut'), label: trExplorer('ui.cut'), disabled: !modifySelected },
         ...(!term ? [{ id: 'paste', label: pasteLabel, icon: icon('paste'), disabled: !canWriteHere }] : []),
-        { id: 'rename', icon: icon('edit'), label: '重命名', disabled: !modifySelected || selectedEntries.length !== 1 },
-        { id: 'delete', icon: icon('delete'), label: '删除', disabled: !modifySelected },
+        { id: 'rename', icon: icon('edit'), label: trExplorer('ui.rename'), disabled: !modifySelected || selectedEntries.length !== 1 },
+        { id: 'delete', icon: icon('delete'), label: trExplorer('ui.delete'), disabled: !modifySelected },
       ] },
     ];
   }
@@ -1345,6 +1376,7 @@ export function Explorer({
     if (id === 'search') searchOpen ? exitSearch() : startSearch();
     else if (id === 'home') navigate(root);
     else if (id === 'workspace') navigate(workspace);
+    else if (id === 'workspace-scope') toggleWorkspaceMode();
     else if (id === 'composer-text') void sendToComposer(composerItems(selectedEntries), 'text');
     else if (id === 'time' || id === 'name') {
       if (sortKey && sortByModified !== (id === 'time')) {
@@ -1357,10 +1389,10 @@ export function Explorer({
       if (!term) changeView(id);
     } else void runAction(id, selectedEntries);
   }
-  const summary = !listingState || listingState.error ? '' : !term ? rows.length + ' 个项目'
-    : found.total != null ? found.total + ' 个结果' : rows.length ? '第 ' + (offset + 1) + '–' + (offset + rows.length) + ' 项' : '';
-  const status = actionNotice || (selectedEntries.length ? '已选 ' + selectedEntries.length + ' 项'
-    : cutCount && !term ? '已剪切 ' + cutCount + ' 项 · 等待粘贴' : summary);
+  const summary = !listingState || listingState.error ? '' : !term ? rows.length + trExplorer('host.items')
+    : found.total != null ? found.total + trExplorer('ui.results') : rows.length ? trExplorer('ui.page') + (offset + 1) + '–' + (offset + rows.length) + trExplorer('ui.items') : '';
+  const status = actionNotice || (selectedEntries.length ? trExplorer('ui.selected') + selectedEntries.length + trExplorer('ui.items')
+    : cutCount && !term ? trExplorer('ui.cut3') + cutCount + trExplorer('ui.itemsReadyToPaste') : summary);
   const folderContext = preferences?.registry.features.length && folderExtensionContext({
     sessionId, path, root, selection: selectedEntries, refresh,
   });
@@ -1373,7 +1405,7 @@ export function Explorer({
     // 1fr or CSS Grid will leave part of the remaining height unused.
     style: { '--dwe-upper': splitRatio * 100 + 'fr', '--dwe-lower': (1 - splitRatio) * 100 + 'fr' },
   },
-    h('div', { className: 'dwe-folder', 'aria-label': '本机文件列表', onAuxClickCapture: sideButtonHistory },
+    h('div', { className: 'dwe-folder', 'aria-label': trExplorer('ui.localFiles'), onAuxClickCapture: sideButtonHistory },
       h('div', { className: 'dwe-address-bar' },
         h('div', {
           ref: pathField, className: 'dwe-path-field', 'data-editing': editing || undefined,
@@ -1383,52 +1415,47 @@ export function Explorer({
         },
           editing ? h('form', { className: 'dwe-address', onSubmit: submitPath },
             h('input', {
-              type: 'text', 'aria-label': '输入本机路径', placeholder: pathPlaceholder, ref: input,
+              type: 'text', 'aria-label': trExplorer('ui.enterALocalPath'), placeholder: localText(pathPlaceholder), ref: input,
               value: editor, onChange: event => { setEditor(event.target.value); setPathError(''); },
               readOnly: locating, spellCheck: false,
             }))
             : h(Breadcrumb, { path, navigate, dragFolder, showPathMenu, workspaceMode, root }),
-          tool('star', favorited ? '取消收藏当前文件夹' : '收藏当前文件夹', () => toggleFavorite(path), !path, favorited)),
-        h('button', {
-          type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-favorites-tool', 'aria-label': '收藏夹', 'data-dwe-tool': 'favorites',
+          tool('star', favorited ? trExplorer('ui.removeFolderFromFavorites') : trExplorer('ui.addFolderToFavorites'), () => toggleFavorite(path), !path, favorited)),
+        favoritesDisplay !== 'more' && h('button', {
+          type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-favorites-tool', 'aria-label': trExplorer('ui.favorites'), 'data-dwe-tool': 'favorites',
           'data-dwe-label-display': favoritesDisplay,
           ref: favoritesButton, 'aria-expanded': favoritesOpen, onClick: () => setFavoritesOpen(open => !open),
         }, h('span', { className: 'dwe-expanding-icon' }, icon('favorites')),
-        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '收藏夹'))),
-        h('button', {
-          type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-scope-tool', 'aria-label': '仅浏览工作区', 'data-dwe-tool': 'scope',
-          title: workspaceMode ? '退出工作区限制' : '仅浏览工作区', 'data-dwe-label-display': workspaceButtonDisplay,
+        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, trExplorer('ui.favorites')))),
+        workspaceButtonDisplay !== 'more' && h('button', {
+          type: 'button', className: 'dwe-tool dwe-expanding-tool dwe-scope-tool', 'aria-label': trExplorer('ui.workspaceOnly'), 'data-dwe-tool': 'scope',
+          title: workspaceMode ? trExplorer('ui.leaveWorkspaceMode') : trExplorer('ui.workspaceOnly'), 'data-dwe-label-display': workspaceButtonDisplay,
           'aria-pressed': workspaceMode, disabled: !workspace && !workspaceMode, onClick: toggleWorkspaceMode,
         }, h('span', { className: 'dwe-expanding-icon' }, icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope')),
-        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, '仅浏览工作区')))),
+        h('span', { className: 'dwe-expanding-label', 'aria-hidden': true }, h('span', null, trExplorer('ui.workspaceOnly'))))),
       h('div', { className: 'dwe-toolbar', onContextMenu: showBarMenu },
         h('div', { className: 'dwe-nav dwe-toolbar-navigation' },
-          tool('back', returnPoint ? '返回搜索结果 (Alt+←)' : '后退 (Alt+←)', () => historyStep(-1), !searchOpen && !returnPoint && history.index === 0),
-          tool('forward', '前进 (Alt+→)', () => historyStep(1), history.index === history.paths.length - 1),
-          tool('up', '上一级 (Alt+↑)', goUp, !path || path === root),
-          tool('refresh', '刷新文件夹', refresh),
-          showComputer && tool('home', workspaceMode ? '仅浏览工作区时无法回到' + localHomeLabel : '回到' + localHomeLabel,
+          tool('back', returnPoint ? trExplorer('ui.backToResultsAlt') : trExplorer('ui.backAlt'), () => historyStep(-1), !searchOpen && !returnPoint && history.index === 0),
+          tool('forward', trExplorer('ui.forwardAlt'), () => historyStep(1), history.index === history.paths.length - 1),
+          tool('up', trExplorer('ui.upAlt'), goUp, !path || path === root),
+          tool('refresh', trExplorer('ui.refreshFolder'), refresh),
+          showComputer && tool('home', workspaceMode ? trExplorer('ui.workspaceModePreventsReturningTo') + localText(localHomeLabel) : trExplorer('ui.returnTo') + localText(localHomeLabel),
             () => navigate(null), workspaceMode || (!path && !searchOpen)),
-          showWorkspace && tool('workspace', '回到工作区', () => navigate(workspaceRoot),
+          showWorkspace && tool('workspace', trExplorer('ui.backToWorkspace'), () => navigate(workspaceRoot),
             !workspaceRoot || (!searchOpen && samePath(path, workspaceRoot)))),
         h('div', { className: 'dwe-nav dwe-commands' },
-          tool('copy', '复制', () => runAction('copy', selectedEntries), !modifySelected),
-          tool('cut', '剪切', () => runAction('cut', selectedEntries), !modifySelected),
+          tool('copy', trExplorer('ui.copy'), () => runAction('copy', selectedEntries), !modifySelected),
+          tool('cut', trExplorer('ui.cut'), () => runAction('cut', selectedEntries), !modifySelected),
           !term && tool('paste', pasteLabel, () => runAction('paste'), !canWriteHere),
-          tool('delete', '删除', () => runAction('delete', selectedEntries), !modifySelected),
+          tool('delete', trExplorer('ui.delete'), () => runAction('delete', selectedEntries), !modifySelected),
           h(ExtensionButtons, { preferences, area: extensionAreas.fileToolbar, context: folderContext, onError: setActionError }),
-          tool('more', '更多操作', moreMenu, false, undefined, moreOpen))),
-      sessionId && favoritesOpen && h(Favorites, {
-        anchor: favoritesButton, close: closeFavorites, folders: favorites, currentPath: path, workspaceMode, root,
-        navigate: destination => { navigate(destination); closeFavorites(); },
-        openLocalTab: destination => { openFolderTab(destination, getTarget()?.paneId); closeFavorites(); },
-        removeIcon: icon('close', 18),
-      }),
+          tool('more', trExplorer('ui.moreActions'), moreMenu, false, undefined, moreOpen))),
+      sessionId && favoritesDisplay !== 'more' && favoritesOpen && favoritesPanel(),
       h('div', { className: 'dwe-folder-content', 'data-dwe-more-open': moreOpen || undefined },
         searchOpen && h('div', { className: 'dwe-search-bar' },
           h('div', { className: 'dwe-search' }, icon('search', 16),
           h('button', {
-            type: 'button', className: 'dwe-search-scope', 'aria-label': '搜索范围 · ' + scopeLabel,
+            type: 'button', className: 'dwe-search-scope', 'aria-label': trExplorer('ui.searchScope') + scopeLabel,
             'aria-haspopup': 'menu', 'aria-expanded': scopeOpen, title: scope === 'workspace' ? workspaceRoot : scopeLabel,
             onClick: event => {
               if (scopeOpen) { closeMenu(true); return; }
@@ -1442,8 +1469,8 @@ export function Explorer({
               if (!scopeOpen) event.currentTarget.click();
             },
           }, h('span', null, scopeLabel), icon('chevron', 12)),
-          h('input', { type: 'search', ref: searchField, 'aria-label': '搜索文件或文件夹',
-            placeholder: '搜索名称', maxLength: 256, spellCheck: false, value: search,
+          h('input', { type: 'search', ref: searchField, 'aria-label': trExplorer('ui.searchFilesOrFolders'),
+            placeholder: trExplorer('ui.searchByName'), maxLength: 256, spellCheck: false, value: search,
             onChange: event => editSearch(event.target.value),
             onKeyDown: event => {
               if (event.nativeEvent?.isComposing) return;
@@ -1455,23 +1482,23 @@ export function Explorer({
               event.preventDefault();
               event.stopPropagation();
             } }),
-          search && h(IconButton, { name: 'close', toolId: 'clear-search', label: '清除输入',
+          search && h(IconButton, { name: 'close', toolId: 'clear-search', label: trExplorer('ui.clearInput'),
             onClick: () => { editSearch(''); searchField.current?.focus(); } })),
-          h('button', { type: 'button', className: 'dwe-exit-search', title: '退出搜索 (Esc)',
-            'aria-label': '退出搜索', onClick: () => exitSearch() }, '退出搜索')),
+          h('button', { type: 'button', className: 'dwe-exit-search', title: trExplorer('ui.exitSearchEsc'),
+            'aria-label': trExplorer('ui.exitSearch'), onClick: () => exitSearch() }, trExplorer('ui.exitSearch'))),
         (pathError || actionError) && h('div', { className: 'dwe-feedback dwe-error', role: 'alert' },
-          h('span', null, pathError || actionError), tool('close', '关闭提示', () => { setActionError(''); setPathError(''); })),
+          h('span', null, pathError || actionError), tool('close', trExplorer('ui.dismiss'), () => { setActionError(''); setPathError(''); })),
         failure && h('div', { className: 'dwe-feedback', role: 'alert' },
-          h('details', null, h('summary', null, '完成 ' + failure.completed + ' 项，未完成 ' + failure.failed + ' 项'),
-            h('p', null, failure.message || '系统未提供具体原因，请检查文件权限、占用或重名情况。'),
+          h('details', null, h('summary', null, trExplorer('ui.completed') + failure.completed + trExplorer('ui.itemsFailed') + failure.failed + trExplorer('ui.items')),
+            h('p', null, failure.message || trExplorer('ui.checkPermissionsFilesInUseAnd')),
             failure.failures?.map(file => h('div', { key: file }, file, failure.reasons?.[file] ? ' · ' + failure.reasons[file] : ''))),
           failure.failures?.length > 0 && failure.root === root &&
             (failure.recycle || (!term && failure.retry)) && h('button', { type: 'button', disabled: working,
-              title: failure.recycle ? '重新确认移入回收站' : '粘贴到 ' + failure.destination,
+              title: failure.recycle ? trExplorer('ui.confirmMovingToTrashAgain') : trExplorer('ui.pasteInto') + failure.destination,
               onClick: () => failure.recycle
                 ? runAction('delete', failure.failures.map(path => ({ path, name: pathName(path) })))
-                : runAction('paste', [], failure.destination, failure.retry) }, '重试失败项'),
-          tool('close', '关闭提示', () => setFailure(null))),
+                : runAction('paste', [], failure.destination, failure.retry) }, trExplorer('ui.retryFailedItems')),
+          tool('close', trExplorer('ui.dismiss'), () => setFailure(null))),
         h('div', { className: 'dwe-list', ref: scroll, onPointerDown: startMarquee, tabIndex: -1, 'aria-busy': term ? !found : Boolean(!ready && (!workspaceMode || root)),
           onClick: event => {
             if (!selectionModifier(event) && !event.shiftKey && !event.target.closest?.('.dwe-row, .dwe-new-folder, button')) {
@@ -1483,14 +1510,14 @@ export function Explorer({
           newFolder && h(NewFolderRow, { draft: newFolder, create: commitFolder,
             cancel: () => { setNewFolder(null); scroll.current?.focus(); } }),
           !term && !grid && h('div', { className: 'dwe-columns dwe-head' }, headerBackdrop(),
-            h('span', null, '名称'), h('span', { className: 'dwe-type-column' }, '类型'),
-            h('span', { className: 'dwe-time-column' }, '修改时间'), h('span', null, '大小')),
-          workspaceMode && !root ? h('p', { className: 'dwe-message' }, '当前会话没有可浏览的本机工作区。')
-            : !listingState ? h('p', { className: 'dwe-message', role: 'status' }, term ? '正在搜索…' : '正在读取…')
+            h('span', null, trExplorer('ui.name')), h('span', { className: 'dwe-type-column' }, trExplorer('ui.type')),
+            h('span', { className: 'dwe-time-column' }, trExplorer('ui.modified')), h('span', null, trExplorer('ui.size'))),
+          workspaceMode && !root ? h('p', { className: 'dwe-message' }, trExplorer('ui.noLocalWorkspaceInThisConversation'))
+            : !listingState ? h('p', { className: 'dwe-message', role: 'status' }, term ? trExplorer('ui.searching') : trExplorer('ui.reading'))
             : listingState.error ? h('div', { className: 'dwe-message dwe-error', role: 'alert' }, listingState.error,
-                h('button', { type: 'button', onClick: refresh }, '重试'))
-            : !rows.length ? h('p', { className: 'dwe-message' }, term ? '没有匹配的项目' : path ? '此文件夹为空' : '没有可用的本机磁盘')
-            : h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries', 'data-dwe-search-results': term ? 'true' : undefined, 'aria-label': term ? '搜索结果' : '文件和文件夹' },
+                h('button', { type: 'button', onClick: refresh }, trExplorer('ui.retry')))
+            : !rows.length ? h('p', { className: 'dwe-message' }, term ? trExplorer('ui.noMatchingItems') : path ? trExplorer('ui.thisFolderIsEmpty') : trExplorer('ui.noLocalDrivesAvailable'))
+            : h('ul', { className: grid ? 'dwe-entries dwe-grid' : 'dwe-entries', 'data-dwe-search-results': term ? 'true' : undefined, 'aria-label': term ? trExplorer('ui.searchResults') : trExplorer('ui.filesAndFolders') },
               rows.map(entry => h('li', { key: entry.path, onContextMenu: event => showMenu(event, entry) },
                 h('button', {
                   type: 'button', className: term ? 'dwe-row dwe-search-hit' : grid ? 'dwe-row dwe-tile' : 'dwe-columns dwe-row',
@@ -1509,36 +1536,36 @@ export function Explorer({
                 },
                 term ? fileIcon(entry.name, entry.type) : null,
                 term ? h('span', null, h('span', { 'data-dwe-shortcut-file-name': '' }, entry.name),
-                  h('small', null, localFilter ? entryType(entry) : entry.relative.slice(0, -(entry.name.length + 1)) || (scope === 'tree' ? '当前目录' : '工作区根目录')))
+                  h('small', null, localFilter ? entryType(entry) : entry.relative.slice(0, -(entry.name.length + 1)) || (scope === 'tree' ? trExplorer('ui.currentFolder') : trExplorer('ui.workspaceRoot'))))
                   : h('span', { className: 'dwe-name' },
                     grid ? h(Thumbnail, { path: entry.type === 'file' ? entry.path : null, active: Boolean(sessionId), root,
                         fallback: fileIcon(entry.name, entry.type, 44) }) : fileIcon(entry.name, entry.type, 16),
                     h('span', { 'data-dwe-shortcut-file-name': '' }, entry.name)),
                 !term && !grid && h('span', { className: 'dwe-meta dwe-type-column' }, entryType(entry)),
                 !term && !grid && h('span', { className: 'dwe-meta dwe-time-column' }, entry.modifiedAt
-                  ? new Date(entry.modifiedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) : '—'),
+                  ? new Date(entry.modifiedAt).toLocaleString(currentLanguage(), { dateStyle: 'short', timeStyle: 'short' }) : trExplorer('preview.archive.mtimeUnknown')),
                 !term && !grid && h('span', { className: 'dwe-meta' }, formatSize(entry.size)))))),
           !term && listingState?.truncated && h('div', { className: 'dwe-message dwe-limit', role: 'status' },
-            '仅加载前 ' + limit + ' 项',
+            trExplorer('ui.showingFirst') + limit + trExplorer('ui.items'),
             limit < 10000 && h('button', { type: 'button', onClick: () => {
               pendingScroll.current = scroll.current.scrollTop;
               setLimit(value => value + 2000);
               refresh();
-            } }, '继续加载'),
-            limit >= 10000 && '，请使用工作区搜索或系统文件管理器'))),
+            } }, trExplorer('ui.loadMore')),
+            limit >= 10000 && trExplorer('ui.useWorkspaceSearchOrTheSystem'))),
+        tool('preview', previewOpen ? trExplorer('ui.hidePreviewPane') : trExplorer('ui.showPreviewPane'), previewToggle,
+          paneMode === 'click' && !previewOpen && !highlightedFile, previewOpen)),
       h('footer', { className: 'dwe-status-bar', onContextMenu: showBarMenu },
-        h('span', { className: 'dwe-status', role: 'status', title: status + (found?.skipped ? ' · 已跳过 ' + found.skipped + ' 个无法读取的子目录' : '') },
-          status, found?.skipped > 0 && ' · 跳过 ' + found.skipped),
-        term && h('nav', { className: 'dwe-search-pages', 'aria-label': '搜索结果分页' },
-          h(IconButton, { name: 'back', toolId: 'page-prev', label: '上一页', onClick: () => turnPage(-1), disabled: !found || !offset }),
-          h('span', { 'aria-live': 'polite' }, pageCount == null ? '第 ' + pageNumber + ' 页' : pageNumber + ' / ' + pageCount),
-          h(IconButton, { name: 'forward', toolId: 'page-next', label: '下一页', onClick: () => turnPage(1), disabled: !found?.hasMore })),
-        h(ExtensionButtons, { preferences, area: extensionAreas.fileFooter, context: folderContext, onError: setActionError }),
-        tool('preview', previewOpen ? '隐藏预览窗格' : '显示预览窗格', previewToggle,
-          paneMode === 'click' && !previewOpen && !highlightedFile, previewOpen))),
+        h('span', { className: 'dwe-status', role: 'status', title: status + (found?.skipped ? trExplorer('ui.skipped') + found.skipped + trExplorer('ui.unreadableFolders') : '') },
+          status, found?.skipped > 0 && trExplorer('ui.skipped2') + found.skipped),
+        term && h('nav', { className: 'dwe-search-pages', 'aria-label': trExplorer('ui.searchPages') },
+          h(IconButton, { name: 'back', toolId: 'page-prev', label: trExplorer('ui.previousPage'), onClick: () => turnPage(-1), disabled: !found || !offset }),
+          h('span', { 'aria-live': 'polite' }, pageCount == null ? trExplorer('ui.pageNumber', { n: pageNumber }) : pageNumber + ' / ' + pageCount),
+          h(IconButton, { name: 'forward', toolId: 'page-next', label: trExplorer('ui.nextPage'), onClick: () => turnPage(1), disabled: !found?.hasMore })),
+        h(ExtensionButtons, { preferences, area: extensionAreas.fileFooter, context: folderContext, onError: setActionError }))),
     dockedPreview && h(PreviewDivider, { root: layout, ratio: splitRatio, setRatio: setSplitRatio }),
     keepMounted && h('div', { className: 'dwe-preview-mount', hidden: !dockedPreview, ref: previewMount }),
-    keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': '文件预览' },
+    keepMounted && reactDom.createPortal(h('section', { className: 'dwe-preview', 'aria-label': trExplorer('ui.filePreview') },
       !emptyPane && h('header', { className: 'dwe-preview-bar', 'data-dwe-sheet-header': isOfficeSheet(shownPreview?.name) || undefined,
         'data-dwe-media-header': Boolean(mediaPreview) || undefined },
         headerBackdrop(),
@@ -1555,34 +1582,34 @@ export function Explorer({
               type: 'button', title: shortcutLabel, 'aria-label': shortcutLabel, 'aria-pressed': shortcutAdded,
               'data-dwe-float-action': 'preview-add-shortcut', onClick: () => openPreviewAs('minimized'),
             }, icon(shortcutAdded ? 'preview-shortcut-added' : pinGlyph, 16)))),
-        canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
+        canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': trExplorer('ui.previewWindowActions') },
           h(PreviewWindowButtons, {
             key: shownPreview.absolute, menuPlacement: 'left',
             fileActions: () => previewMenu.actions({ ...activePreview, root: shownRoot }),
             locateNew: () => openFileTab(shownPreview),
-            dockFile: () => openPreviewAs('sidebar'), openFloat: () => openPreviewAs('window'),
+            openFloat: () => openPreviewAs('window'),
             maximize: () => openPreviewAs('maximized'),
           }))),
       h('div', { className: 'dwe-preview-body' },
         h('div', { ref: setPreviewAnchor, className: 'dwe-preview-anchor', hidden: emptyPane }),
         !emptyPane && h('p', { className: 'dwe-preview-hint dwe-reader-elsewhere' },
-          mediaElsewhere ? '文件已打开' : '已在独立预览中打开'),
+          mediaElsewhere ? trExplorer('ui.fileAlreadyOpen') : trExplorer('ui.openInSeparatePreview')),
         previewMenu.render,
         !emptyPane && canPreview && !mediaElsewhere && h(PreviewExtensionButtons, { preferences, sessionId, file: shownPreview, mode: 'inline' }),
-        emptyPane && h('div', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '点击预览文件'))), previewPane),
+        emptyPane && h('div', { className: 'dwe-preview-hint dwe-preview-placeholder' }, trExplorer('ui.clickToPreview')))), previewPane),
     sessionId && visibleMenu && h(FileMenu, {
       key: visibleMenu.source === 'more' ? 'toolbar' : 'context',
       menu: visibleMenu, close: closeMenu, invoke: runMenuAction,
       closing: !menu, onExited: setLeavingMore,
-      label: scopeOpen ? '搜索范围' : visibleMenu.source === 'more' ? '更多操作' : menu.entries?.length > 1 ? '已选 ' + menu.entries.length + ' 项' : '文件操作',
-      caption: menu?.entries?.length > 1 ? '已选 ' + menu.entries.length + ' 项' : undefined,
-      groups: scopeOpen ? [{ label: '搜索范围', items: scopeOptions.map(item => ({
+      label: scopeOpen ? trExplorer('ui.searchScope2') : visibleMenu.source === 'more' ? trExplorer('ui.moreActions') : menu.entries?.length > 1 ? trExplorer('ui.selected') + menu.entries.length + trExplorer('ui.items') : trExplorer('ui.fileActions'),
+      caption: menu?.entries?.length > 1 ? trExplorer('ui.selected') + menu.entries.length + trExplorer('ui.items') : undefined,
+      groups: scopeOpen ? [{ label: trExplorer('ui.searchScope2'), items: scopeOptions.map(item => ({
         ...item, checked: item.id === scope,
       })) }] : visibleMenu.source === 'more' ? moreGroups() : [
-      { label: '对话框操作', items: menu.source === 'breadcrumb'
+      { label: trExplorer('ui.chatActions'), items: menu.source === 'breadcrumb'
         ? conversationActions.filter(({ id }) => id === 'composer-path') : conversationActions },
-      { label: '打开方式', items: menu.source === 'breadcrumb' ? [] : openActions },
-      { label: '文件管理', items: menu.source === 'breadcrumb'
+      { label: trExplorer('ui.openWith'), items: menu.source === 'breadcrumb' ? [] : openActions },
+      { label: trExplorer('ui.manageFiles'), items: menu.source === 'breadcrumb'
         ? actions.filter(({ id }) => id === 'reveal' || id === 'path') : actions },
     ] }),
     sessionId && renaming && h(RenameDialog, { entry: renaming, close: () => setRenaming(null), rename: renameEntry }),
@@ -1605,14 +1632,15 @@ function NewFolderRow({ draft, create, cancel }) {
     setBusy(true);
     try { await create(name); }
     catch (e) { setBusy(false); setError(e.message); input.current?.focus(); }
-  } }, icon('file-folder', 18), h('input', { ref: input, value: name, 'aria-label': '新建文件夹名称', readOnly: busy,
+  } }, icon('file-folder', 18), h('input', { ref: input, value: name, 'aria-label': trExplorer('ui.newFolderName'), readOnly: busy,
     onChange: event => { setName(event.target.value); setError(''); } }),
-    h('button', { type: 'submit', disabled: busy || !name.trim() }, busy ? '创建中…' : '创建'),
-    h('button', { type: 'button', disabled: busy, onClick: cancel }, '取消'),
+    h('button', { type: 'submit', disabled: busy || !name.trim() }, busy ? trExplorer('ui.creating') : trExplorer('ui.create')),
+    h('button', { type: 'button', disabled: busy, onClick: cancel }, trExplorer('ui.cancel')),
     error && h('span', { className: 'dwe-error', role: 'alert' }, error));
 }
 
 export function ExplorerTitle({ path, workspaceMode, autoCollapse, label, tabAction }) {
+    useExplorerLocale();
   const [menu, setMenu] = useState(null);
   useEffect(() => setMenu(null), [path]);
   const showMenu = event => {
@@ -1625,13 +1653,13 @@ export function ExplorerTitle({ path, workspaceMode, autoCollapse, label, tabAct
     if (restore === true) menu?.focus?.focus({ preventScroll: true });
     setMenu(null);
   }
-  const name = label || (path === null ? localHomeLabel : pathName(path));
+  const name = label || (path === null ? localText(localHomeLabel) : pathName(path));
   return h(react.Fragment, null, h('span', { 'data-dwe-tab-title': '', onContextMenu: path && tabAction ? showMenu : undefined, 'data-dwe-workspace-tab': workspaceMode || undefined,
     'data-dwe-workspace-fold': workspaceMode && autoCollapse || undefined, title: path ?? name },
     workspaceMode ? icon('file-folder-workspace', 16) : fileIcon('', 'directory'), h('span', null, name)),
-    menu && menu.path === path && h(FileMenu, { menu, close, label: '文件夹标签', caption: name,
-      groups: [{ label: '文件夹', items: [
-        { id: 'path', icon: icon('path'), label: '复制文件夹路径' },
-        { id: 'reveal', icon: icon('reveal'), label: '在' + fileManagerLabel + '中显示' },
+    menu && menu.path === path && h(FileMenu, { menu, close, label: trExplorer('ui.folderTab'), caption: name,
+      groups: [{ label: trExplorer('ui.folder'), items: [
+        { id: 'path', icon: icon('path'), label: trExplorer('ui.copyFolderPath') },
+        { id: 'reveal', icon: icon('reveal'), label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }) },
       ] }], invoke: id => { close(true); void tabAction(id); } }));
 }

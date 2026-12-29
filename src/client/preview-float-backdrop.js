@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { previewFloatViewport, visibleFloatRect } from './preview-float-size.js';
 
 // The settings and initial window size use the nominal 40%. Allow a
@@ -72,7 +73,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   layer.className = 'dwe-preview-float-backdrop';
   layer.tabIndex = -1;
   layer.setAttribute('role', 'button');
-  layer.setAttribute('aria-label', '返回主界面');
+  layer.setAttribute('aria-label', trExplorer('ui.goHome'));
   document.body.append(layer);
 
   const root = document.documentElement;
@@ -91,7 +92,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   let rightGap = 0;
 
   function inFloat(target) {
-    return target instanceof Element && target.closest(visibleFloat + ', [data-dwe-float-menu]');
+    return target instanceof Element && target.closest(visibleFloat + ', [data-dwe-float-menu], [data-dwe-float-scroll]');
   }
 
   function inTitlebar(target) {
@@ -205,6 +206,11 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
         if (target?.sessionId !== sessionId || !target?.floating || entry.window?.maximized
             || entry.window?.dockOrder !== undefined || !element.isConnected
             || element.closest('[hidden], [aria-hidden="true"]')) continue;
+        if (element.hasAttribute('data-dwe-snapped') ||
+            (entry.window?.snapSide && element.hasAttribute('data-dwe-snap-moving'))) {
+          if (entry === forcedEntry) forcedEntry = undefined;
+          continue;
+        }
         const pane = layout.nodes[target.paneId];
         if (pane?.host === 'float' && pane.rect) {
           viewport ??= previewFloatViewport();

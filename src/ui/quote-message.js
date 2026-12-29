@@ -1,3 +1,4 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { pathName, localPath } from './navigation.js';
 
 const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -61,6 +62,7 @@ export const quoteRule = {
 };
 
 export function MessageQuote({ node, interactive, openFile }) {
+    useExplorerLocale();
   const [failed, setFailed] = react.useState(false);
   const { absolute, position, original } = node.data;
   const props = {
@@ -69,7 +71,7 @@ export function MessageQuote({ node, interactive, openFile }) {
   const children = [h('span', { key: 'mark', 'aria-hidden': true }, '❝'), ' ' + original];
   if (!interactive) return h('span', props, children);
   return h('button', {
-    ...props, type: 'button', 'data-dwe-quote-path': absolute, 'aria-label': `打开 ${pathName(absolute)} 的引用：${quoteExcerpt(original).label}`,
+    ...props, type: 'button', 'data-dwe-quote-path': absolute, 'aria-label': trExplorer('ui.openQuoteFrom', { p0: pathName(absolute), p1: quoteExcerpt(original).label }),
     onClick: async () => setFailed(!await openFile(absolute)),
-  }, children, failed && h('span', { role: 'status' }, ' · 无法打开'));
+  }, children, failed && h('span', { role: 'status' }, trExplorer('ui.cannotOpen')));
 }

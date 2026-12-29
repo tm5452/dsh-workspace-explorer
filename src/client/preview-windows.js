@@ -5,36 +5,6 @@ export function isFloatingPane(panel, layout) {
   return panel.isFloating ?? (layout?.nodes[panel.id]?.host === 'float');
 }
 
-export function beginNativePreviewDockDrag(source, tabId, pointer) {
-  const surface = source.closest('[data-dockkit-surface]');
-  const nativeTab = tabId && surface?.querySelector('[data-dockkit-tab="' + CSS.escape(tabId) + '"]');
-  if (!nativeTab) return;
-  const root = document.documentElement;
-  let dragging = true;
-  root.setAttribute('data-dwe-dock-preview-drag', '');
-  // Hand the existing pointer to the hidden DockKit tab to reuse its split targets and feedback.
-  nativeTab.dispatchEvent(new PointerEvent('pointerdown', {
-    ...pointer, bubbles: true, cancelable: true, button: 0, buttons: 1,
-  }));
-
-  function stop(cancelNative) {
-    if (!dragging) return;
-    dragging = false;
-    root.removeAttribute('data-dwe-dock-preview-drag');
-    if (cancelNative) window.dispatchEvent(new PointerEvent('pointercancel', pointer));
-  }
-  return {
-    finish(x, y) {
-      const target = document.elementFromPoint(x, y);
-      const pane = target?.closest('[data-dockkit-pane]');
-      const dock = pane && surface.contains(pane) && !target.closest('[data-dockkit-strip], [data-dwe-file-preview-float]');
-      stop(!dock);
-      return dock;
-    },
-    cancel: () => stop(true),
-  };
-}
-
 export function captureSidebarPlacement(layout, getKey) {
   if (!layout) return;
   const root = layout.nodes[layout.rootId];

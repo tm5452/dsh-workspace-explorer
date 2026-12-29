@@ -9,7 +9,6 @@ function setup() {
   const calls = [];
   const handlers = {
     current: id => id === 'one', statFile: async () => file,
-    openPreviewTab: (...args) => calls.push(['sidebar', ...args]),
     openPreviewFloat: (...args) => calls.push(['float', ...args]),
     openLocal: (...args) => calls.push(['local', ...args]),
     locate: target => calls.push(['locate', target]),
@@ -20,9 +19,8 @@ function setup() {
 
 test('conversation menu selects a destination explicitly and keeps line numbers', async () => {
   const { invoke, calls } = setup();
-  for (const action of ['sidebar', 'float', 'fullscreen', 'shortcut']) await invoke(action);
-  assert.deepEqual(calls[0], ['sidebar', { ...file, line: 17 }, null, undefined, 'one']);
-  for (const [index, maximized, minimized] of [[1, false, false], [2, true, false], [3, false, true]]) {
+  for (const action of ['float', 'fullscreen', 'shortcut']) await invoke(action);
+  for (const [index, maximized, minimized] of [[0, false, false], [1, true, false], [2, false, true]]) {
     assert.deepEqual(calls[index], ['float', 'one', {
       file: { ...file, line: 17 }, maximized, minimized,
     }]);
@@ -84,11 +82,11 @@ test('only chat files are redirected and native Save As survives menu dismissal'
   assert.equal(menus.open(fileTarget), fileTarget);
   const controller = new AbortController();
   const items = providers[0].resolve(mapped.value);
-  assert.deepEqual(items.map(i => i.id), ['sidebar', 'float', 'fullscreen', 'shortcut', 'locate', 'reveal', 'system', 'path']);
-  assert.deepEqual(items.slice(0, 5).map(item => item.label),
-    ['侧栏打开', '小窗打开', '最大化预览', '固定到侧列', '定位文件位置']);
-  assert.equal(items[4].separatorBefore, true);
-  assert.equal(items[5].separatorBefore, false);
+  assert.deepEqual(items.map(i => i.id), ['float', 'fullscreen', 'shortcut', 'locate', 'reveal', 'system', 'path']);
+  assert.deepEqual(items.slice(0, 4).map(item => item.label),
+    ['小窗打开', '最大化预览', '固定到侧列', '定位文件位置']);
+  assert.equal(items[3].separatorBefore, true);
+  assert.equal(items[4].separatorBefore, false);
   const extra = await providers[1].resolve(mapped.value, controller.signal);
   assert.deepEqual(extra.map(i => i.label), ['另存为…']);
   controller.abort();

@@ -1,3 +1,6 @@
+import { preferencesCss } from './styles.js';
+import { t as trExplorer, localText, useExplorerLocale } from '../locales/index.js';
+import { disks } from './workspace.js';
 import { bottomPreviewModes, buttonDisplays, conversationFileViews, fileDoubleClickActions, fileGutterRange, fileOpenPresets, matchingFileOpenPreset, gestureActions, gestureDirections,
   quickFloatMinimizeActions, sidebarPixelRange, tabScopes } from '../client/preferences.js';
 import { previewFloatBlurPercent } from '../client/preview-float-size.js';
@@ -6,9 +9,9 @@ import { icon } from './interface-icon.js';
 
 const { createElement: h, useId, useSyncExternalStore } = react;
 const scopeDescriptions = {
-  global: '切换会话时沿用当前文件浏览标签和浏览位置。',
-  workspace: '同一工作区的会话共享标签，切换工作区时恢复各自的浏览位置。',
-  session: '每个会话都有自己的标签和浏览位置。',
+  get global() { return trExplorer('ui.keepTabsAndLocationWhenSwitching'); },
+  get workspace() { return trExplorer('ui.shareTabsWithinEachWorkspaceAnd'); },
+  get session() { return trExplorer('ui.keepSeparateTabsAndLocationsFor'); },
 };
 
 function PreferenceLabel({ id, label, illustration, description }) {
@@ -18,7 +21,7 @@ function PreferenceLabel({ id, label, illustration, description }) {
     description && h('p', { id: id + '-description', className: 'dwe-preference-description' }, description));
 }
 
-function PreferenceRow({ label, illustration, description, value, options, range, change }) {
+function PreferenceRow({ disabled, label, illustration, description, value, options, range, change }) {
   const id = useId();
   const displayValue = range && value + (range.unit ?? '%');
   const control = { id, 'aria-describedby': description ? id + '-description' : undefined };
@@ -31,7 +34,7 @@ function PreferenceRow({ label, illustration, description, value, options, range
         h('div', { className: 'dwe-width-ticks', 'aria-hidden': true },
           Array.from({ length: (range.max - range.min) / range.step + 1 }, (_, index) => {
             const px = range.min + index * range.step;
-            return h('span', { key: px }, px % range.major === 0 && h('b', null, px));
+            return h('span', { key: px }, (index === 0 || px % range.major === 0) && h('b', null, px));
           }))) : slider,
       h('output', { htmlFor: id }, displayValue))
       : options ? h('div', { className: 'dwe-preference-select' },
@@ -39,14 +42,55 @@ function PreferenceRow({ label, illustration, description, value, options, range
         Object.entries(options).map(([id, text]) => h('option', { key: id, value: id }, text))),
       h('span', { className: 'dwe-preference-chevron', 'aria-hidden': true }))
       : h('button', {
-        ...control, type: 'button', role: 'switch', className: 'dwe-preference-switch',
+        ...control, disabled, type: 'button', role: 'switch', className: 'dwe-preference-switch',
         'aria-checked': value, onClick: () => change(!value),
       }, h('svg', { viewBox: '0 0 58 32', 'aria-hidden': true, focusable: 'false' },
         h('rect', { className: 'dwe-preference-switch-track', width: 58, height: 32, rx: 16 }),
         h('circle', { className: 'dwe-preference-switch-thumb', cx: 16, cy: 16, r: 13 }))));
 }
 
+function RemoteAccessSetting() {
+  const [status, setStatus] = react.useState(null);
+  const [pending, setPending] = react.useState(true);
+  const [error, setError] = react.useState('');
+  async function sync(channel, value, signal) {
+    setPending(true);
+    setError('');
+    try {
+      const result = await disks.accessSettings(channel, value, signal);
+      if (!signal?.aborted) setStatus(result);
+    } catch (e) {
+      if (!signal?.aborted) setError(e.message);
+    } finally {
+      if (!signal?.aborted) setPending(false);
+    }
+  }
+  react.useEffect(() => {
+    const controller = new AbortController();
+    sync(undefined, undefined, controller.signal);
+    return () => controller.abort();
+  }, []);
+  return h('details', { className: 'dwe-advanced' },
+    h('summary', null, trExplorer('ui.remoteAccess')),
+    h('div', { className: 'dwe-preference-rows' },
+      ...['desktop', 'web'].map(channel => h(PreferenceRow, {
+        key: channel,
+        label: channel === 'desktop' ? trExplorer('ui.desktopRemoteControl') : trExplorer('ui.standaloneWeb'),
+        value: status?.[channel] === true, disabled: pending || !status?.canEdit,
+        change: next => sync(channel, next),
+      })),
+      h('p', { className: 'dwe-preference-description' }, trExplorer('ui.offByDefaultAuthorizedDSHUsers')),
+      status && !status.canEdit && (status.webConfig
+        ? h('div', { className: 'dwe-preference-description' },
+          h('p', null, trExplorer('ui.webHostConfig')),
+          h('code', { style: { overflowWrap: 'anywhere', userSelect: 'text' } }, status.webConfig),
+          h('p', null, trExplorer('ui.webHostToggle')))
+        : h('p', { role: 'status' }, trExplorer('ui.editAccessLocally'))),
+      error && h('div', { role: 'alert' }, error, ' ', h('button', { type: 'button', onClick: () => sync() }, trExplorer('ui.reload')))));
+}
+
 export function ExplorerPreferences({ preferences }) {
+    useExplorerLocale();
   const state = useSyncExternalStore(preferences.subscribe, preferences.get);
   const [widthFeedback, setWidthFeedback] = react.useState('');
   const fixed = state.sidebarWidthMode === 'fixed';
@@ -66,78 +110,79 @@ export function ExplorerPreferences({ preferences }) {
   });
   return h('div', { className: 'dwe-preferences' },
     h('fieldset', null,
-      h('legend', null, '文件打开预设', !currentPreset && ' · 自定义'),
+      h('legend', null, trExplorer('ui.fileOpeningPresets'), !currentPreset && trExplorer('ui.custom')),
       h('div', { className: 'dwe-preference-presets' }, fileOpenPresets.map(preset =>
         h('label', { key: preset.label, className: 'dwe-preference-preset' },
           h('input', { type: 'radio', name: presetGroup, checked: currentPreset === preset,
             onChange: () => preferences.update(preset.settings) }),
           h('span', null, h('strong', null, preset.label), h('small', null, preset.description),
-            h('small', null, '底部预览 · ' + bottomPreviewModes[preset.settings.bottomPreviewMode]))))),
-      h('section', { className: 'dwe-advanced' }, h('h3', null, '自定义打开方式'),
+            h('small', null, trExplorer('ui.bottomPreview') + bottomPreviewModes[preset.settings.bottomPreviewMode])))),
+        h('div', { className: 'dwe-preference-motion' },
+          h(PreferenceRow, {
+            label: trExplorer('ui.reduceMotion'), description: trExplorer('ui.fadeTheSidebarAndDisableFly'), value: !motionEnabled,
+            change: disabled => preferences.update({ motionEnabled: !disabled }),
+          }))),
+      h('section', { className: 'dwe-advanced' }, h('h3', null, trExplorer('ui.customActions')),
         h('div', { className: 'dwe-preference-rows' },
-          setting('conversationFileView', '点击会话文件', conversationFileView, conversationFileViews),
-          setting('fileDoubleClick', '双击文件或按 Enter', fileDoubleClick, fileDoubleClickActions),
-          setting('bottomPreviewMode', '底部预览窗格设置', bottomPreviewMode, bottomPreviewModes,
-            { description: {
-              closed: '用文件浏览右下角按钮开关预览，切换目录时保留开关状态。',
-              click: '选中文件时展开，取消选择时收起。右键只选中，不打开预览。',
-            }[bottomPreviewMode] }))),
-      h('div', { className: 'dwe-preference-motion' },
-        h(PreferenceRow, {
-          label: '减少动态效果', description: '右侧栏开关改用淡化，关闭点击飞行动画、鼠标手势轨迹和循环动效。拖放动画保持开启。', value: !motionEnabled,
-          change: disabled => preferences.update({ motionEnabled: !disabled }),
-        }))),
-    h('fieldset', null,
-      h('legend', null, '通用布局'),
-      h('div', { className: 'dwe-preference-rows' },
-        widthSetting('sidebarWidthMode', '右侧栏宽度', { ratio: '按比例', fixed: '按固定宽度' }),
-        fixed ? widthSetting('initialSidebarPixels', '默认宽度', undefined, {
-          range: { ...sidebarPixelRange, unit: ' px', major: 300 },
-          description: '窗口大小改变时保持宽度。手动拖动侧栏后，当前布局会记住实际像素值。点击下方按钮可恢复默认宽度。',
-        }) : widthSetting('initialSidebarPercent', '右侧栏默认占窗口宽度', undefined,
-          { range: { min: 15, max: 80 }, description: '窗口调整结束后按比例恢复。手动拖宽或拖窄后，当前布局会记住新比例。点击下方按钮可恢复默认比例。' }),
-        h('div', { className: 'dwe-apply-width' },
-          h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
-            ? '已应用 ' + widthValue : '请先打开非全屏的文件侧栏') }, '应用到当前侧栏'),
-          h('span', { role: 'status' }, widthFeedback)),
-        setting('fileGutter', '文件浏览两侧安全区', state.fileGutter, undefined,
-          { range: { ...fileGutterRange, unit: ' px' },
-            description: '同步调整文件列表和网格左右两侧的留白，每侧默认 ' + fileGutterRange.defaultValue + ' px。' }),
-        setting('workspaceTabsAutoCollapse', '工作区标签页未选中时自动折叠', workspaceTabsAutoCollapse, undefined,
-          { illustration: 'file-folder-workspace' }),
-        h('div', null,
-          h('div', { id: toolbarHeading, className: 'dwe-preference-row' }, '地址栏'),
-          h('div', { role: 'group', 'aria-labelledby': toolbarHeading, className: 'dwe-preference-subgroup' },
-            setting('favoritesDisplay', '收藏夹按钮', favoritesDisplay, buttonDisplays, { illustration: 'favorites' }),
-            setting('workspaceButtonDisplay', '仅浏览工作区按钮', workspaceButtonDisplay, buttonDisplays, { illustration: 'workspace-scope' }))),
-        h('div', null,
-          h('div', { id: navigationHeading, className: 'dwe-preference-row' }, '工具栏'),
-          h('div', { role: 'group', 'aria-labelledby': navigationHeading, className: 'dwe-preference-subgroup' },
-            setting('showComputerButton', '显示「回到' + localHomeLabel + '」按钮', state.showComputerButton, undefined,
-              { illustration: 'home', description: '开启「仅浏览工作区」时，此按钮不可用。' }),
-            setting('showWorkspaceButton', '显示「回到工作区」按钮', state.showWorkspaceButton, undefined,
-              { illustration: 'workspace' }))))),
-    h('fieldset', null,
-      h('legend', null, '会话与小窗'),
-      h('div', { className: 'dwe-preference-rows' },
-        setting('tabScope', '文件浏览标签与会话的关系', tabScope, tabScopes, { description: scopeDescriptions[tabScope] }),
-        setting('quickFloatMinimize', '快速收回所有小窗', state.quickFloatMinimize, quickFloatMinimizeActions),
-        setting('previewFloatPercent', '小窗打开大小', state.previewFloatPercent, undefined,
-          { range: { min: 10, max: 100 },
-            description: '按 DSH 窗口面积计算。可见小窗合计覆盖超过 ' + previewFloatBlurPercent + '% 时，背景会模糊。直接点击会话文件打开小窗，或小窗打开时占满可用宽度或高度，也会触发模糊。点击背景取消或手动调整大小后，恢复按面积判断。' }))),
+          h(PreferenceRow, {
+            label: trExplorer('ui.togglePreviewOnFileClick'), value: bottomPreviewMode === 'click',
+            description: trExplorer('ui.clickAFileToOpenThe'), change: enabled => preferences.update({ bottomPreviewMode: enabled ? 'click' : 'closed' }),
+          }),
+          setting('workspaceTabsAutoCollapse', trExplorer('ui.collapseInactiveWorkspaceTabs'), workspaceTabsAutoCollapse, undefined,
+            { illustration: 'file-folder-workspace' }),
+          setting('conversationFileView', trExplorer('ui.clickAFileInChat'), conversationFileView, conversationFileViews),
+          setting('fileDoubleClick', trExplorer('ui.doubleClickAFileOrPress'), fileDoubleClick, fileDoubleClickActions)))),
     h('details', { className: 'dwe-advanced' },
-      h('summary', null, '右键手势'),
+      h('summary', null, trExplorer('ui.mouseGestures')),
       h('div', { className: 'dwe-preference-rows' },
-        setting('gesturesEnabled', '启用右键手势', gesturesEnabled),
+        setting('gesturesEnabled', trExplorer('ui.enableRightButtonGestures'), gesturesEnabled),
         gesturesEnabled && h('div', { className: 'dwe-preference-subgroup' },
           gestureDirections.map(([direction, label]) => h(PreferenceRow, {
-            key: direction, label, value: gestures[direction], options: gestureActions,
+            key: direction, label: localText(label), value: gestures[direction], options: gestureActions,
             change: action => preferences.update({ gestures: { ...preferences.get().gestures, [direction]: action } }),
           }))))),
+    h(RemoteAccessSetting),
+    h('fieldset', null,
+      h('legend', null, trExplorer('ui.layout')),
+      h('div', { className: 'dwe-preference-rows' },
+        widthSetting('sidebarWidthMode', trExplorer('ui.rightSidebarWidth'), { ratio: trExplorer('ui.proportional'), fixed: trExplorer('ui.fixedWidth') }),
+        fixed ? widthSetting('initialSidebarPixels', trExplorer('ui.defaultWidth'), undefined, {
+          range: { ...sidebarPixelRange, unit: ' px', major: 300 },
+          description: trExplorer('ui.dshLimitsTheWidthToAvailable'),
+        }) : widthSetting('initialSidebarPercent', trExplorer('ui.sidebarShareOfWindowWidth'), undefined,
+          { range: { min: 15, max: 80 }, description: trExplorer('ui.theRatioIsRestoredAfterResizing') }),
+        h('div', { className: 'dwe-apply-width' },
+          h('button', { type: 'button', onClick: () => setWidthFeedback(preferences.applySidebarWidth?.()
+            ? trExplorer('ui.applied') + widthValue : trExplorer('ui.openTheFileSidebarOutsideFull')) }, trExplorer('ui.applyToCurrentSidebar')),
+          h('span', { role: 'status' }, widthFeedback)),
+        setting('fileGutter', trExplorer('ui.fileBrowserMargins'), state.fileGutter, undefined,
+          { range: { ...fileGutterRange, unit: ' px' },
+            description: trExplorer('ui.adjustBothMarginsInListAnd') + fileGutterRange.defaultValue + ' px。' }),
+        h('div', null,
+          h('div', { id: toolbarHeading, className: 'dwe-preference-row' }, trExplorer('ui.addressBar')),
+          h('div', { role: 'group', 'aria-labelledby': toolbarHeading, className: 'dwe-preference-subgroup' },
+            setting('favoritesDisplay', trExplorer('ui.favoritesButton'), favoritesDisplay, buttonDisplays, { illustration: 'favorites' }),
+            setting('workspaceButtonDisplay', trExplorer('ui.workspaceOnlyButton'), workspaceButtonDisplay, buttonDisplays, { illustration: 'workspace-scope' }))),
+        h('div', null,
+          h('div', { id: navigationHeading, className: 'dwe-preference-row' }, trExplorer('ui.toolbar')),
+          h('div', { role: 'group', 'aria-labelledby': navigationHeading, className: 'dwe-preference-subgroup' },
+            setting('showComputerButton', trExplorer('ui.showReturnTo') + localText(localHomeLabel) + trExplorer('ui.button'), state.showComputerButton, undefined,
+              { illustration: 'home', description: trExplorer('ui.unavailableInWorkspaceOnlyMode') }),
+            setting('showWorkspaceButton', trExplorer('ui.showBackToWorkspaceButton'), state.showWorkspaceButton, undefined,
+              { illustration: 'workspace' }))))),
+    h('fieldset', null,
+      h('legend', null, trExplorer('ui.conversationsAndFloatingWindows')),
+      h('div', { className: 'dwe-preference-rows' },
+        setting('tabScope', trExplorer('ui.fileTabsAcrossConversations'), tabScope, tabScopes, { description: scopeDescriptions[tabScope] }),
+        setting('quickFloatMinimize', trExplorer('ui.minimizeAllFloatingWindows'), state.quickFloatMinimize, quickFloatMinimizeActions),
+        setting('previewFloatPercent', trExplorer('ui.initialWindowSize'), state.previewFloatPercent, undefined,
+          { range: { min: 10, max: 100 },
+            description: trExplorer('ui.dockedWindowsDoNotCountBackground') + previewFloatBlurPercent + trExplorer('ui.ofDSHItAlsoStartsWhen') }))),
     preferences.registry.features.length > 0 && h('fieldset', null,
-      h('legend', null, '扩展功能'),
+      h('legend', null, trExplorer('ui.extensions')),
       h('div', { className: 'dwe-preference-rows' }, preferences.registry.features.map(({ id, setting }) => h(PreferenceRow, {
         key: id, label: setting.label, description: setting.description, options: setting.options,
         value: preferences.registry.read(id, state.extensions), change: next => preferences.setExtension(id, next),
-      })))));
+      })))),
+    h('style', null, preferencesCss));
 }

@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { createDragIcon } from '../ui/drag-icon.js';
 import { createSidebarDropOverlay } from '../ui/drop-overlay.js';
 import { createPreviewPageOverlay, previewPageAt } from './preview-drop.js';
@@ -66,7 +67,7 @@ export function installConversationDrop(mounted, readFile, openPreview) {
     }
     event.preventDefault();
     icon.move(event.clientX, event.clientY);
-    const label = gesture.file.review ? '拖到此处打开 DSH 差异审阅' : '拖到此处打开文件';
+    const label = gesture.file.review ? trExplorer('ui.dropHereToReviewChangesIn') : trExplorer('ui.dropHereToOpen');
     const page = previewPageAt(document.elementFromPoint(event.clientX, event.clientY), gesture.file.sessionId);
     overlay.show(event.clientX, event.clientY, { label, covered: Boolean(page) });
     previewOverlay.show(page, true, label);

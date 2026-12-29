@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { extensionAreas } from '../extensions/registry.js';
 import { ExtensionButtons } from '../ui/extension-controls.js';
 import { mountIcon } from '../ui/interface-icon.js';
@@ -232,7 +233,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const button = proxies[0];
     button.hidden = false;
     button.disabled = false;
-    button.title = '展开右侧栏';
+    button.title = trExplorer('ui.expandRightSidebar');
     button.setAttribute('aria-label', button.title);
     for (const attr of ['aria-pressed', 'aria-expanded', 'aria-keyshortcuts']) button.removeAttribute(attr);
     const glyph = button.firstElementChild?.hasAttribute('data-dwe-expand-fallback') && button.firstElementChild;
@@ -279,13 +280,11 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const panel = session && document.querySelector(
       panelSelector + '[data-sidebar-right-session="' + CSS.escape(session) + '"]',
     );
-    if (activePanel !== panel) activePanel?.removeAttribute('data-dwe-preview-split');
     activePanel = panel;
     const expanded = sidebarIsVisible();
     const panes = expanded && splitDockPair(sidebar.mountedSurface?.()?.layout);
     const actions = panes && sidebar.actionsFor?.(session);
     const split = Boolean(actions?.placeTab && actions.closeTab);
-    panel?.toggleAttribute('data-dwe-preview-split', Boolean(panes));
     const splitIcon = split && (proxies[1].querySelector('svg') ?? panel.querySelector(splitSelector + ' svg'));
     paneControls.sync(panel, session, split ? panes.map(pane => pane.id) : [], splitIcon);
     updateRailSplit(split, session, expanded);
@@ -432,7 +431,6 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     stopMotionPreference?.();
     stopRailMotion();
     extensionRoot?.unmount();
-    activePanel?.removeAttribute('data-dwe-preview-split');
     paneControls.sync();
     updateRailSplit(false, undefined, false);
     clear();

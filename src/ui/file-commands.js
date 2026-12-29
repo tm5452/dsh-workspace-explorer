@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { pathKey, pathName, parentOf, samePath, underPath, isWindowsBatch } from './navigation.js';
 import { disks } from './workspace.js';
 
@@ -42,6 +43,26 @@ export function affectedSearch(root, changed, moved) {
   return Boolean(root && (changed.some(path => underPath(path, root)) || moved.some(path => underPath(root, path))));
 }
 
+// Most folders and shortcuts have unique names. Only compare parent
+// paths within the small groups that actually share a basename.
+export function distinctNames(paths) {
+  const groups = new Map();
+  const labels = paths.map((path, index) => {
+    const name = pathName(path);
+    if (!name) return '';
+    const key = pathKey(name);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+    return name;
+  });
+  for (const indices of groups.values()) {
+    if (indices.length === 1) continue;
+    const peers = indices.map(index => paths[index]);
+    indices.forEach((index, i) => { labels[index] = distinctName(paths[index], peers, i); });
+  }
+  return labels;
+}
+
 export function distinctName(path, paths, index) {
   const name = pathName(path);
   if (!name) return '';
@@ -66,9 +87,9 @@ export function executablePath(path) {
 
 export async function openSystemFile(path, root, openLocal) {
   const file = await disks.locate(path, undefined, root);
-  if (file.type !== 'file') throw new Error('请选择普通文件');
+  if (file.type !== 'file') throw new Error(trExplorer('ui.selectARegularFile'));
   if (executablePath(path) || executablePath(file.nativePath)) {
-    if (!window.confirm('此文件可能运行程序或脚本。确认用系统默认应用打开？\n\n' + path)) return;
+    if (!window.confirm(trExplorer('ui.thisFileMayRunAProgram') + path)) return;
   }
   if (isWindowsBatch(file.nativePath)) await disks.openBatch(path, root);
   else await openLocal(file.nativePath);

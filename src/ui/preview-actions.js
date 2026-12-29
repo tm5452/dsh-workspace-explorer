@@ -1,7 +1,7 @@
+import { t as trExplorer } from '../locales/index.js';
 // Preview toolbar and conversation menu share labels and artwork.
 export const previewActions = {
-  sidebar: ['侧栏打开', 'preview-open-sidebar'],
-  float: ['小窗打开', 'preview-open-window'],
-  fullscreen: ['最大化预览', 'float-maximize'],
-  shortcut: ['固定到侧列', 'preview-add-shortcut'],
+  get float() { return [trExplorer('ui.openInFloatingWindow2'), 'preview-open-window']; },
+  get fullscreen() { return [trExplorer('ui.maximizePreview'), 'float-maximize']; },
+  get shortcut() { return [trExplorer('ui.pinToSidebar2'), 'preview-add-shortcut']; },
 };

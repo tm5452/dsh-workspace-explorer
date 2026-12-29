@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { disks } from './workspace.js';
 import { makeThumbnail } from './thumbnail.js';
 import { MediaProgress, mediaButton, mediaIcon } from './media-controls.js';
@@ -8,7 +9,7 @@ const { createElement: h, useCallback, useEffect, useId, useRef, useState } = re
 
 function VideoPlaybackBar({ playback, seek, play }) {
   const toggle = playback.playing ? 'pause' : playback.ended ? 'replay' : 'play';
-  const label = { pause: '暂停', replay: '重新播放', play: '播放' }[toggle];
+  const label = { pause: trExplorer('ui.pause'), replay: trExplorer('ui.replay'), play: trExplorer('ui.play') }[toggle];
   return h('div', {
     className: 'dwe-video-dock', 'data-autohide': !playback.ended || undefined,
   }, h('div', { className: 'dwe-video-control-row' },
@@ -144,9 +145,9 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
     }
   }
 
-  const message = failed ? '无法预览此视频'
-    : restorePlayback.current && ready ? '正在定位播放位置…' : started && !ready ? '正在加载视频…' : null;
-  return h('div', { className: 'dwe-video-viewport', 'aria-label': '视频预览', style: { '--dwe-video-aspect': aspect } },
+  const message = failed ? trExplorer('ui.cannotPreviewThisVideo')
+    : restorePlayback.current && ready ? trExplorer('ui.seeking') : started && !ready ? trExplorer('ui.loadingVideo') : null;
+  return h('div', { className: 'dwe-video-viewport', 'aria-label': trExplorer('ui.videoPreview'), style: { '--dwe-video-aspect': aspect } },
     h('div', { className: 'dwe-video-stage' },
       poster && !ready && h('img', { className: 'dwe-video-frame', src: poster, alt: '', draggable: false,
         onLoad: onReady, onError: onReady }),
@@ -159,15 +160,15 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
         onLoadedData: () => setReady(true), onError: mediaError,
       }),
       !started && h('div', { className: 'dwe-video-intro' },
-        mediaButton('videoPlay', '播放视频', play, 'dwe-video-start'),
+        mediaButton('videoPlay', trExplorer('ui.playVideo'), play, 'dwe-video-start'),
         h('div', { className: 'dwe-video-details' },
           h('div', { className: 'dwe-video-name', title: file.name }, file.name),
           h('div', { className: 'dwe-video-size' }, h('span', null, formatSize(size)),
-            h('button', { type: 'button', className: 'dwe-video-info', 'aria-label': '视频信息',
+            h('button', { type: 'button', className: 'dwe-video-info', 'aria-label': trExplorer('ui.videoInformation'),
               'aria-describedby': infoId }, mediaIcon('info', 10))),
           h('div', { className: 'dwe-video-tooltip', role: 'tooltip', id: infoId },
             h('span', { className: 'dwe-video-meta-file' }, file.name),
-            h('span', null, '视频 · ' + formatSize(size) + ' · ' + mime)))),
+            h('span', null, trExplorer('ui.video') + formatSize(size) + ' · ' + mime)))),
       message && h('span', { className: 'dwe-video-message', role: 'status' }, message),
       ready && !failed && h(VideoPlaybackBar, { playback, seek, play })));
 }

@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { createDropHint } from '../ui/drop-overlay.js';
 import { localPath } from '../ui/navigation.js';
 import { disks } from '../ui/workspace.js';
@@ -25,7 +26,7 @@ export function createPreviewPageOverlay() {
   const visibility = createDropHint(frame);
   const hide = visibility.hide;
   return {
-    show(page, active, label = '拖到此处打开文件') {
+    show(page, active, label = trExplorer('ui.dropHereToOpen')) {
       if (!page) { hide(); return; }
       const { left, top, right, bottom } = page.getBoundingClientRect();
       const floating = page.closest('[data-dockkit-float]');
@@ -34,7 +35,7 @@ export function createPreviewPageOverlay() {
       frame.style.inset = [top - bounds.top, bounds.right - right, bounds.bottom - bottom, left - bounds.left]
         .map(value => Math.max(0, value) + 'px').join(' ');
       const hint = floating?.matches('[data-dwe-file-preview-float]:not([data-dwe-float-maximized])')
-        && label === '拖到此处预览文件' ? '拖到此处替换预览文件' : label;
+        && label === trExplorer('ui.dropHereToPreview') ? trExplorer('ui.dropHereToReplacePreview') : label;
       visibility.show(hint, active, floating ?? document.body);
     },
     hide,
@@ -56,6 +57,7 @@ export function consumeDesktopDrop(event) {
   event.stopImmediatePropagation();
   window.dispatchEvent(new (window.DragEvent ?? Event)('dragend'));
 }
+
 export function installDesktopPreviewDrop(mounted, openFiles) {
   const lifetime = new AbortController();
   const capture = { signal: lifetime.signal, capture: true };

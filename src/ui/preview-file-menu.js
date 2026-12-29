@@ -1,3 +1,5 @@
+import { copyPathText } from '../browser-tools.js';
+import { t as trExplorer, localText } from '../locales/index.js';
 import { openSystemFile } from './file-commands.js';
 import { FileMenu, RenameDialog } from './file-menu.js';
 import { icon } from './interface-icon.js';
@@ -41,7 +43,7 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
       else if (id === 'system') await openSystemFile(file.absolute, root, openLocal);
       else if (id === 'native') await openNative(file, root);
       else if (id === 'path') {
-        await navigator.clipboard.writeText(file.absolute);
+        await copyPathText(file.absolute);
         window.dispatchEvent(new Event('dwe-clipboard-change'));
       }
       else if (id === 'rename') setRenaming(item);
@@ -51,16 +53,16 @@ export function usePreviewFileMenu(sessionId, { openNative, openLocal, send, ren
 
   function actions(item) {
     return { invoke: id => invoke(id, item), groups: [
-      { label: '对话框操作', items: [
-        { id: 'composer-path', label: '引用到会话', icon: icon('path') },
-        { id: 'composer-attach', label: '添加为附件', icon: icon('copy') },
+      { label: trExplorer('ui.chatActions'), items: [
+        { id: 'composer-path', label: trExplorer('ui.referenceInChat'), icon: icon('path') },
+        { id: 'composer-attach', label: trExplorer('ui.attachFile'), icon: icon('copy') },
       ] },
-      { label: '文件管理', items: [
-        { id: 'system', label: '用默认应用打开', icon: icon('external') },
-        { id: 'native', label: '在 DSH 文档预览中打开', icon: icon('preview-native') },
-        { id: 'reveal', label: '在' + fileManagerLabel + '中显示', icon: icon('reveal') },
-        { id: 'path', label: '复制路径', icon: icon('path') },
-        { id: 'rename', label: '重命名', icon: icon('edit') },
+      { label: trExplorer('ui.manageFiles'), items: [
+        { id: 'system', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
+        { id: 'native', label: trExplorer('ui.openInDSHDocumentViewer'), icon: icon('preview-native') },
+        { id: 'reveal', label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') },
+        { id: 'path', label: trExplorer('ui.copyPath'), icon: icon('path') },
+        { id: 'rename', label: trExplorer('ui.rename'), icon: icon('edit') },
       ] },
     ] };
   }

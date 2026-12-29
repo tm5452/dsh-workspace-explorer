@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { mountIcon } from '../ui/interface-icon.js';
 import { gestureActions } from './preferences.js';
 
@@ -116,7 +117,7 @@ function createFeedback(getBadgeBounds) {
     overlay.style.setProperty('--dwe-gesture-badge-y', bounds.top + bounds.height / 2 + 'px');
     overlay.dataset.action = action;
     mountIcon(icon, action === 'invalid' ? 'gesture-invalid' : action);
-    label.textContent = action === 'invalid' ? '无效手势' : gestureActions[action];
+    label.textContent = action === 'invalid' ? trExplorer('ui.invalidGesture') : gestureActions[action];
   }
 
   return { draw, finish, showAction, hide };

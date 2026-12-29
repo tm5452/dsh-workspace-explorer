@@ -34,7 +34,7 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     if (!overrides.has(key)) {
       let saved;
       try { saved = Number(localStorage.getItem(key)); } catch { /* Storage unavailable. */ }
-      const valid = fixed ? Number.isSafeInteger(saved) && saved >= 300 : saved > 0 && saved < 1;
+      const valid = fixed ? Number.isSafeInteger(saved) && saved >= 50 : saved > 0 && saved < 1;
       overrides.set(key, valid ? saved : null);
     }
     const manual = overrides.get(key);
@@ -50,8 +50,9 @@ export function installSidebarWidth(layout, document, preferences, getGroup) {
     if (!group || !root?.clientWidth || !layout?.panels?.setRightbar) return;
     if (root.hasAttribute('data-rightbar-fullscreen')) { applied = undefined; return; }
     if (resize || timer != null || frameRequest != null) return;
-    // Match the DSH rightbar minimum. The host controls compact/overlay mode.
-    const width = Math.max(300, Math.round(preferredWidth(group, root.clientWidth)));
+    // Send the requested fixed width to DSH. Each host clamps to its own minimum.
+    const preferred = Math.round(preferredWidth(group, root.clientWidth));
+    const width = preferences.get().sidebarWidthMode === 'fixed' ? preferred : Math.max(300, preferred);
     if (applied?.group === group && applied.width === width) return;
     applied = { group, width };
     if (smooth && preferences.get().motionEnabled && !root.hasAttribute('data-rightbar-collapsed') &&

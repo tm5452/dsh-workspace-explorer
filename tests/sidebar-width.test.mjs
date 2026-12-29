@@ -87,6 +87,25 @@ test('sidebar settles once, holds the minimum, and resumes the manual ratio afte
   api.applyCurrent();
   assert.equal(widths.at(-1), 750);
   assert.equal(saved.size, 1);
+  update({ initialSidebarPixels: 50 });
+  assert.equal(widths.at(-1), 50);
+  document.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, clientX: 1030, pointerId: 3 }));
+  actual = 237;
+  window.dispatchEvent(Object.assign(new Event('pointerup'), { clientX: 1013, pointerId: 3 }));
+  frame();
+  assert.equal(saved.get('dsh-workspace-explorer.width-px:g'), '237');
+  for (const minimum of [180, 300]) {
+    let effective;
+    const restored = installSidebarWidth({ panels: { setRightbar: px => { effective = Math.max(minimum, px); } } },
+      document, { get: () => settings, subscribe: () => () => {} }, () => 'g');
+    restored.initialize();
+    assert.equal(effective, Math.max(minimum, 237));
+    restored.applyCurrent();
+    assert.equal(effective, minimum);
+    restored.dispose();
+    saved.set('dsh-workspace-explorer.width-px:g', '237');
+  }
+  api.applyCurrent();
   update({ sidebarWidthMode: 'ratio' });
   assert.equal(widths.at(-1), 500);
   api.applyCurrent();

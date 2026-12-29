@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { icon } from './interface-icon.js';
 import { extensionAreas, reportExtensionError } from '../extensions/registry.js';
 
@@ -47,11 +48,11 @@ function ExtensionButton({ button, state, preferences, area, context, onError })
     catch (error) {
       reportExtensionError(button.featureId, error);
       setFailed(true);
-      onError?.(button.label + '运行失败');
+      onError?.(button.label + trExplorer('ui.executionFailed'));
     } finally { setBusy(false); }
   }
   return h(IconButton, {
-    name: button.icon, label: button.label, title: failed ? button.label + ' · 运行失败' : undefined,
+    name: button.icon, label: button.label, title: failed ? button.label + trExplorer('ui.executionFailed2') : undefined,
     extensionId: button.featureId + '/' + button.id, className: 'dwe-extension-button',
     disabled: busy || state.disabled, pressed: state.pressed, onClick: click,
   });
@@ -65,7 +66,7 @@ function RegionButtons({ area, preferences, context, onError }) {
       preferences, area, context, onError })] : [];
   });
   return buttons.length ? h('div', { className: 'dwe-extension-group', 'data-dwe-extension-area': area,
-    role: 'group', 'aria-label': '扩展操作' }, buttons) : null;
+    role: 'group', 'aria-label': trExplorer('ui.extensionActions') }, buttons) : null;
 }
 
 export function ExtensionButtons(props) {

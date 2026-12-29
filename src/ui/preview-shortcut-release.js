@@ -101,15 +101,6 @@ function protectStrip(stage, strip) {
 }
 
 // Only pointer releases carry momentum. A click never samples a spring.
-export function animateSidebarDrop(page, source, base, velocity, box) {
-  const { frames, duration, offsets } = createShortcutSpring(source, base, shortcutReleaseImpulse(velocity)).keyframes();
-  const transformOrigin = (base.left - box.left) + 'px ' + (base.top - box.top) + 'px';
-  return page.animate(frames.map((rect, i) => ({
-    offset: offsets[i], transformOrigin,
-    transform: panelTransform({ ...rect, left: rect.left - base.left, top: rect.top - base.top }, base),
-  })), { duration, fill: 'both' });
-}
-
 function animateFlight(icon, iconWidth, source, target, impulse) {
   const base = target.bounds;
   const stage = document.createElement('div');

@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { icon } from './interface-icon.js';
 
 const h = react.createElement;
@@ -58,7 +59,7 @@ export function MediaProgress({ current, duration, seek, inactive }) {
     h('span', { className: 'dwe-media-time' }, timeLabel(position)),
     h('input', {
       className: 'dwe-media-seek', type: 'range', min: 0, max: length, step: 'any',
-      value: position, disabled: inactive || !length, 'aria-label': '播放进度',
+      value: position, disabled: inactive || !length, 'aria-label': trExplorer('ui.playbackPosition'),
       'aria-valuetext': timeLabel(position) + ' / ' + timeLabel(length),
       style: { '--dwe-media-progress': (length ? position / length * 100 : 0) + '%' },
       onChange: event => seek(Number(event.currentTarget.value)),

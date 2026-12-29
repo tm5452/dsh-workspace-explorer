@@ -1,3 +1,4 @@
+import { t as trExplorer, localText } from '../locales/index.js';
 import { extensions } from '../extensions/index.js';
 import { fileManagerLabel } from '../ui/platform.js';
 import { previewFloatBlurPercent } from './preview-float-size.js';
@@ -5,38 +6,37 @@ import { previewFloatBlurPercent } from './preview-float-size.js';
 const preferenceKey = 'dsh-workspace-explorer.preferences';
 
 export const tabScopes = {
-  global: '完全独立',
-  workspace: '按工作区切换',
-  session: '按会话切换',
+  get global() { return trExplorer('ui.independent'); },
+  get workspace() { return trExplorer('ui.byWorkspace'); },
+  get session() { return trExplorer('ui.byConversation'); },
 };
 
-export const sidebarPixelRange = { min: 300, max: 1500, step: 50, defaultValue: 500 };
+export const sidebarPixelRange = { min: 50, max: 1500, step: 50, defaultValue: 500 };
 export const fileGutterRange = { min: 0, max: 48, defaultValue: 24 };
 
 export const buttonDisplays = {
-  expanded: '常态展开',
-  auto: '自动折叠',
-  collapsed: '常态折叠',
+  get expanded() { return trExplorer('ui.alwaysExpanded'); },
+  get auto() { return trExplorer('ui.autoCollapse'); },
+  get collapsed() { return trExplorer('ui.alwaysCollapsed'); },
+  get more() { return trExplorer('ui.moveToMore'); },
 };
 
 export const conversationFileViews = {
-  split: '定位文件并在底部预览',
-  full: '在右侧栏阅读',
-  window: '使用小窗打开',
-  maximized: '最大化预览',
+  get split() { return trExplorer('ui.locateAndPreviewBelow'); },
+  get window() { return trExplorer('ui.openInFloatingWindow'); },
+  get maximized() { return trExplorer('ui.maximizePreview'); },
 };
 
 export const fileDoubleClickActions = {
-  native: '用默认应用打开',
-  preview: '使用小窗打开',
-  sidebar: '使用右侧栏打开',
-  fullscreen: '最大化预览',
-  shortcut: '添加到侧列快捷键',
-  reveal: '在' + fileManagerLabel + '中显示',
+  get native() { return trExplorer('ui.openWithDefaultApp'); },
+  get preview() { return trExplorer('ui.openInFloatingWindow'); },
+  get fullscreen() { return trExplorer('ui.maximizePreview'); },
+  get shortcut() { return trExplorer('ui.pinToSidebar'); },
+  get reveal() { return trExplorer('ui.showIn', { app: localText(fileManagerLabel) }); },
 };
 
 export const bottomPreviewModes = {
-  click: '自动展开', closed: '手动开关',
+  get click() { return trExplorer('ui.automatic'); }, get closed() { return trExplorer('ui.manual'); },
 };
 
 const defaultFileOpenSettings = {
@@ -45,23 +45,18 @@ const defaultFileOpenSettings = {
 
 export const fileOpenPresets = [
   {
-    label: '默认',
-    description: '适合大多数工作和文件内容都在dsh中完成的用户。',
+    get label() { return trExplorer('ui.default'); },
+    get description() { return trExplorer('ui.forWorkingWithMostFilesInside'); },
     settings: defaultFileOpenSettings,
   },
   {
-    label: '浏览后细看',
-    description: '适合大多数文件内容不需要在dsh里查看的用户。',
+    get label() { return trExplorer('ui.browseFirst'); },
+    get description() { return trExplorer('ui.forBrowsingFilesInDSHAnd'); },
     settings: { conversationFileView: 'split', fileDoubleClick: 'native', bottomPreviewMode: 'click' },
   },
   {
-    label: '会话旁阅读',
-    description: '点会话文件或双击列表文件，都在右侧栏阅读。',
-    settings: { conversationFileView: 'full', fileDoubleClick: 'sidebar', bottomPreviewMode: 'closed', manualPreviewOpen: true },
-  },
-  {
-    label: '全屏阅读',
-    description: '点会话文件或双击列表文件，都直接最大化预览。',
+    get label() { return trExplorer('ui.fullScreenReading'); },
+    get description() { return trExplorer('ui.clickAFileInChatOr'); },
     settings: { conversationFileView: 'maximized', fileDoubleClick: 'fullscreen', bottomPreviewMode: 'closed', manualPreviewOpen: true },
   },
 ];
@@ -71,24 +66,24 @@ export function matchingFileOpenPreset(state) {
 }
 
 export const quickFloatMinimizeActions = {
-  blank: '双击对话框空白处',
-  anywhere: '任意区域三击',
-  composer: '对话框双击',
-  none: '无',
+  get blank() { return trExplorer('ui.doubleClickEmptyChatSpace'); },
+  get anywhere() { return trExplorer('ui.tripleClickAnywhere'); },
+  get composer() { return trExplorer('ui.doubleClickTheComposer'); },
+  get none() { return trExplorer('ui.none'); },
 };
 
 export const gestureDirections = [
-  ['left', '向左'],
-  ['right', '向右'],
-  ['up', '向上'],
-  ['down', '向下'],
+  ['left', trExplorer('ui.left')],
+  ['right', trExplorer('ui.right')],
+  ['up', trExplorer('ui.up')],
+  ['down', trExplorer('ui.down')],
 ];
 
 export const gestureActions = {
-  back: '后退',
-  forward: '前进',
-  up: '返回上一级',
-  none: '无',
+  get back() { return trExplorer('ui.back'); },
+  get forward() { return trExplorer('ui.forward'); },
+  get up() { return trExplorer('ui.upOneLevel'); },
+  get none() { return trExplorer('ui.none'); },
 };
 
 const defaultGestures = { left: 'back', right: 'forward', up: 'up', down: 'none' };
@@ -116,8 +111,8 @@ function normalize(value) {
     bottomPreviewMode: ['closed', 'open'].includes(value?.bottomPreviewMode) ? 'closed' : defaultFileOpenSettings.bottomPreviewMode,
     manualPreviewOpen: value?.bottomPreviewMode === 'open' || value?.manualPreviewOpen === true,
     workspaceTabsAutoCollapse: value?.workspaceTabsAutoCollapse !== false,
-    favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'auto',
-    workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'auto',
+    favoritesDisplay: Object.hasOwn(buttonDisplays, value?.favoritesDisplay) ? value.favoritesDisplay : 'more',
+    workspaceButtonDisplay: Object.hasOwn(buttonDisplays, value?.workspaceButtonDisplay) ? value.workspaceButtonDisplay : 'more',
     showComputerButton: value?.showComputerButton === true,
     showWorkspaceButton: value?.showWorkspaceButton === true,
     gesturesEnabled: value?.gesturesEnabled !== false,

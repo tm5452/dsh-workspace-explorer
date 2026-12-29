@@ -1,9 +1,11 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { fileIcon } from './file-icon.js';
 import { createTabDragIcon } from './drag-icon.js';
 
 const { createElement: h, useEffect, useRef } = react;
 
 export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMenu, labelRef, onLocate, onOpen }) {
+    useExplorerLocale();
   const strip = useRef(null);
   const dragging = useRef(null);
   const didDrag = useRef(false);
@@ -80,7 +82,7 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
     window.addEventListener('blur', reset, { signal: listeners.signal });
   }
 
-  return h('div', { ref: strip, className: 'dwe-preview-tabs', role: 'group', 'aria-label': '预览文件', 'data-dwe-reference-only': true },
+  return h('div', { ref: strip, className: 'dwe-preview-tabs', role: 'group', 'aria-label': trExplorer('ui.previewFile'), 'data-dwe-reference-only': true },
     h('div', { className: 'dwe-preview-name', onContextMenu: event => {
       clearTimeout(pendingLocate.current);
       contextMenu?.(event, item);
@@ -88,7 +90,7 @@ export function PreviewFileLabel({ item, canDragOut, startPreviewDrag, contextMe
       h('button', {
         ref: labelRef, type: 'button', className: 'dwe-preview-drag', 'data-draggable': canDragOut || undefined,
         'data-dwe-locate': onLocate || onOpen ? true : undefined,
-        title: (onLocate ? '单击在文件列表中定位\n' : '') + (onOpen ? '双击按设置打开\n' : '') + file.absolute,
+        title: (onLocate ? trExplorer('ui.clickToLocateInTheFile') : '') + (onOpen ? trExplorer('ui.doubleClickToOpenAsConfigured') : '') + file.absolute,
         onDragStart: event => event.preventDefault(), onPointerDown: start,
         onClick: onLocate || onOpen ? click : undefined, onDoubleClick: onOpen ? doubleClick : undefined,
       }, h('span', { className: 'dwe-preview-icon', 'aria-hidden': true }, fileIcon(file.name, 'file')),

@@ -39,7 +39,7 @@ test('fresh settings match the first window preset while browse still opens file
   assert.equal(browse.label, '浏览后细看');
   assert.equal(browse.description, '适合大多数文件内容不需要在dsh里查看的用户。');
   assert.deepEqual(fileOpenPresets.map(preset => preset.settings.fileDoubleClick),
-    ['preview', 'native', 'sidebar', 'fullscreen']);
+    ['preview', 'native', 'fullscreen']);
 });
 
 test('saved file behavior stays unchanged until the user selects the updated preset', t => {
@@ -57,12 +57,19 @@ test('legacy sidebar ratios coexist with bounded fixed width settings', t => {
   const prefs = openPreferences(t, { initialSidebarPercent: 43 });
   assert.equal(prefs.get().sidebarWidthMode, 'ratio');
   assert.equal(prefs.get().initialSidebarPixels, 500);
-  for (const px of [300, 350, 950, 1500, 0, 299, 349, 1550]) {
+  for (const px of [50, 100, 300, 350, 950, 1500, 0, 299, 349, 1550]) {
     prefs.update({ sidebarWidthMode: 'fixed', initialSidebarPixels: px });
     assert.equal(prefs.get().sidebarWidthMode, 'fixed');
-    assert.equal(prefs.get().initialSidebarPixels, [300, 350, 950, 1500].includes(px) ? px : 500);
+    assert.equal(prefs.get().initialSidebarPixels, [50, 100, 300, 350, 950, 1500].includes(px) ? px : 500);
     assert.equal(prefs.get().initialSidebarPercent, 43);
   }
   prefs.update({ sidebarWidthMode: 'unknown' });
   assert.equal(prefs.get().sidebarWidthMode, 'ratio');
+});
+
+test('old sidebar choices migrate to floats without changing the bottom pane', t => {
+  const prefs = openPreferences(t, {conversationFileView:'full', fileDoubleClick:'sidebar', bottomPreviewMode:'closed'}).get();
+  assert.equal(prefs.conversationFileView, 'window');
+  assert.equal(prefs.fileDoubleClick, 'preview');
+  assert.equal(prefs.bottomPreviewMode, 'closed');
 });

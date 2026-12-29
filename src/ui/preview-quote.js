@@ -1,3 +1,5 @@
+import { icon } from './interface-icon.js';
+import { t as trExplorer } from '../locales/index.js';
 import { previewTopInset } from './preview-zoom.js';
 import { quoteExcerpt, quoteMessage } from './quote-message.js';
 
@@ -111,5 +113,6 @@ export function usePreviewQuote(surface, onQuote, readSelection, frame, source) 
       if (onQuote(quote)) setQuote(null);
       else setError(true);
     },
-  }, error ? '暂无法引用' : '引用到对话');
+  }, icon('selection-quote', 22),
+  h('span', null, error ? trExplorer('ui.cannotQuoteNow') : trExplorer('ui.quoteInChat')));
 }

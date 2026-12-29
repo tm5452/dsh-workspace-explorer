@@ -1,3 +1,5 @@
+import { browserId } from '../browser-tools.js';
+import { t as trExplorer } from '../locales/index.js';
 import { createTabDragIcon } from './drag-icon.js';
 import { disks } from './workspace.js';
 import { localPath, pathName, underPath } from './navigation.js';
@@ -116,7 +118,7 @@ export function insertPaths(input, items) {
   if (!referencesOnly && typeof input?.addFiles !== 'function') return false;
   if (input.canInsertReferences?.() === false) return false;
   if (items.some(({ path }) => path.startsWith('/') && /[\u0000-\u001f\u007f-\u009f"]/u.test(path))) {
-    input.notify?.('error', '此文件名无法作为路径引用，可改用附件或复制路径');
+    input.notify?.('error', trExplorer('ui.cannotReferenceThisPathAttachThe'));
     return true;
   }
   const references = items.map(({ path, name, folder }) => {
@@ -216,11 +218,11 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
   }
 
   if (mode === 'reference') {
-    if (!insertPaths(getInput(sessionId), items)) throw new Error('当前无法引用文件路径');
+    if (!insertPaths(getInput(sessionId), items)) throw new Error(trExplorer('ui.cannotReferenceFilePath'));
     return;
   }
   const card = target ?? currentCard();
-  if (!card || targetCard(card) !== card) throw new Error('当前会话没有可用的输入框');
+  if (!card || targetCard(card) !== card) throw new Error(trExplorer('ui.noMessageComposerAvailable'));
   const data = new DataTransfer();
   if (mode === 'text') {
     data.setData('text/plain', items.map(item => item.path).join('\n'));
@@ -230,15 +232,15 @@ export async function sendComposerFiles(sessionId, getInput, items, mode, root, 
     return;
   }
   const large = items.find(file => file.size > 32 * 1024 * 1024);
-  if (large) throw new Error(large.name + ' 超过插件单文件 32 MB 读取上限，可改用引用');
+  if (large) throw new Error(large.name + trExplorer('ui.exceeds32MBUseAReference'));
   let index = 0;
   for (const file of items) {
-    progress?.('正在读取附件 ' + (++index) + '/' + items.length + ' · ' + file.name);
+    progress?.(trExplorer('ui.readingAttachment') + (++index) + '/' + items.length + ' · ' + file.name);
     const bytes = await disks.readBytes(file.path, signal, root).catch(error => {
       throw new Error(file.name + ' · ' + error.message);
     });
     if (signal?.aborted) return;
-    if (!card.isConnected || targetCard(card) !== card) throw new Error('会话已切换，请在原会话重新添加附件');
+    if (!card.isConnected || targetCard(card) !== card) throw new Error(trExplorer('ui.conversationChangedAttachInTheOriginal'));
     const extension = file.name.split('.').at(-1)?.toLowerCase();
     data.items.add(new File([bytes], file.name, {
       type: imageTypes.get(extension) ?? 'application/octet-stream',
@@ -268,9 +270,9 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       reportError('');
       try {
         await sendComposerFiles(sessionId, getInput, items, mode, root, signal, card, progress);
-        if (!signal.aborted && mode === 'attachment') progress?.('已提交给会话，请在草稿中检查附件');
+        if (!signal.aborted && mode === 'attachment') progress?.(trExplorer('ui.checkTheAttachmentsInYourDraft'));
       } catch (error) {
-        if (!signal.aborted) { progress?.(''); reportError('无法添加到会话 · ' + (error?.message || String(error))); }
+        if (!signal.aborted) { progress?.(''); reportError(trExplorer('ui.cannotAddToChat') + (error?.message || String(error))); }
       } finally {
         if (mode === 'attachment') reading = false;
       }
@@ -461,7 +463,7 @@ export function useComposerDrop(sessionId, openFolderTab, openPreviewFiles, repo
       return;
     }
     if (event.type === 'pointerdown') return pointerStart.current?.(event, data);
-    const token = crypto.randomUUID();
+    const token = browserId();
     nativeDrag.current = { token, type, ...data };
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData(type, token);
