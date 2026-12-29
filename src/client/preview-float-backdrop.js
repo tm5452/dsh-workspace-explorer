@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { previewFloatViewport, visibleFloatRect } from './preview-float-size.js';
 
 // The settings and initial window size use the nominal 40%. Allow a
@@ -72,7 +73,7 @@ export function installPreviewFloatBackdrop(windows, readSurface) {
   layer.className = 'dwe-preview-float-backdrop';
   layer.tabIndex = -1;
   layer.setAttribute('role', 'button');
-  layer.setAttribute('aria-label', '返回主界面');
+  layer.setAttribute('aria-label', trExplorer('ui.goHome'));
   document.body.append(layer);
 
   const root = document.documentElement;

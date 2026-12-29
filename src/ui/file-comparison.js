@@ -1,3 +1,4 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { ReviewButton } from './review-button.js';
 
 export function diffRows(hunks, split, limit = 4000) {
@@ -14,7 +15,7 @@ export function diffRows(hunks, split, limit = 4000) {
     for (const line of hunk.lines) {
       if (result.length + removed.length + added.length >= limit) {
         flush();
-        result.push({ header: '内容较长，仅显示前面部分' });
+        result.push({ header: trExplorer('ui.contentTruncated') });
         return result;
       }
       if (typeof line !== 'string' || !/^[+ -]/.test(line)) throw new Error();
@@ -34,6 +35,7 @@ export function diffRows(hunks, split, limit = 4000) {
 }
 
 export function FileComparison({ source, resolve }) {
+  useExplorerLocale();
   const h = react.createElement;
   const [target, setTarget] = react.useState(null);
   const [data, setData] = react.useState(null);
@@ -48,12 +50,12 @@ export function FileComparison({ source, resolve }) {
       try {
         const response = await fetch(target.url, { signal, cache: 'no-store', mode: 'same-origin' });
         if (response.status === 404) {
-          if (!signal.aborted) setData({ error: '这轮改动已不可用' });
+          if (!signal.aborted) setData({ error: trExplorer('ui.changesNoLongerAvailable') });
           return;
         }
         if (!response.ok) throw new Error();
         const diff = await response.json();
-        const status = { binary: '二进制文件无法逐行对比', oversized: '文件过大，无法显示对比' };
+        const status = { binary: trExplorer('ui.cannotCompareBinaryFilesLineBy'), oversized: trExplorer('ui.fileTooLargeToCompare') };
         if (diff.kind === 'binary' || diff.kind === 'oversized') {
           if (!signal.aborted) setData({ error: status[diff.kind] });
           return;
@@ -63,7 +65,7 @@ export function FileComparison({ source, resolve }) {
         const paired = diffRows(diff.hunks, true);
         if (!signal.aborted) setData({ unified, paired, coarse: diff.coarse });
       } catch {
-        if (!signal.aborted) setData({ error: '读取对比失败，请重试' });
+        if (!signal.aborted) setData({ error: trExplorer('ui.cannotLoadChangesTryAgain') });
       }
     }
     load();
@@ -81,18 +83,18 @@ export function FileComparison({ source, resolve }) {
   }
   const rows = split ? data?.paired : data?.unified;
   return h(react.Fragment, null,
-    h(ReviewButton, { label: active ? '返回文件' : '查看红绿对比', active,
+    h(ReviewButton, { label: active ? trExplorer('ui.backToFile') : trExplorer('ui.viewDiff'), active,
       onClick: active ? () => { setTarget(null); setData(null); } : show }),
-    active && h('section', { className: 'dwe-file-comparison', 'aria-label': '文件改动' },
+    active && h('section', { className: 'dwe-file-comparison', 'aria-label': trExplorer('ui.fileChanges') },
       h('div', { className: 'dwe-diff-tools' },
-        h('strong', null, target.turn ? '第 ' + target.turn + ' 轮改动' : '文件改动'),
-        h('button', { type: 'button', onClick: () => setSplit(!split) }, split ? '单栏' : '左右对比'),
-        h('button', { type: 'button', 'aria-pressed': wrap, onClick: () => setWrap(!wrap) }, wrap ? '不换行' : '自动换行')),
-      !target.url || data?.error ? h('p', { role: 'status' }, data?.error || '未找到对应改动，请展开会话中的文件列表',
-        h('button', { type: 'button', onClick: show }, '重试')) :
-      !data || !rows.length ? h('p', { role: 'status' }, data ? '两侧内容相同' : '正在读取改动…') :
+        h('strong', null, target.turn ? trExplorer('ui.changesTurn', { n: target.turn }) : trExplorer('ui.fileChanges')),
+        h('button', { type: 'button', onClick: () => setSplit(!split) }, split ? trExplorer('ui.unified') : trExplorer('ui.sideBySide')),
+        h('button', { type: 'button', 'aria-pressed': wrap, onClick: () => setWrap(!wrap) }, wrap ? trExplorer('ui.noWrap') : trExplorer('ui.wrapLines'))),
+      !target.url || data?.error ? h('p', { role: 'status' }, data?.error || trExplorer('ui.changeNotFoundExpandTheFile'),
+        h('button', { type: 'button', onClick: show }, trExplorer('ui.retry'))) :
+      !data || !rows.length ? h('p', { role: 'status' }, data ? trExplorer('ui.noDifferences') : trExplorer('ui.loadingChanges')) :
       h('div', { className: 'dwe-diff-scroll', tabIndex: 0, 'data-wrap': wrap || undefined },
-        data.coarse && h('div', null, '逐行对比超时，显示整份文件的替换'),
+        data.coarse && h('div', null, trExplorer('ui.comparisonTimedOutShowingFullReplacement')),
         rows.map((row, key) => row.header ? h('div', { key, className: 'dwe-diff-hunk' }, row.header) :
           split ? h('div', { key, className: 'dwe-diff-pair' }, cell(row.left, 'left'), cell(row.right, 'right')) :
             h('div', { key }, cell(row.line))))));

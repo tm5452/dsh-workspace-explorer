@@ -1,3 +1,4 @@
+import { t as trExplorer, localText } from '../locales/index.js';
 const endpoint = '/api/dsh.workspaceExplorer';
 const fileSelection = paths => paths.length === 1 ? paths[0] : paths;
 
@@ -10,7 +11,8 @@ async function request(operation, path, signal, workspace, fields) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const error = new Error(body?.error || '本机文件服务不可用（' + response.status + '）');
+    const error = new Error(localText(body?.error) || trExplorer('ui.localFileServiceUnavailable') + response.status + '）');
+    error.unsupported = /此格式没有可用|不支持此格式|不支持的格式/.test(body?.error ?? '');
     error.status = response.status;
     throw error;
   }
@@ -19,6 +21,7 @@ async function request(operation, path, signal, workspace, fields) {
 }
 
 export const disks = {
+  accessSettings: (channel, enabled, signal) => request('access-settings', undefined, signal, undefined, { channel, enabled }),
   list: (path, signal, root, limit) => request('list', path, signal, root, { limit }),
   locate: (path, signal, root) => request('locate', path, signal, root),
   locateAttachment: (ref, signal) => request('locate-attachment', ref, signal),

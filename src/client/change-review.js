@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { observeSidebarColumn } from './conversation-layout.js';
 import { installFloatEdges } from './preview-float-size.js';
 
@@ -29,7 +30,7 @@ export function createReviewWindows(sidebar, dock, position) {
     frame ??= requestAnimationFrame(sync);
   }
   function attach(float, header, sessionId, paneId, tabId, address, turn) {
-    const name = '第 ' + turn + ' 轮文件对比';
+    const name = trExplorer('ui.reviewTurn', { n: turn });
     const controls = document.createElement('div');
     controls.className = 'dwe-preview-float-controls';
     controls.dataset.windowDragExclude = '';
@@ -37,7 +38,7 @@ export function createReviewWindows(sidebar, dock, position) {
     const entry = {
       review: true, sessionId, tabId, address, key: address, floatControls: controls,
       target: { sessionId, paneId, tabId, address, floating: true },
-      stack: { active: 1, tabs: [{ id: 1, file: { name, absolute: name } }] },
+      stack: { active: 1, tabs: [{ id: 1, file: { get name() { return trExplorer('ui.reviewTurn', { n: turn }); }, absolute: name } }] },
     };
     const disconnect = dock.connect(entry, float);
     const edges = installFloatEdges(float, rect => {

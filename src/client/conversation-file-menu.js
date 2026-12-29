@@ -1,18 +1,20 @@
+import { copyPathText } from '../browser-tools.js';
+import { t as trExplorer, localText } from '../locales/index.js';
 import { previewActions } from '../ui/preview-actions.js';
 import { disks } from '../ui/workspace.js';
 import { openSystemFile } from '../ui/file-commands.js';
 import { fileManagerLabel } from '../ui/platform.js';
-import { icon } from '../ui/interface-icon.js';
+import { conversationMenuIcon } from '../ui/interface-icon.js';
 import { localPath } from '../ui/navigation.js';
 import { changedFileButton } from './conversation-drop.js';
 
 const kind = 'dsh-workspace-explorer.conversation-file';
-const actions = [
+const actions = () => [
   ...Object.entries(previewActions).map(([id, action]) => [id, ...action]),
-  ['locate', '定位文件位置', 'dock-to-sidebar'],
-  ['reveal', '在' + fileManagerLabel + '中显示', 'reveal'],
-  ['system', '用默认应用打开', 'external'],
-  ['path', '复制路径', 'path'],
+  ['locate', trExplorer('ui.locateFile'), 'dock-to-sidebar'],
+  ['reveal', trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), 'reveal'],
+  ['system', trExplorer('ui.openWithDefaultApp'), 'external'],
+  ['path', trExplorer('ui.copyPath'), 'path'],
 ];
 
 // Resolve the original target separately so Save As still uses the host's
@@ -39,12 +41,12 @@ export async function runConversationAction(action, { sessionId, path, line }, m
   if (!current(sessionId)) return;
   const absolute = metadata?.absolute ?? localPath(path);
   if (action === 'path' && absolute) {
-    await navigator.clipboard.writeText(absolute);
+    await copyPathText(absolute);
     window.dispatchEvent(new Event('dwe-clipboard-change'));
-    menus.notify('已复制路径', true);
+    menus.notify(trExplorer('ui.pathCopied'), true);
     return;
   }
-  if (!absolute) throw new Error('无法定位此文件');
+  if (!absolute) throw new Error(trExplorer('ui.cannotLocateThisFile'));
   if (action === 'system') return openSystemFile(absolute, undefined, openLocal);
   if (action === 'reveal') {
     const found = await disks.locate(absolute);
@@ -55,12 +57,12 @@ export async function runConversationAction(action, { sessionId, path, line }, m
   if (!file) {
     const found = await disks.locate(absolute);
     if (!current(sessionId)) return;
-    if (found.type !== 'file') throw new Error('请选择普通文件');
+    if (found.type !== 'file') throw new Error(trExplorer('ui.selectARegularFile'));
     file = { absolute: found.path, name: found.name, size: found.size };
   }
   file = { ...file, line };
   if (action === 'locate') {
-    if (!locate(file)) throw new Error('无法定位此文件');
+    if (!locate(file)) throw new Error(trExplorer('ui.cannotLocateThisFile'));
     return;
   }
   if (action === 'shortcut') {
@@ -72,7 +74,7 @@ export async function runConversationAction(action, { sessionId, path, line }, m
   }
   const opened = openPreviewFloat(sessionId, { file, maximized: action === 'fullscreen',
       minimized: action === 'shortcut' });
-  if (!opened) throw new Error(action === 'shortcut' ? '无法添加到侧列快捷键' : '无法打开文件预览');
+  if (!opened) throw new Error(action === 'shortcut' ? trExplorer('ui.cannotPinToSidebar') : trExplorer('ui.cannotOpenPreview'));
 }
 
 // A durable upload is a file card, not a link. Match its position in this
@@ -119,7 +121,7 @@ export function installConversationFileMenu(scope, handlers) {
         open.call(menus, { kind, value: { kind: 'file', value: { path, sessionId } } }, point);
       }
     } catch (error) {
-      if (active()) menus.notify(error?.message || '无法定位上传文件');
+      if (active()) menus.notify(error?.message || trExplorer('ui.cannotLocateUploadedFile'));
     } finally {
       if (pending === controller) pending = undefined;
     }
@@ -193,19 +195,19 @@ export function installConversationFileMenu(scope, handlers) {
   }
 
   const removeIcons = scope.slots.inject('contextMenu.icon', function* () {
-    for (const [id, , glyph] of actions) {
-      yield scope.slots.register({ name: 'contextMenu.icon', key: kind + '.' + id }, () => icon(glyph, 14));
+    for (const [id, , glyph] of actions()) {
+      yield scope.slots.register({ name: 'contextMenu.icon', key: kind + '.' + id }, () => conversationMenuIcon(glyph));
     }
   });
   const removeActions = menus.register({
     id: kind, target: kind, order: 100,
-    resolve: target => actions.map(([id, label]) => ({
+    resolve: target => actions().map(([id, label]) => ({
       id, label, icon: { key: kind + '.' + id }, separatorBefore: id === 'locate',
-      failureLabel: '文件操作失败',
+      failureLabel: trExplorer('ui.fileOperationFailed'),
       run: async () => {
         if (!current(target.value.sessionId)) return;
         try { await runConversationAction(id, target.value, menus, handlers); }
-        catch (error) { menus.notify(error?.message || '文件操作失败'); }
+        catch (error) { menus.notify(error?.message || trExplorer('ui.fileOperationFailed')); }
       },
     })),
   });

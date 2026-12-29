@@ -889,3 +889,16 @@ test('first shortcut click waits for the native float, then reverses immediately
   assert.ok(!floating.hasAttribute('data-dwe-float-motion'));
   disconnect();dock.clearShortcutFlights();
 });
+
+test('close artwork cannot mask DockKit add, split or strip controls',()=>{
+  const mask=explorerCss.match(/([^{}]+)\{[^{}]*mask: url\("data:image\/svg\+xml,[^{}]*\}/);
+  assert.ok(mask);
+  assert.doesNotMatch(mask[1],/data-dockkit-(add-tab|split-button|strip-chrome)/);
+  assert.match(mask[1],/data-dockkit-tab-close/);
+  assert.doesNotMatch(mask[1],/data-dockkit-float-close/);
+  assert.match(explorerCss,/\[data-dockkit-add-tab\][^{}]*\{\s*border-radius:/);
+});
+
+test('preview windows keep the native close glyph and its size',()=>{
+  assert.doesNotMatch(explorerCss,/\[data-dockkit-float-close\] svg\s*\{/);
+});

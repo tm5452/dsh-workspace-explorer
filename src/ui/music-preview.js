@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { MediaProgress, mediaButton } from './media-controls.js';
 import { icon } from './interface-icon.js';
 import {
@@ -80,12 +81,12 @@ function MusicDetails({ track, file, active, playing }) {
   return h('div', { className: 'dwe-music-details' },
     h(MusicTitle, { title: track?.title ?? file.name, playing }),
     h('div', { className: 'dwe-music-artist', title: track?.artist },
-      track?.artist ? 'By ' + track.artist : '未知艺术家'),
+      track?.artist ? 'By ' + track.artist : trExplorer('ui.unknownArtist')),
     h(MusicProgress, { track, active }));
 }
 
 function playButton(track, playing) {
-  return mediaButton(playing ? 'musicPause' : 'musicPlay', playing ? '暂停' : '播放',
+  return mediaButton(playing ? 'musicPause' : 'musicPlay', playing ? trExplorer('ui.pause') : trExplorer('ui.play'),
     () => toggleMusic(track), 'dwe-music-play', !track?.url || track.failed);
 }
 
@@ -133,7 +134,7 @@ function MusicCard({ track, file, active, playing }) {
   return h('div', { ref: cardRef, className: 'dwe-music-card' },
     h(Cover, { track, playing }, playButton(track, playing)),
     h(MusicDetails, { track, file, active, playing }),
-    track?.failed && h('span', { className: 'dwe-music-error', role: 'status' }, '无法预览此音频'));
+    track?.failed && h('span', { className: 'dwe-music-error', role: 'status' }, trExplorer('ui.cannotPreviewAudio')));
 }
 
 export function MusicPreview({ file, root, mime, beforePresent, onReady }) {

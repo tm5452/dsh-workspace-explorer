@@ -56,3 +56,11 @@ export const folderRefresh = {
 所有回调都收到 `area` 和当前设置值 `value`。`folder.path` 在「此电脑」可为空，`workspaceRoot` 仅在工作区内浏览时有值。选中项是 `{ name, type, size }` 的只读快照，大小在不可用时可省略。`visible`、`disabled`、`pressed` 是可选的纯判断函数，`run` 可同步执行或返回 Promise。多个按钮按注册顺序显示。使用 `values` 限定按钮对应的设置值。省略时，开关取 `true`，下拉框取全部非默认值，或采用显式的功能 `activeValues`。
 
 无需按钮的功能可以声明 `activate(value)`。它在已启用的值变更时运行一次，可以返回清理函数。切换选项、关闭功能或卸载插件时会先清理已有实例。将副作用写入 `activate` 或 `run`，让模块可以在 Node 构建阶段安全导入。设置值独立保存在 `extensions.<功能 ID>`，界面刷新和同源窗口同步沿用插件设置机制。
+
+## Translations and layout
+
+Small PRs are welcome, even for one label or a clipped menu item. Include the DSH language, screen, and original and proposed wording. Keep placeholders such as `{name}` intact. For layout fixes, include the panel width and screenshots if possible. Hide private paths and check both narrow and wide panels. Prefer flexible layouts across languages.
+
+欢迎通过 PR 调整单条翻译或一处排版。请注明语言和位置，保留占位符，检查宽窄面板。截图请隐藏私人路径。
+
+Edit the matching file under `src/locales/`. Keep message keys and placeholders intact. Run `node --test tests/locale.test.mjs` before rebuilding.

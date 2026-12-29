@@ -1,6 +1,7 @@
 import { test } from 'node:test';
+import { explorerCss } from '../src/ui/styles.js';
 import assert from 'node:assert/strict';
-import { readPreviewRow, positionPreviewRow, watchPreviewRow } from '../src/ui/preview-row-position.js';
+import { readPreviewRow, positionPreviewRow, watchPreviewRow, delayPreviewRow } from '../src/ui/preview-row-position.js';
 
 function example(header=26, height=28) {
   const list = {
@@ -74,4 +75,73 @@ test('expansion returns to the original fraction after interruptions and roundin
   list.clientHeight=626;measure();
   assert.equal(list.scrollTop,1150);
   stop();
+});
+
+test('delaying the list height replays the original row observer at each size', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const callbacks=new Map();
+  globalThis.ResizeObserver=class {
+    constructor(fn){this.fn=fn;}
+    observe(list){this.list=list; callbacks.set(list,this.fn);}
+    disconnect(){callbacks.delete(this.list);}
+  };
+  t.after(()=>{delete globalThis.ResizeObserver;});
+  for (const mode of ['list','grid','wheel','dispose','reduced','off']) {
+    const create=()=>mode==='grid'?example(0,100):example();
+    const {list,row}=create(), reference=create();
+    const events=new EventTarget();
+    list.addEventListener=events.addEventListener.bind(events);
+    list.style={minHeight:''};
+    const initial={...readPreviewRow(list,row),listHeight:list.clientHeight};
+    const start=list.clientHeight;
+    let height=start, running=false;
+    Object.defineProperty(list,'clientHeight',{get:()=>Math.max(height,parseFloat(list.style.minHeight)||0)});
+    list.ownerDocument={documentElement:{hasAttribute:()=>mode==='off'}, defaultView:{
+      matchMedia:()=>({matches:mode==='reduced'}),
+      getComputedStyle:()=>({getPropertyValue:()=> 'ease-out'}),
+    }};
+    list.animate=(frames,options)=>{
+      assert.deepEqual(frames,[{minHeight:start+'px'},{minHeight:(start-300)+'px'}]);
+      assert.equal(options.duration,150);
+      running=true;
+      height=start;
+      return {cancel(){running=false;}};
+    };
+    const stop=delayPreviewRow(list,row,initial,200,150);
+    const stopReference=watchPreviewRow(reference.list,reference.row);
+    height=start-300;
+    t.mock.timers.tick(199);
+    assert.equal(list.clientHeight,start);
+    assert.equal(list.scrollTop,1000);
+    if (mode==='dispose') stop();
+    if (mode==='wheel') {
+      events.dispatchEvent(new Event('wheel'));
+      list.scrollTop=900;
+    }
+    t.mock.timers.tick(1);
+    assert.equal(list.style.minHeight,'');
+    if (mode==='wheel'||mode==='dispose') {
+      assert.equal(list.scrollTop,mode==='wheel'?900:1000);
+      assert.ok(!running);
+    } else {
+      const reduced=mode==='off'||mode==='reduced';
+      assert.equal(running,!reduced);
+      for (const drop of reduced?[300]:[0,12,86,149,225,279,300]) {
+        reference.list.clientHeight=height=start-drop;
+        callbacks.get(reference.list)();
+        callbacks.get(list)();
+        assert.equal(list.scrollTop,reference.list.scrollTop);
+      }
+      assert.equal(list.scrollTop,1225);
+    }
+    stop();
+    stopReference();
+    assert.equal(callbacks.size,0);
+  }
+});
+
+test('delayed preview counts dock bottom padding only once at maximum scroll', () => {
+  const rule = explorerCss.match(/^\.dwe-list\s*\{([^}]+)\}/m)[1];
+  assert.match(rule, /box-sizing:\s*border-box/);
+  assert.match(explorerCss, /\[data-dockkit-host="dock"\] \.dwe-list\s*\{[^}]*padding-bottom:/);
 });

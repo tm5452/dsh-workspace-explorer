@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { conversationFileViews } from './preferences.js';
 import { createDragIcon } from '../ui/drag-icon.js';
 import { createSidebarDropOverlay } from '../ui/drop-overlay.js';
@@ -78,7 +79,7 @@ export function installConversationDrop(mounted, readFile, openPreview) {
     event.preventDefault();
     icon.move(event.clientX, event.clientY);
     const page = previewPageAt(targetAt(event), gesture.file.sessionId);
-    const label = page ? '拖到此处打开文件' : '拖到此处' + conversationFileViews.split;
+    const label = page ? trExplorer('ui.dropHereToOpen') : trExplorer('ui.dropHere') + conversationFileViews.split;
     overlay.show(event.clientX, event.clientY, { label, covered: Boolean(page) });
     previewOverlay.show(page, true, label);
   }

@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { ReviewButton, hasUnifiedDiff, diffKind } from './review-button.js';
 import { disks } from './workspace.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
@@ -50,7 +51,7 @@ function sourcePosition(text, offset, firstLine, firstColumn) {
   const lines = text.slice(0, offset).split('\n');
   const line = firstLine + lines.length - 1;
   const column = (lines.length === 1 ? firstColumn : 1) + lines.at(-1).length;
-  return `第 ${line} 行第 ${column} 列`;
+  return trExplorer('ui.lineColumn', { p0: line, p1: column });
 }
 
 function renderChunk(text, colored) {
@@ -68,7 +69,7 @@ function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, f
   const [size, setSize] = useState({ columns: 50, height: 300 });
   const [top, setTop] = useState(0);
   const [revision, setRevision] = useState(0);
-  const chunks = useMemo(() => textChunks(text || '（空文件）'), [text]);
+  const chunks = useMemo(() => textChunks(text || trExplorer('ui.emptyFile')), [text]);
   const quoteButton = usePreviewQuote(surface, onQuote, selection => {
     if (!text || !selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
@@ -83,7 +84,7 @@ function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, f
     if (start === undefined || end === undefined || end <= start) return;
     const from = sourcePosition(text, start, firstLine, firstColumn);
     const to = sourcePosition(text, end - 1, firstLine, firstColumn);
-    return { text: text.slice(start, end), location: from === to ? from : from + '至' + to,
+    return { text: text.slice(start, end), location: from === to ? from : from + trExplorer('ui.to2') + to,
       rect: range.getClientRects()[0] };
   });
   const offsets = useMemo(() => {
@@ -172,7 +173,7 @@ function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, f
     }
   }, [chunks, first, last, offsets, file.line]);
 
-  return h(react.Fragment, null, h('div', { ref: viewport, className: 'dwe-text', tabIndex: 0, 'aria-label': '文本预览',
+  return h(react.Fragment, null, h('div', { ref: viewport, className: 'dwe-text', tabIndex: 0, 'aria-label': trExplorer('ui.textPreview'),
     onScroll: event => {
       const node = event.currentTarget;
       const y = node.scrollTop;
@@ -185,7 +186,7 @@ function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, f
   ...chunks.slice(first, last).map((chunk, index) => h('div', { key: first + index, 'data-text-chunk': first + index },
     renderChunk(chunk.value, colored))),
   h('div', { style: { height: offsets.at(-1) - offsets[last] }, 'aria-hidden': true }),
-  !eof && h('p', { className: 'dwe-text-limit' }, '… 仅显示文件开头，可在原生预览中继续查看')), quoteButton);
+  !eof && h('p', { className: 'dwe-text-limit' }, trExplorer('ui.truncatedOpenTheNativePreviewTo'))), quoteButton);
 }
 
 export function TextFilePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
@@ -224,14 +225,14 @@ export function TextFilePreview({ file, root, standalone, onQuote, beforePresent
 
   return h('div', { className: 'dwe-text-file', ref: surface },
     (colored || hasUnifiedDiff(page?.text)) && h(ReviewButton, {
-      label: colored ? '返回原始文本' : '查看补丁红绿对比', active: colored, onClick: () => setColored(!colored),
+      label: colored ? trExplorer('ui.backToOriginalText') : trExplorer('ui.viewPatchDiff'), active: colored, onClick: () => setColored(!colored),
     }),
     page ? h(TextPreview, { colored,
       key: index, text: page.text, eof: page.eof ?? true, file: page.legacy ? file : {},
       firstLine: page.firstLine ?? 1, firstColumn: page.firstColumn ?? 1, onReachEnd: next, surface, onQuote,
     }) : failed ? h(PreviewUnavailable, { standalone, error: result.error })
-      : h('p', { className: 'dwe-preview-hint', role: 'status' }, '正在读取文本…'),
-    (index > 0 || page?.next) && h('div', { className: 'dwe-text-pages', 'aria-label': '文本分段' },
-      h('button', { type: 'button', disabled: !index, onClick: () => setIndex(index - 1) }, '上一段'),
-      h('button', { type: 'button', disabled: !page?.next, onClick: next }, '下一段')));
+      : h('p', { className: 'dwe-preview-hint', role: 'status' }, trExplorer('ui.readingText')),
+    (index > 0 || page?.next) && h('div', { className: 'dwe-text-pages', 'aria-label': trExplorer('ui.textSection') },
+      h('button', { type: 'button', disabled: !index, onClick: () => setIndex(index - 1) }, trExplorer('ui.previousSection')),
+      h('button', { type: 'button', disabled: !page?.next, onClick: next }, trExplorer('ui.nextSection'))));
 }

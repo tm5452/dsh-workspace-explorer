@@ -128,7 +128,10 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
   function tick(now) {
     frame = undefined;
     if (tween && now - tween.time >= 210) tween = undefined;
-    paint(tween ? interpolateBounds(tween.start, goal, (now - tween.time) / 210) : goal);
+    const rect = tween ? interpolateBounds(tween.start, goal, (now - tween.time) / 210) : goal;
+    // While undocking, follow the pointer immediately and animate only the left edge.
+    if (tween?.keepRight) rect.x = goal.x + goal.width - rect.width;
+    paint(rect);
     if (tween) frame = requestAnimationFrame(tick);
     else if (!drag && !side) clear();
     else {
@@ -149,7 +152,8 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
   }
   function aim(rect, next, animate) {
     if (animate) {
-      tween = motion() ? { start: painted, time: performance.now() } : undefined;
+      const keepRight = !next && Boolean(side) && painted.width !== rect.width;
+      tween = motion() ? { start: painted, time: performance.now(), keepRight } : undefined;
       if (tween && next !== side) cover.freeze();
     }
     goal = rect;
@@ -223,8 +227,10 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
     header.setPointerCapture(e.pointerId);
     // A float spanning both columns can be picked up in either column or on the seam.
     const ignoredRegion = side && area && snapRegion(area.bounds, area.seam, e.clientX, e.clientY);
+    // Measure the visible shell, including an interrupted undock. Free drags retain their grip.
+    const grabX = side || tween?.keepRight ? width - (box.right - e.clientX) : e.clientX - box.left;
     drag = { id: e.pointerId, area, side, ignoredRegion, goal, viewport, size: { width, height },
-      x: e.clientX, y: e.clientY, grabX: (e.clientX - box.left) * width / box.width, grabY: e.clientY - box.top };
+      x: e.clientX, y: e.clientY, grabX, grabY: e.clientY - box.top };
   }
   function releaseForResize(e) {
     if (!side || drag || !e.target.closest('[data-dockkit-float-resize], [data-dwe-float-resize]')) return;

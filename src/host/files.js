@@ -1,3 +1,4 @@
+import { createRemoteAccess } from './remote-access.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, opendir, readFile, readlink, realpath, stat } from 'node:fs/promises';
@@ -827,44 +828,19 @@ function json(value, status = 200) {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 }
 
-const loopbackHosts = /^(?:127\.0\.0\.1|localhost|\[::1\]|::1)$/iu;
-
-// Desktop forwarders treat Fetch-Metadata differently: the official one strips
-// `origin` / `sec-fetch-site` before reaching us, while an asar-packaged host
-// (DSH NEXT and similar) writes back `origin: <loopback listener>` and
-// `sec-fetch-site: same-origin`. Presence alone therefore proves nothing, so we
-// reject only what is demonstrably foreign: a cross-site Fetch-Metadata value, or
-// an origin that is neither the in-app scheme nor a loopback address. Keeping the
-// loopback check matters, because after a DNS rebinding the browser reports the
-// request as same-origin and only the origin reveals the real host.
-function crossSiteRequest(request) {
-  const site = request.headers.get('sec-fetch-site');
-  if (site !== null && site !== 'same-origin' && site !== 'none') return true;
-  const origin = request.headers.get('origin');
-  if (origin === null) return false;
-  try {
-    const url = new URL(origin);
-    if (url.protocol === 'dsh-app:') return false;
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
-    return !loopbackHosts.test(url.hostname);
-  } catch {
-    return true;
-  }
-}
-
 const officeAssets = new Map([
   ['viewer', ['viewer.html', 'text/html; charset=utf-8']],
   ['client', ['viewer.js', 'text/javascript; charset=utf-8']],
   ['engine', ['office-engine.embed.js', 'text/javascript; charset=utf-8']],
 ]);
 
-function registerOfficeAssets(ctx) {
+function registerOfficeAssets(ctx, access) {
   ctx.connection.fetch.register({
     path: officeAssetsPath,
     methods: ['GET'],
     requestBody: 'buffered',
     async fetch(request) {
-      if (crossSiteRequest(request)) return new Response(null, { status: 403 });
+      if (!access.allows(request)) return new Response(null, { status: 403 });
       const asset = officeAssets.get(new URL(request.url).searchParams.get('file'));
       if (!asset) return new Response(null, { status: 404 });
       const [file, type] = asset;
@@ -890,10 +866,10 @@ function registerOfficeAssets(ctx) {
   });
 }
 
-export function registerDesktopFiles(ctx) {
+export function registerDesktopFiles(ctx, access = createRemoteAccess()) {
   const disks = createDiskAccess();
-  registerPdfAssets(ctx);
-  registerOfficeAssets(ctx);
+  registerPdfAssets(ctx, access);
+  registerOfficeAssets(ctx, access);
   ctx.effect?.(() => disks.clearSearches);
   let writes = Promise.resolve();
   if (disks.clearStaged && typeof ctx.effect === 'function') {
@@ -930,7 +906,7 @@ export function registerDesktopFiles(ctx) {
       const preview = previewTickets.get(token);
       const ticket = preview ?? playback ?? tickets.get(token);
       const now = Date.now();
-      if (crossSiteRequest(request) || !ticket || ticket.expires <= now) {
+      if (!access.allows(request) || !ticket || ticket.expires <= now) {
         return json({ error: '缩略图链接已失效' }, 403);
       }
       try {
@@ -956,9 +932,9 @@ export function registerDesktopFiles(ctx) {
     requestBody: 'buffered',
     async fetch(request) {
       // Connection admission has already verified the credential and its owner principal.
-      // What remains is telling a same-local-origin caller from a foreign page.
-      if (crossSiteRequest(request) || request.headers.get('x-dsh-workspace-explorer') !== '1') {
-        return json({ error: '本机磁盘接口仅供 Harness 桌面端使用' }, 403);
+      // Settings status is available before file access is granted.
+      if (!access.kind(request) || request.headers.get('x-dsh-workspace-explorer') !== '1') {
+        return json({ error: '文件访问未授权，请检查桌面端的远程访问设置' }, 403);
       }
       if (!request.headers.get('content-type')?.startsWith('application/json')) {
         return json({ error: '无效的请求类型' }, 415);
@@ -966,8 +942,27 @@ export function registerDesktopFiles(ctx) {
       try {
         const body = await request.text();
         if (body.length > 65536) throw new BrowseError('路径过长', 413);
-        const { operation, path: input, name, query, workspace: root, cursor, offset, line, limit, retry } = JSON.parse(body) ?? {};
+        const { operation, path: input, enabled, channel, name, query, workspace: root, cursor, offset, line, limit, retry } = JSON.parse(body) ?? {};
         const signal = request.signal;
+        const legacy = operation === 'remote-access';
+        if (legacy || operation === 'access-settings') {
+          if ((legacy && access.mode !== 'desktop') || ((legacy || enabled !== undefined) && !access.canEdit(request))) {
+            return json({ error: '请在本机修改远程访问设置' }, 403);
+          }
+          if (enabled !== undefined) {
+            const target = legacy ? 'desktop' : channel;
+            if (typeof enabled !== 'boolean' || !['desktop', 'web'].includes(target)) {
+              return json({ error: '无效的远程访问设置' }, 400);
+            }
+            try { access.set(enabled, target); }
+            catch { return json({ error: '无法保存远程访问设置，请检查配置目录权限' }, 500); }
+          }
+          return json(legacy ? { enabled: access.enabled } : access.status(request));
+        }
+        if (!access.allows(request) || (operation === 'open-batch' &&
+            (access.mode !== 'desktop' || !access.canEdit(request)))) {
+          return json({ error: '文件访问未授权，请检查桌面端的远程访问设置' }, 403);
+        }
         if (operation === 'release-preview') {
           previewTickets.delete(input);
           return json({ ok: true });

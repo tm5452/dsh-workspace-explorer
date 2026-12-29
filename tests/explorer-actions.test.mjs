@@ -445,15 +445,15 @@ test('scope stays beside favorites while search and folder creation move into Mo
   props.cwd=null;render();
   assert.ok(scope().disabled);assert.deepEqual(addressTools(),['favorites','scope']);
 });
-test('pin shares the filename group but has an independent click target',async()=>{
+test('pin follows the filename in the same hover group with an independent click target',async()=>{
   await setup();
   const pin=()=>elem(n=>n.p['data-dwe-float-action']==='preview-add-shortcut');
   assert.equal(pin(),undefined);
   props.openInlinePreviewAs=(file,scope,mode)=>requests.push([file.absolute,mode]);
   row().p.onClick(ev);render();
   const left=by('dwe-inline-file');
-  assert.equal(left.kids[1].t.name,'PreviewFileLabel');
-  assert.equal(left.kids[0].kids[0],pin());
+  assert.equal(left.kids[0].t.name,'PreviewFileLabel');
+  assert.equal(left.kids[1].kids[0],pin());
   assert.equal(pin().p['aria-pressed'],false);
   pin().p.onClick();
   props.previewShortcutStatus=()=> 'pinned';render();
@@ -482,7 +482,7 @@ test('floating windows share More and swap maximize for exit fullscreen without 
     assert.ok(!draw().find(item=>item.t.name==='FileMenu'));
     if(options.fileActions) {
       assert.deepEqual(popup.groups.slice(1).flatMap(g=>g.items.map(i=>i.id)),
-        ['composer-path','composer-attach','reveal','path','rename']);
+        ['composer-path','composer-attach','system','reveal','path','rename']);
       assert.equal(popup.groups.flatMap(g=>g.items).filter(i=>i.label==='用默认应用打开').length,1);
     }
     const menu=popup.groups[0].items.map(i=>i.label);
@@ -494,7 +494,7 @@ test('floating windows share More and swap maximize for exit fullscreen without 
     assert.equal('inlinePreviewAction' in props.preferences.get(),false);
     const view=controls({...inline,dockFile:()=>calls.push(1),openFloat:()=>calls.push(2),maximize:()=>calls.push(3)});
     assert.deepEqual(view.buttons,['更多预览操作']);
-    assert.deepEqual(view.menu,['小窗打开','最大化预览','在新标签中定位','用默认应用打开','关闭当前预览']);
+    assert.deepEqual(view.menu,['小窗打开','最大化预览','在新标签中定位','关闭当前预览']);
     for(const action of ['preview-open-window','float-maximize'])view.invoke(action);
     assert.deepEqual(calls.splice(0),[2,3]);
   }
@@ -524,6 +524,44 @@ test('floating windows share More and swap maximize for exit fullscreen without 
     assert.deepEqual(calls.splice(0),[false,true]);
   }
 });
+
+test('More keeps unique panel keys and a working workspace toggle across repeated Favorites clicks', async t=>{
+  await setup();
+  props.favoritesDisplay=props.workspaceButtonDisplay='more';
+  render();
+  toggleMore();
+  const {FileMenu}=await import('../src/ui/file-menu.js');
+  const popup=menu();
+  const start=slots.length;
+  globalThis.document={body:{}};
+  t.after(()=>{delete globalThis.document;});
+  const draw=()=>{
+    index=start;
+    const panels=FileMenu(popup).kids.filter(Boolean);
+    assert.equal(new Set(panels.map(panel=>panel.p.key)).size,panels.length);
+    return panels;
+  };
+  const click=(panels,id)=>{
+    const buttons=panels.flatMap(panel=>panel.kids).flatMap(fragment=>fragment?.kids??[]);
+    buttons.find(button=>button?.p?.['data-dwe-action']===id).p.onClick({currentTarget:trigger});
+  };
+  let panels=draw();
+  const keys=panels.map(panel=>panel.p.key);
+  for(const id of ['favorites','favorites','view','favorites']){
+    click(panels,id);
+    panels=draw();
+    assert.equal(panels.length,keys.length+1);
+    assert.deepEqual(panels.slice(0,-1).map(panel=>panel.p.key),keys);
+    click(panels,id);
+    panels=draw();
+    assert.deepEqual(panels.map(panel=>panel.p.key),keys);
+  }
+  click(panels,'workspace-scope');
+  render();
+  toggleMore();
+  assert.equal(option('workspace-scope').checked,false);
+});
+
 
 test('address bar actions fold independently and reuse workspace and favorites behavior', async()=>{
   await setup();
@@ -696,7 +734,7 @@ test('rail menu toggles, opens empty windows, minimizes and reuses the shortcut 
   for(const id of ['empty','minimize','all'])toggle().menu.invoke(id);
   draw().row.openMenu(shortcuts[0].entry,{clientX:1,clientY:2});
   const context=draw().menu;
-  assert.ok(context.groups[1].items.every(i=>i.destructive));
+  assert.ok(context.groups[2].items.every(i=>i.destructive));
   assert.equal(context.groups[0].items[0].label,'最大化预览');
   context.invoke('all');
   fullscreen=true;
@@ -1121,9 +1159,9 @@ test('custom settings omit the obsolete preview selector and discard old saved v
   slots=[];index=0;
   const group=ExplorerPreferences({preferences}).kids[0];
   const custom=group.kids.find(node=>node?.t==='section');
-  assert.equal(custom.kids[0].kids[0],'自定义打开方式');
-  assert.deepEqual(custom.kids[1].kids.map(n=>n.p.label),['点击会话文件','点击文件时自动开关预览窗','双击文件或按 Enter']);
-  const toggle=custom.kids[1].kids[1].p;
+  assert.equal(custom.kids[0].kids[0],'操作方式');
+  assert.deepEqual(custom.kids[1].kids.map(n=>n.p.label),['点击文件时自动开关预览窗','工作区标签页未选中时自动折叠','点击会话文件','双击文件或按 Enter']);
+  const toggle=custom.kids[1].kids[0].p;
   assert.equal(toggle.value,true);
   toggle.change(false);
   assert.equal(createPreferences().get().autoPreview,false);
@@ -1208,22 +1246,21 @@ test('inline loading cover follows the active surface, disappears on close and r
   assert.ok(!cover().surface.ready);
 });
 
-test('context and double clicks highlight without starting a pending preview',async t=>{
+test('single click previews immediately and double click retracts only a newly opened pane',async t=>{
   await setup();
   t.mock.timers.enable({apis:['setTimeout']});
   const click=detail=>{const item=row();item.p.onClick({...ev,type:'click',detail,currentTarget:item});render()};
   click(1);
   assert.ok(row().p['aria-pressed']);
+  assert.equal(saved.state.previewOpen,true);
   t.mock.timers.tick(160);click(2);row().p.onDoubleClick(ev);render();
   t.mock.timers.tick(300);render();
   assert.equal(saved.state.previewOpen,false);
   assert.equal(requests.filter(r=>r[0]==='float').length,1);
-  click(1);rightClick(row('draft'));t.mock.timers.tick(300);render();
+  rightClick(row('draft'));t.mock.timers.tick(300);render();
   assert.ok(row('draft').p['aria-pressed']);
   assert.equal(saved.state.previewOpen,false);
-  menu().close();render();click(1);t.mock.timers.tick(199);render();
-  assert.equal(saved.state.previewOpen,false);
-  t.mock.timers.tick(1);render();
+  menu().close();render();click(1);
   assert.equal(saved.state.previewOpen,true);
   const previous=saved.state.previewStack.tabs[0];
   rightClick(row('draft'));
@@ -1238,7 +1275,6 @@ test('direct file clicks replace the preview label and cover together outside th
     const item=row(file);
     item.p.onClick({...ev,type:'click',detail:1,currentTarget:item});
     render();
-    t.mock.timers.tick(200);render();
     const panel=by('dwe-preview');
     const cover=panel.kids.find(child=>child?.t?.name==='InlinePreviewLoadingCover');
     assert.ok(cover);
@@ -1275,4 +1311,111 @@ test('inline label waits two seconds, cancels on re-entry and resets for the nex
   send('focusout', false); tick(2000); assert.equal(folded, true);
   dispose();
   send('pointerleave', false); tick(3000); assert.equal(folded, false);
+});
+
+test('motion is an independent fourth card and gestures precede collapsed remote access',async()=>{
+  const {ExplorerPreferences}=await import('../src/ui/preferences.js');
+  const preferences=createPreferences();
+  slots=[]; index=0; effects=[];
+  const page=ExplorerPreferences({preferences});
+  const cards=page.kids[0].kids[1].kids;
+  assert.equal(cards.length,4);
+  assert.deepEqual(cards.map(c=>c.t),['label','label','label','div']);
+  assert.equal(cards[3].p.className,'dwe-preference-motion');
+  const before=preferences.get();
+  cards[3].kids[0].p.change(before.motionEnabled);
+  assert.equal(preferences.get().motionEnabled,!before.motionEnabled);
+  assert.equal(preferences.get().fileDoubleClick,before.fileDoubleClick);
+  assert.equal(page.kids[1].kids[0].kids[0],'右键手势');
+  const access=page.kids[2].t();
+  assert.equal(access.t,'details');
+  assert.ok(!access.p.open);
+  assert.equal(access.kids[0].kids[0],'远程访问');
+});
+
+test('preview menus place one system action in the last group and dispatch it once',async t=>{
+  const {PreviewWindowButtons}=await import('../src/ui/preview-float-dock.js');
+  const {usePreviewFileMenu}=await import('../src/ui/preview-file-menu.js');
+  const prior=globalThis.document;
+  globalThis.document={getElementById:()=>null};
+  t.after(()=>{globalThis.document=prior;});
+  effects=[];index=0;slots=[];
+  const menu=usePreviewFileMenu('session',{});
+  for(const mode of ['bottom','float','maximized']){
+    slots=[];
+    const calls=[];
+    function draw(){
+      index=0;
+      return PreviewWindowButtons({floating:mode!=='bottom',returnInline:noop,
+        openFloat:mode==='float'?undefined:noop,maximize:mode==='maximized'?undefined:noop,
+        ...(mode==='bottom'?{fileActions:()=>({...menu.actions({}),invoke:id=>calls.push(id)})}
+          :{openSystem:()=>calls.push('system')})});
+    }
+    draw().kids.find(c=>c?.p?.['aria-haspopup']).p.onClick({currentTarget:{focus:noop}});
+    const popup=draw().kids.at(-1).p;
+    const ids=popup.groups.map(g=>g.items.map(i=>i.id));
+    assert.equal(ids.flat().filter(id=>id==='system').length,1);
+    assert.equal(ids.at(-1)[0],'system');
+    if(mode!=='bottom')assert.deepEqual(ids.at(-1),['system']);
+    popup.invoke('system');
+    assert.deepEqual(calls,['system']);
+  }
+});
+
+test('right clicking a shortcut selects only that row without toggling its window',async()=>{
+  const {PreviewFloatDock}=await import('../src/ui/preview-float-dock.js');
+  slots=[];effects=[];layout=[];
+  const entries=['a','b','review'].map(key=>({key,review:key==='review',stack:{tabs:[{file:{name:key+'.txt',absolute:'/tmp/'+key}}]}}));
+  const calls=[];
+  function draw(){
+    index=0;
+    return PreviewFloatDock({dock:{getWindowSnapshot:noop,shortcutFlightState:noop},host:{},
+      shortcuts:entries.map(entry=>({entry,displayed:false})),activate:()=>calls.push('toggle'),
+      openFile:item=>calls.push(item.file.absolute),locateFile:file=>calls.push(file.absolute)});
+  }
+  const button=row=>row.t(row.p).kids[0].p;
+  for(const id of ['system','locate']){
+    button(draw().kids[1]).onContextMenu({...ev,currentTarget:{},clientX:10,clientY:20});
+    const result=draw();
+    assert.equal(button(result.kids[1])['data-dwe-context-selected'],true);
+    assert.equal(button(result.kids[1])['aria-pressed'],false);
+    assert.ok(!button(result.kids[0])['data-dwe-context-selected']);
+    const popup=result.kids.at(-1).p;
+    assert.deepEqual(popup.groups.map(g=>g.items.map(i=>i.id)),[['switch','one'],['system','locate'],['below','all']]);
+    popup.invoke(id);
+    assert.equal(button(draw().kids[1])['data-dwe-context-selected'],true);
+    assert.equal(button(draw().kids[1])['aria-expanded'],false);
+  }
+  assert.deepEqual(calls,['/tmp/b','/tmp/b']);
+  button(draw().kids[2]).onContextMenu(ev);
+  assert.equal(draw().kids.at(-1).p.groups.length,2);
+});
+
+test('selection quote keeps the text action and uses a distinct, tintable glyph', async()=>{
+  const {usePreviewQuote}=await import('../src/ui/preview-quote.js');
+  const {interfaceIconAssets}=await import('../src/ui/interface-icon-assets.js');
+  const selected={text:'sample',location:'1'};
+  slots=[selected,false];index=0;effects=[];layout=[];
+  let sent;
+  const button=usePreviewQuote({current:null},value=>{sent=value;return true;},noop);
+  assert.equal(button.p.className,'dwe-selection-quote');
+  assert.equal(button.kids[0].p.name,'selection-quote');
+  assert.match(interfaceIconAssets['selection-quote'].markup,/currentColor/);
+  assert.notEqual(interfaceIconAssets.path.markup,interfaceIconAssets['selection-quote'].markup);
+  assert.equal(button.kids[1].kids[0],'引用到对话');
+  button.p.onClick();
+  assert.equal(sent,selected);
+  assert.equal(slots[0],null);
+});
+
+test('conversation menu uses the same icon box for default app and reveal', async()=>{
+  const {conversationMenuIcon,icon,navigationIconScale}=await import('../src/ui/interface-icon.js');
+  for(const name of ['external','reveal','float-maximize','preview-open-window','path']){
+    const glyph=conversationMenuIcon(name);
+    const svg=glyph.t(glyph.p);
+    assert.equal(svg.p.width,icon(name).p.size*navigationIconScale);
+    assert.equal(svg.p.height,svg.p.width);
+    assert.ok(svg.p.className.includes('dwe-conversation-menu-icon'));
+    assert.equal(svg.p['data-dwe-interface-icon'],name);
+  }
 });

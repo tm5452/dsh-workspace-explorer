@@ -52,3 +52,71 @@ export function watchPreviewRow(list, row, initial) {
   observer.observe(list);
   return () => observer.disconnect();
 }
+
+// Let the parent clip immediately as the preview opens. Delay only the
+// list's shrink, so the normal observer follows the same heights and row.
+export function delayPreviewRow(list, row, initial, delay, duration) {
+  const win = list.ownerDocument.defaultView;
+  const input = new AbortController();
+  const oldMin = list.style.minHeight;
+  let stop, animation;
+  const start = initial?.listHeight;
+  if (start) list.style.minHeight = start + 'px';
+
+  function release() {
+    clearTimeout(timer);
+    input.abort();
+    stop?.();
+    animation?.cancel();
+    if (start) list.style.minHeight = oldMin;
+  }
+  function interrupt() {
+    release();
+    stop = watchPreviewRow(list, row);
+  }
+  const timer = setTimeout(() => {
+    if (!initial || Math.abs(list.scrollTop - initial.scrollTop) > 1) return interrupt();
+    list.style.minHeight = oldMin;
+    const end = list.clientHeight;
+    if (start > end && list.animate && !list.ownerDocument.documentElement.hasAttribute('data-dwe-motion-off')
+        && !win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      animation = list.animate([{ minHeight: start + 'px' }, { minHeight: end + 'px' }], {
+        duration, easing: win.getComputedStyle(list).getPropertyValue('--dwe-preview-curve').trim() || 'ease-out',
+      });
+      animation.onfinish = () => input.abort();
+    } else input.abort();
+    stop = watchPreviewRow(list, row, initial);
+  }, delay);
+  for (const type of ['wheel', 'pointerdown', 'touchmove', 'keydown']) {
+    list.addEventListener(type, interrupt, { capture: true, passive: true, signal: input.signal });
+  }
+  return release;
+}
+
+// A pane can cover a low row before the second click. Reserve only the
+// original pointer location, including when an iframe appears underneath.
+export function retainPreviewClick(point, delay, activate) {
+  const spot = document.createElement('span');
+  spot.setAttribute('aria-hidden', 'true');
+  Object.assign(spot.style, {
+    position: 'fixed', left: point.x - 4 + 'px', top: point.y - 4 + 'px',
+    width: '9px', height: '9px', zIndex: '99998',
+  });
+  const controller = new AbortController();
+  const options = { signal: controller.signal, capture: true };
+  const timer = setTimeout(clear, delay);
+  function clear() {
+    clearTimeout(timer);
+    controller.abort();
+    spot.remove();
+  }
+  for (const type of ['wheel', 'keydown', 'blur', 'resize']) window.addEventListener(type, clear, options);
+  spot.addEventListener('pointerleave', clear, options);
+  spot.addEventListener('mousedown', event => event.preventDefault(), options);
+  spot.addEventListener('click', event => {
+    clear();
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) activate();
+  }, options);
+  document.body.append(spot);
+  return clear;
+}

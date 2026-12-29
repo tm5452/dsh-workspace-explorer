@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { disks } from './workspace.js';
 
 export async function openMediaSource(path, mime, signal, root, buffered = false) {
@@ -15,7 +16,7 @@ export async function openMediaSource(path, mime, signal, root, buffered = false
 export async function bufferMediaSource(url, path, mime, signal, root) {
   try {
     const response = await fetch(url || (await disks.playback(path, signal, root)).url, { signal });
-    if (!response.ok || response.status === 206) throw new Error('无法完整读取媒体');
+    if (!response.ok || response.status === 206) throw new Error(trExplorer('ui.cannotReadAllMediaData'));
     const blob = await response.blob();
     signal.throwIfAborted();
     return { url: URL.createObjectURL(blob) };

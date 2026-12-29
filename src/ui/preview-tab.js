@@ -1,3 +1,4 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { isOfficeSheet } from '../document-types.js';
 import { usePreviewFileMenu } from './preview-file-menu.js';
 import { localPath, pathName, underPath } from './navigation.js';
@@ -52,7 +53,7 @@ function PreviewLoadingCover({ file, ready, sidebar }) {
   if (ready && !pending) return null;
   return h('div', { className: sidebar ? 'dwe-preview-loading-cover dwe-sidebar-loading-cover' : 'dwe-preview-loading-cover',
     'data-ready': ready || undefined,
-    role: 'status', 'aria-hidden': ready || undefined, 'aria-label': '正在加载预览',
+    role: 'status', 'aria-hidden': ready || undefined, 'aria-label': trExplorer('ui.loadingPreview'),
     onTransitionEnd: event => {
       if (ready && event.target === event.currentTarget && event.propertyName === 'opacity') setPending(false);
     } }, fileIcon(file.name, 'file', 40));
@@ -63,6 +64,7 @@ export function FilePreviewTab({
   surfaceFor, parkSurface, openFloat, returnInline, openLocal, send, renamed, preferences,
   minimizeSidebar, maximizeSidebar, closeSidebar, pinSidebar,
 }) {
+    useExplorerLocale();
   const item = stack.suspended ? undefined : stack.tabs.find(tab => tab.id === stack.active);
   const file = item?.file;
   const media = file && (audioType(file.name) || thumbnailType(file.name)?.startsWith('video/'));
@@ -94,7 +96,7 @@ export function FilePreviewTab({
   }, [floating, floatTitle, item, menu.show]);
   return h('section', {
     className: floating ? 'dwe dwe-preview dwe-preview-collection dwe-floating-preview' : 'dwe dwe-preview dwe-preview-collection',
-    'aria-label': '文件预览', 'data-dwe-preview-page': address,
+    'aria-label': trExplorer('ui.filePreview'), 'data-dwe-preview-page': address,
     'data-dwe-preview-session': sessionId, 'data-dwe-preview-pane': paneId,
     'data-dwe-reader-ready': ready || undefined,
     'data-dwe-docked-preview': (!floating && visible) || undefined,
@@ -104,11 +106,11 @@ export function FilePreviewTab({
     headerBackdrop(),
     item && h(PreviewFileLabel, { key: item.id, item, canDragOut: Boolean(sessionId),
       onOpen: visible && sessionId ? openPreferred : undefined, startPreviewDrag, contextMenu: menu.show }),
-    visible && stack.tabs.length > 0 && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': '预览窗口操作' },
-      h(PreviewWindowButtons, { minimize: minimizeSidebar, openFloat, returnInline, maximize: maximizeSidebar, close: closeSidebar }))),
+    visible && stack.tabs.length > 0 && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': trExplorer('ui.previewWindowActions') },
+      h(PreviewWindowButtons, { openSystem: item && (() => menu.openSystem(item)), minimize: minimizeSidebar, openFloat, returnInline, maximize: maximizeSidebar, close: closeSidebar }))),
   h('div', { className: 'dwe-preview-body' },
     h('div', { className: 'dwe-preview-anchor', ref: anchor, hidden: !file }),
-    !file && h('p', { className: 'dwe-preview-hint dwe-preview-placeholder' }, '拖入文件以预览'),
+    !file && h('p', { className: 'dwe-preview-hint dwe-preview-placeholder' }, trExplorer('ui.dropFilesToPreview')),
     menu.render,
     visible && h(PreviewExtensionButtons, { preferences, sessionId, file, mode: 'standalone' })),
   file && reading && h(PreviewLoadingCover, {
@@ -117,7 +119,8 @@ export function FilePreviewTab({
 }
 
 export function FilePreviewTitle({ file }) {
+    useExplorerLocale();
   return h('span', { 'data-dwe-preview-window-title': '', 'data-dwe-audio-title': audioType(file?.name) || undefined,
     title: file?.name },
-    file ? fileIcon(file.name) : icon('preview', 16), h('span', null, file?.name ?? '文件预览'));
+    file ? fileIcon(file.name) : icon('preview', 16), h('span', null, file?.name ?? trExplorer('ui.filePreview')));
 }

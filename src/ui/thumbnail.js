@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { thumbnailType } from '../thumbnail-types.js';
 import { disks } from './workspace.js';
 import { mediaIcon } from './media-controls.js';
@@ -40,7 +41,7 @@ function waitForFrame(media, event, signal) {
     const options = { once: true, signal: handlers.signal };
     signal.addEventListener('abort', cancel, { once: true });
     media.addEventListener(event, () => settle(), options);
-    media.addEventListener('error', () => settle(new Error('无法解码缩略图')), options);
+    media.addEventListener('error', () => settle(new Error(trExplorer('ui.cannotDecodeThumbnail'))), options);
   });
 }
 
@@ -67,7 +68,7 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
     signal.throwIfAborted();
     const width = video ? media.videoWidth : media.naturalWidth;
     const height = video ? media.videoHeight : media.naturalHeight;
-    if (!width || !height) throw new Error('缩略图为空');
+    if (!width || !height) throw new Error(trExplorer('ui.emptyThumbnail'));
     onSourceSize?.(width, height);
     const [maxWidth, maxHeight] = poster ? [640, 360] : [192, 136];
     const scale = Math.min(maxWidth / width, maxHeight / height, poster ? 1 : Infinity);
@@ -79,7 +80,7 @@ export async function makeThumbnail(path, type, signal, root, poster = false, be
     // the input thread while switching folders.
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .85));
     signal.throwIfAborted();
-    if (!blob) throw new Error('无法生成缩略图');
+    if (!blob) throw new Error(trExplorer('ui.cannotGenerateThumbnail'));
     return await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);

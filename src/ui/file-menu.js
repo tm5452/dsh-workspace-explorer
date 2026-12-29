@@ -1,3 +1,4 @@
+import { useExplorerLocale, t as trExplorer, localText } from '../locales/index.js';
 import { trashLabel } from './platform.js';
 
 const { createElement: h, Fragment, useLayoutEffect, useRef, useState } = react;
@@ -25,7 +26,8 @@ function positionSubmenu(parent, trigger, panel) {
   panel.style.top = Math.max(4, Math.min(y, window.innerHeight - panel.offsetHeight - 4)) + 'px';
 }
 
-export function FileMenu({ menu, groups, close, invoke, caption, label = '文件操作', closing = false, onExited }) {
+export function FileMenu({ menu, groups, close, invoke, caption, label = trExplorer('ui.fileActions'), closing = false, onExited }) {
+  const language = useExplorerLocale();
   const root = useRef(null);
   const submenu = useRef(null);
   const [expanded, setExpanded] = useState(null);
@@ -75,7 +77,7 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
     }
     const checked = menu.source === 'search-scope' && node.querySelector('button[aria-checked="true"]');
     (checked || node.querySelector('button:not(:disabled)') || node).focus({ preventScroll: true });
-  }, [menu, closing, onExited]);
+  }, [menu, closing, onExited, language]);
 
   useLayoutEffect(() => {
     if (!active || closing || !submenu.current) return;
@@ -118,7 +120,7 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
   }, [close, menu.trigger, menu.source, closing]);
 
   function renderPanel({ label, items }, nested = false) {
-    return h('div', { className: 'dwe-file-menu-panel', key: label, role: nested ? 'menu' : 'group', 'aria-label': label,
+    return h('div', { className: 'dwe-file-menu-panel', key: nested ? 'submenu:' + active.id : 'group:' + (items[0]?.id ?? label), role: nested ? 'menu' : 'group', 'aria-label': label,
       ...(nested && { ref: submenu, tabIndex: -1, 'data-dwe-view-column': true }) },
       ...items.map((item, index) => h(Fragment, { key: item.id },
         index > 0 && (item.divider || item.id === 'reveal') && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
@@ -137,7 +139,7 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = '文件
   const panels = groups.filter(group => group.items.length).map(group => renderPanel(group));
   const child = active && groups.flatMap(group => group.items).find(item => item.id === active.id)?.submenu;
   if (child?.content) {
-    panels.push(h('div', { key: active.id, ref: submenu, tabIndex: -1, role: 'menu',
+    panels.push(h('div', { key: 'submenu:' + active.id, ref: submenu, tabIndex: -1, role: 'menu',
       'aria-label': child.label, 'data-dwe-favorites-column': true }, child.content));
   } else if (child) panels.push(renderPanel(child, true));
 
@@ -196,7 +198,7 @@ export function DeleteDialog({ entries, close, remove }) {
   }, []);
 
   return h('dialog', {
-    ref: root, className: 'dwe-file-dialog', 'aria-label': '删除项目',
+    ref: root, className: 'dwe-file-dialog', 'aria-label': trExplorer('ui.deleteItems'),
     onKeyDown: event => event.stopPropagation(),
     onCancel: event => { event.preventDefault(); if (!working) close(); },
   }, h('form', {
@@ -209,17 +211,17 @@ export function DeleteDialog({ entries, close, remove }) {
       catch (error) { setError(error.message); setWorking(false); }
     },
   },
-  h('h2', null, entries.length === 1 ? '移入' + trashLabel + '？' : '将这 ' + entries.length + ' 项移入' + trashLabel + '？'),
+  h('h2', null, trExplorer(entries.length === 1 ? 'ui.deleteOne' : 'ui.deleteMany', { n: entries.length, bin: localText(trashLabel) })),
   entries.length === 1
     ? h('div', { className: 'dwe-delete-path', title: entries[0].absolute }, entries[0].absolute)
     : h('ul', { className: 'dwe-delete-path dwe-delete-paths' },
       ...entries.map(entry => h('li', { key: entry.absolute, title: entry.absolute }, entry.absolute))),
   error && h('p', { role: 'alert' }, error),
   h('div', { className: 'dwe-dialog-actions' },
-    h('button', { type: 'button', autoFocus: true, onClick: close, disabled: working }, '取消'),
+    h('button', { type: 'button', autoFocus: true, onClick: close, disabled: working }, trExplorer('ui.cancel')),
     h('button', {
       type: 'submit', 'data-dwe-action': 'delete', disabled: working,
-    }, working ? '正在移入…' : '移入' + trashLabel))));
+    }, working ? trExplorer('ui.moving') : trExplorer('ui.moveAction', { bin: localText(trashLabel) })))));
 }
 
 export function RenameDialog({ entry, close, rename }) {
@@ -237,7 +239,7 @@ export function RenameDialog({ entry, close, rename }) {
   }, [entry]);
 
   return h('dialog', {
-    ref: root, className: 'dwe-file-dialog', 'aria-label': '重命名',
+    ref: root, className: 'dwe-file-dialog', 'aria-label': trExplorer('ui.rename'),
     onKeyDown: event => event.stopPropagation(),
     onCancel: event => { event.preventDefault(); if (!saving) close(); },
   }, h('form', {
@@ -250,13 +252,13 @@ export function RenameDialog({ entry, close, rename }) {
       catch (error) { setError(error.message); setSaving(false); }
     },
   },
-  h('h2', null, '重命名'),
-  h('label', null, '新名称', h('input', {
+  h('h2', null, trExplorer('ui.rename')),
+  h('label', null, trExplorer('ui.newName'), h('input', {
     ref: input, value: name, autoFocus: true, spellCheck: false, readOnly: saving,
     onChange: event => { setName(event.target.value); setError(''); },
   })),
   error && h('p', { role: 'alert' }, error),
   h('div', { className: 'dwe-dialog-actions' },
-    h('button', { type: 'button', onClick: close, disabled: saving }, '取消'),
-    h('button', { type: 'submit', disabled: saving || !name.trim() }, saving ? '正在重命名…' : '确定'))));
+    h('button', { type: 'button', onClick: close, disabled: saving }, trExplorer('ui.cancel')),
+    h('button', { type: 'submit', disabled: saving || !name.trim() }, saving ? trExplorer('ui.renaming') : trExplorer('ui.ok')))));
 }

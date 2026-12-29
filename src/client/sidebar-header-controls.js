@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { observeSidebarColumn, setScrollExtension } from './conversation-layout.js';
 import { sidebarTrackWidth, railOffset } from './sidebar-width.js';
 import { unit } from './panel-stack.js';
@@ -221,7 +222,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     const button = proxies[0];
     button.hidden = false;
     button.disabled = false;
-    button.title = '展开右侧栏';
+    button.title = trExplorer('ui.expandRightSidebar');
     button.setAttribute('aria-label', button.title);
     for (const attr of ['aria-pressed', 'aria-expanded', 'aria-keyshortcuts']) button.removeAttribute(attr);
   }
@@ -350,14 +351,14 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       if (index === 1 && !source && !split && expanded && pane && sidebar.split) {
         if (button.hidden) button.hidden = false;
         if (button.disabled) button.disabled = false;
-        if (button.getAttribute('aria-label') !== '分栏') button.setAttribute('aria-label', '分栏');
-        button.title = '分栏';
+        if (button.getAttribute('aria-label') !== trExplorer('ui.splitPane')) button.setAttribute('aria-label', trExplorer('ui.splitPane'));
+        button.title = trExplorer('ui.splitPane');
         continue;
       }
       const hidden = !source || (index === 1 && split);
       if (button.hidden !== hidden) button.hidden = hidden;
       if (!source || (index === 1 && split)) continue;
-      const label = index === 2 && overlay ? '展开全屏' : source.getAttribute('aria-label') || (index === 1 ? '分栏' : '');
+      const label = index === 2 && overlay ? trExplorer('ui.enterFullScreen') : source.getAttribute('aria-label') || (index === 1 ? trExplorer('ui.splitPane') : '');
       const shortcut = source.getAttribute('aria-keyshortcuts');
       const disabled = source.disabled && !(index === 1 && source.dataset.dockkitSplitBlocked === 'width' && sidebar.split);
       const reason = disabled ? source.parentElement?.getAttribute('aria-label') : null;

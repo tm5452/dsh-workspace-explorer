@@ -1,3 +1,4 @@
+import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
 import { thumbnailType } from '../thumbnail-types.js';
 import { Thumbnail } from './thumbnail.js';
 import { previewActions } from './preview-actions.js';
@@ -19,28 +20,28 @@ import { createShortcutRailMotion } from './preview-shortcut-rail-motion.js';
 const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = react;
 const slotSelector = '[data-dwe-float-dock-slot]';
 export function PreviewWindowButtons({
-  closeLabel = '关闭预览', closeInMenu = false, floating = false, menuPlacement,
+  closeLabel = trExplorer('ui.closePreview'), closeInMenu = false, floating = false, menuPlacement,
   minimize, openFloat, returnInline, maximize, close, raise, locateNew, openSystem, fileActions,
 }) {
+    useExplorerLocale();
   const closeGlyph = 'dsw-icon-close-outline-regular';
   const [maximizeLabel, maximizeIcon] = previewActions.fullscreen;
   const [floatLabel, floatIcon] = previewActions.float;
   const maximizeAction = [maximizeIcon, maximizeLabel, maximize];
-  const returnAction = ['preview-return-inline', '返回底部预览', returnInline && (() => returnInline(false)), 'preview-return'];
+  const returnAction = ['preview-return-inline', trExplorer('ui.returnToBottomPreview'), returnInline && (() => returnInline(false)), 'preview-return'];
   const [menu, setMenu] = useState(null);
   const secondary = (floating ? [returnAction] : [[floatIcon, floatLabel, openFloat], maximizeAction])
     .filter(action => action[2]);
-  if (returnInline || locateNew) secondary.push(['file-folder', '在新标签中定位', locateNew ?? (() => returnInline(true))]);
-  if (openSystem) secondary.push(['external', '用默认应用打开', openSystem]);
+  if (returnInline || locateNew) secondary.push(['file-folder', trExplorer('ui.locateInNewTab'), locateNew ?? (() => returnInline(true))]);
   if (closeInMenu && close) secondary.push(['close', closeLabel, close]);
   const showMore = event => {
     if (menu) { closeMenu(true); return; }
     const trigger = event.currentTarget;
     setMenu({ source: 'preview', trigger, focus: trigger, placement: menuPlacement });
   };
-  const more = ['more', '更多预览操作', secondary.length && showMore];
-  const minimizeAction = ['float-minimize', '最小化', minimize];
-  const windowAction = openFloat ? [floatIcon, '退出全屏', () => openFloat()] : maximizeAction;
+  const more = ['more', trExplorer('ui.morePreviewActions'), (secondary.length || openSystem) && showMore];
+  const minimizeAction = ['float-minimize', trExplorer('ui.minimize'), minimize];
+  const windowAction = openFloat ? [floatIcon, trExplorer('ui.exitFullScreen'), () => openFloat()] : maximizeAction;
   const actions = floating ? [more, minimizeAction, windowAction] : [minimizeAction, returnAction, more];
   actions.push(['close', closeLabel, !closeInMenu && close]);
   const contextMenu = event => {
@@ -54,7 +55,7 @@ export function PreviewWindowButtons({
       key: name, type: 'button', title: label, 'aria-label': label, 'data-dwe-float-action': name,
       'data-dwe-tool': tool,
       ...(name === 'more' && { 'aria-haspopup': 'menu', 'aria-expanded': Boolean(menu) }),
-      ...(tool === 'preview-return' && { title: '返回底部预览 · 右键在新标签中定位', onContextMenu: contextMenu }),
+      ...(tool === 'preview-return' && { title: trExplorer('ui.returnToBottomPreviewRightClick'), onContextMenu: contextMenu }),
       onPointerDown: event => {
         event.stopPropagation();
         if (event.button === 0 && !(name === 'more' && menu)) raise?.();
@@ -69,22 +70,23 @@ export function PreviewWindowButtons({
     setMenu(null);
   }, [menu]);
   const extra = menu && fileActions?.();
-  const groups = extra ? extra.groups.map(group => ({
-    ...group, items: group.items.filter(item => !openSystem || item.id !== 'system'),
-  })) : [];
+  const groups = extra?.groups ?? (openSystem ? [{ label: trExplorer('ui.manageFiles'), items: [
+    { id: 'system', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
+  ] }] : []);
   return h(react.Fragment, null, ...controls, menu && h(FileMenu, {
-    menu, close: closeMenu, label: '更多预览操作',
-    groups: [{ label: '打开方式', items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) }, ...groups],
+    menu, close: closeMenu, label: trExplorer('ui.morePreviewActions'),
+    groups: [{ label: trExplorer('ui.openWith'), items: secondary.map(([id, label]) => ({ id, label, icon: icon(id) })) }, ...groups],
     invoke: id => {
       closeMenu(true);
       const action = secondary.find(item => item[0] === id);
       if (action) action[2]();
+      else if (id === 'system' && openSystem) openSystem();
       else extra?.invoke(id);
     },
   }));
 }
 
-export function PreviewFloatControls({ dock, entry, openFloat, returnInline }) {
+export function PreviewFloatControls({ dock, entry, openFloat, returnInline, openSystem }) {
   useSyncExternalStore(dock.subscribe, () => entry.floatControls);
   useSyncExternalStore(dock.subscribe, () => Boolean(entry.window?.maximized));
   if (!entry.floatControls) return null;
@@ -95,6 +97,7 @@ export function PreviewFloatControls({ dock, entry, openFloat, returnInline }) {
     minimize: hasFile ? () => dock.minimize(entry) : undefined,
     openFloat: maximized && (hasFile ? openFloat : () => dock.maximize(entry, false)),
     returnInline: hasFile && returnInline,
+    openSystem: hasFile && openSystem,
     maximize: !maximized && (() => dock.maximize(entry, true)),
     raise: () => dock.raise(entry),
   }), entry.floatControls);
@@ -106,7 +109,7 @@ function MusicShortcutProgress({ label }) {
   const { current, duration } = useSyncExternalStore(subscribeMusicProgress, musicProgress);
   const percent = duration > 0 ? Math.min(100, Math.max(0, 100 * current / duration)) : 0;
   return h('span', {
-    className: 'dwe-shortcut-progress', role: 'progressbar', 'aria-label': label + ' 播放进度',
+    className: 'dwe-shortcut-progress', role: 'progressbar', 'aria-label': label + trExplorer('ui.playbackPosition2'),
     'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(percent),
   }, h('span', { style: { width: percent + '%' } }));
 }
@@ -119,7 +122,7 @@ function MusicShortcut({ file, root, mime, label }) {
   const loading = state.loadingKey === key;
   const failed = state.errorKey === key || (active && state.failed);
   const playing = active && state.playing && !failed;
-  const action = loading ? '取消加载' : playing ? '暂停' : failed ? '播放失败，点击重试' : '播放';
+  const action = loading ? trExplorer('ui.cancelLoading') : playing ? trExplorer('ui.pause') : failed ? trExplorer('ui.playbackFailedClickToRetry') : trExplorer('ui.play');
   return h(react.Fragment, null,
     active && !state.ended && !failed && h(MusicShortcutProgress, { label }),
     h('button', {
@@ -133,14 +136,14 @@ function MusicShortcut({ file, root, mime, label }) {
     }, mediaIcon(playing || loading ? 'pause' : 'play', 11)));
 }
 
-function DockShortcut({ dock, label, entry, displayed, openMenu, activate, close, drop, reorder, getSessionId, getDropPreview, prepareShortcutLoad }) {
+function DockShortcut({ dock, label, entry, displayed, selected, expanded, openMenu, activate, close, drop, reorder, getSessionId, getDropPreview, prepareShortcutLoad }) {
   const drag = useRef(null);
   const suppressClick = useRef(false);
   const attach = useCallback(node => dock.setShortcutSlot(entry, node), [dock, entry]);
   const { file, root } = entry.stack.tabs[0];
   const mime = audioType(file.name);
   const media = thumbnailType(file.name);
-  const mode = entry.window?.maximized ? '全屏' : '小窗';
+  const mode = entry.window?.maximized ? trExplorer('ui.fullScreen') : trExplorer('ui.floatingWindow');
   const flightState = useSyncExternalStore(dock.subscribe, () => dock.shortcutFlightState(entry));
 
   useEffect(() => () => drag.current?.cancel(), []);
@@ -247,8 +250,8 @@ function DockShortcut({ dock, label, entry, displayed, openMenu, activate, close
       positionBadge(event);
       badge.element.toggleAttribute('data-dwe-shortcut-open-zone', mode === 'window');
       badge.element.toggleAttribute('data-dwe-shortcut-label-right', event.clientX < 150);
-      const nextLabel = mode === 'window' ? '小窗打开'
-        : mode === 'reorder' ? '调整顺序' : '';
+      const nextLabel = mode === 'window' ? trExplorer('ui.openInFloatingWindow2')
+        : mode === 'reorder' ? trExplorer('ui.reorder') : '';
       if (nextLabel !== labelText) label.textContent = labelText = nextLabel;
       const nextInsertion = mode === 'reorder' ? insertionAt(event.clientY) : undefined;
       if (insertion?.node !== nextInsertion?.node || insertion?.after !== nextInsertion?.after) {
@@ -311,7 +314,8 @@ function DockShortcut({ dock, label, entry, displayed, openMenu, activate, close
     },
   }, h('button', {
     type: 'button', className: 'dwe-float-dock-button', title: file.absolute + ' · ' + mode, 'aria-pressed': Boolean(displayed),
-    'aria-label': (displayed ? '最小化' : '显示') + mode + '预览：' + label,
+    'aria-label': (displayed ? trExplorer('ui.minimize') : trExplorer('ui.show')) + mode + trExplorer('ui.preview2') + label,
+    'data-dwe-context-selected': selected || undefined, 'aria-expanded': expanded, 'aria-haspopup': 'menu',
     'data-dwe-shortcut-flight-target': (flightState === 'shortcut' || flightState === 'inline') || undefined,
     'data-dwe-shortcut-retracting': flightState === 'retracting' || undefined,
     onClick: event => {
@@ -330,7 +334,7 @@ function DockShortcut({ dock, label, entry, displayed, openMenu, activate, close
     h('span', { className: 'dwe-float-dock-label-content', 'aria-hidden': true },
       fileIcon(file.name), h('span', { className: 'dwe-float-dock-label-name' }, label)),
     h('span', { className: 'dwe-float-dock-label-actions' }, h('button', {
-      type: 'button', className: 'dwe-float-dock-label-close', title: '关闭', 'aria-label': '关闭 ' + label,
+      type: 'button', className: 'dwe-float-dock-label-close', title: trExplorer('ui.close'), 'aria-label': trExplorer('ui.close2') + label,
       onClick: event => close(entry, event),
     }, icon('close', 14)))),
   media && h(Thumbnail, { key: file.absolute + ':' + file.size, path: file.absolute, root, active: true, shortcut: true }));
@@ -341,17 +345,20 @@ function plusIcon() {
     h('path', { d: 'M8 2V14M2 8H14', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', fill: 'none' }));
 }
 
-export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, switchPreview,
+export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, drop, switchPreview, openFile, locateFile,
   getSessionId, getDropPreview, prepareShortcutLoad, motionEnabled,
 }) {
+    useExplorerLocale();
   useSyncExternalStore(dock.subscribe, dock.getWindowSnapshot);
   const [menu, setMenu] = useState();
+  // Context selection is separate from whether the preview window is showing.
+  const [selection, select] = useState();
   const moreOpen = menu?.source === 'rail';
   const railGroup = moreOpen && host.closest('[data-dwe-shortcuts-fullscreen]');
   const sidebarItems = railGroup ? [
-    ['mode', '退出全屏', 'preview-exit-fullscreen'],
-    ['split', '分栏', 'preview-open-sidebar'],
-    ['sidebar-toggle', '收起右侧栏', 'dock-to-sidebar'],
+    ['mode', trExplorer('ui.exitFullScreen'), 'preview-exit-fullscreen'],
+    ['split', trExplorer('ui.splitPane'), 'preview-open-sidebar'],
+    ['sidebar-toggle', trExplorer('ui.collapseRightSidebar'), 'dock-to-sidebar'],
   ].flatMap(([key, fallback, glyph]) => {
     const button = railGroup.querySelector('[data-dwe-' + key + '-proxy]');
     if (!button || button.hidden || button.inert) return [];
@@ -359,7 +366,7 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
       disabled: button.disabled, run: () => button.click() }];
   }) : [];
   const closeMenu = useCallback(restore => {
-    if (restore === true) menu?.trigger?.focus({ preventScroll: true });
+    if (restore === true) (menu?.trigger ?? menu?.origin)?.focus({ preventScroll: true });
     setMenu(undefined);
   }, [menu]);
   function toggleMore(event) {
@@ -386,27 +393,43 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
       if (entry) closeShortcut(entry, 'one', event);
     });
   });
+  const selected = selection && entries.includes(selection);
+  useEffect(() => {
+    if (!selection) return;
+    if (!selected) { select(undefined); return; }
+    if (menu) return;
+    const clear = () => select(undefined);
+    document.addEventListener('pointerdown', clear, true);
+    return () => document.removeEventListener('pointerdown', clear, true);
+  }, [menu, selection, selected]);
   const index = entries.indexOf(menu?.entry);
-  const closeAll = { id: 'all', label: '关闭全部', icon: icon('close'), destructive: true, disabled: !entries.length };
+  // The shortcut represents the first file, even when its window is minimized.
+  const shortcut = index >= 0 && !menu.entry.review && menu.entry.stack.tabs[0];
+  const closeAll = { id: 'all', label: trExplorer('ui.closeAll'), icon: icon('close'), destructive: true, disabled: !entries.length };
   const isMaximized = Boolean(menu?.entry?.window?.maximized);
   const switchAction = isMaximized ? previewActions.float : previewActions.fullscreen;
   return reactDom.createPortal(h(react.Fragment, null,
     ...rows.map((row, position) => h(DockShortcut, { key: row.entry.key, dock, ...row,
+      selected: row.entry === selection, expanded: row.entry === menu?.entry,
       label: labels[position] || row.entry.stack.tabs[0].file.name,
       activate: (entry, button, event) => {
         rail.current?.hold(event);
+        select(undefined);
         activate(entry, button);
       },
       close: (entry, event) => closeShortcut(entry, 'one', event),
       drop, getSessionId, getDropPreview, prepareShortcutLoad,
       reorder: (entry, address, after) => dock.reorder(entries, entry, entries.find(target => target.address === address), after),
-      openMenu: (entry, event) => setMenu({ entry, x: event.clientX, y: event.clientY }) })),
+      openMenu: (entry, event) => {
+        select(entry);
+        setMenu({ entry, origin: event.currentTarget, x: event.clientX, y: event.clientY });
+      } })),
     openEmpty && h('button', {
-      type: 'button', className: 'dwe-float-dock-more', title: '更多小窗操作', 'aria-label': '更多小窗操作',
+      type: 'button', className: 'dwe-float-dock-more', title: trExplorer('ui.moreWindowActions'), 'aria-label': trExplorer('ui.moreWindowActions'),
       'aria-haspopup': 'menu', 'aria-expanded': moreOpen, onClick: toggleMore,
     }, icon('more', 16)),
     openEmpty && moreOpen && h(FileMenu, {
-      menu, close: closeMenu, label: '小窗操作',
+      menu, close: closeMenu, label: trExplorer('ui.windowActions'),
       invoke: id => {
         closeMenu(true);
         if (id === 'empty') openEmpty();
@@ -414,24 +437,29 @@ export function PreviewFloatDock({ dock, host, shortcuts, openEmpty, activate, d
         else if (id === 'all' && entries.length) closeShortcut(entries[0], 'all');
         else sidebarItems.find(item => item.id === id)?.run();
       },
-      groups: [...(sidebarItems.length ? [{ label: '右侧栏', items: sidebarItems }] : []), { label: '小窗操作', items: [
-        { id: 'empty', label: '添加空白小窗', icon: plusIcon() },
-        { id: 'minimize', label: '收起全部小窗', icon: icon('float-minimize'), disabled: !dock.canMinimizeAll() },
+      groups: [...(sidebarItems.length ? [{ label: trExplorer('ui.rightSidebar'), items: sidebarItems }] : []), { label: trExplorer('ui.windowActions'), items: [
+        { id: 'empty', label: trExplorer('ui.newBlankWindow'), icon: plusIcon() },
+        { id: 'minimize', label: trExplorer('ui.minimizeAllWindows'), icon: icon('float-minimize'), disabled: !dock.canMinimizeAll() },
         closeAll,
       ] }],
     }),
     index >= 0 && h(FileMenu, {
-      menu, close: closeMenu, label: '文件预览操作',
+      menu, close: closeMenu, label: trExplorer('ui.previewActions'),
       invoke: mode => {
         closeMenu();
         if (mode === 'switch') switchPreview(menu.entry, !isMaximized);
+        else if (mode === 'system') openFile(shortcut);
+        else if (mode === 'locate') locateFile(shortcut.file, menu.entry.target?.paneId);
         else closeShortcut(menu.entry, mode);
       },
-      groups: [{ label: '文件预览操作', items: [
+      groups: [{ label: trExplorer('ui.previewActions'), items: [
         { id: 'switch', label: switchAction[0], icon: icon(switchAction[1]) },
-        { id: 'one', label: '关闭', icon: icon('close'), destructive: true },
-      ] }, { label: '批量关闭', items: [
-        { id: 'below', label: '关闭下方所有', icon: icon('close'), destructive: true, disabled: index === entries.length - 1 },
+        { id: 'one', label: trExplorer('ui.close'), icon: icon('close'), destructive: true },
+      ] }, ...(shortcut ? [{ label: trExplorer('ui.manageFiles'), items: [
+        { id: 'system', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
+        { id: 'locate', label: trExplorer('ui.locateInNewTab'), icon: icon('file-folder') },
+      ] }] : []), { label: trExplorer('ui.closeMultiple'), items: [
+        { id: 'below', label: trExplorer('ui.closeAllBelow'), icon: icon('close'), destructive: true, disabled: index === entries.length - 1 },
         closeAll,
       ] }],
     })), host);

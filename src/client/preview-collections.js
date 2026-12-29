@@ -1,3 +1,4 @@
+import { browserId } from '../browser-tools.js';
 import { appendStackPreview, emptyPreviewStack, removeStackPreviews } from '../ui/preview-stack.js';
 import { localPath, parentOf, pathName, renamePath, resourceAddress, samePath, underPath } from '../ui/navigation.js';
 
@@ -7,7 +8,7 @@ const collectionPrefix = 'dsh-resource://workspace-explorer/file-previews';
 export const isCollectionAddress = address => address === collectionAddress
   || address === collectionPrefix || address?.startsWith(collectionPrefix + '/');
 export const collectionKey = address => address === collectionPrefix ? collectionAddress : address;
-export const newCollectionAddress = () => collectionPrefix + '/' + crypto.randomUUID();
+export const newCollectionAddress = () => collectionPrefix + '/' + browserId();
 
 export const isPreviewTab = tab => Boolean(tab && (isCollectionAddress(tab.contentId)
   || tab.kind === PREVIEW_KIND || tab.kind === 'dsh-workspace-explorer-preview-window'));

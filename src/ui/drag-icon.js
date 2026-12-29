@@ -1,3 +1,4 @@
+import { browserId } from '../browser-tools.js';
 import { mountIcon } from './interface-icon.js';
 import { fileIcon } from './file-icon.js';
 
@@ -26,7 +27,7 @@ export function cloneTabIcon(icon) {
   const copy = icon.cloneNode(true);
   const elementsWithIds = copy.querySelectorAll('[id]');
   if (!elementsWithIds.length) return copy;
-  const prefix = 'dwe-drag-' + crypto.randomUUID() + '-';
+  const prefix = 'dwe-drag-' + browserId() + '-';
   const ids = new Map();
   for (const element of elementsWithIds) {
     ids.set(element.id, prefix + element.id);

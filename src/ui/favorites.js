@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { pathKey, pathName, renamePath, underPath, localPath } from './navigation.js';
 import { icon } from './interface-icon.js';
 import { fileIcon } from './file-icon.js';
@@ -154,7 +155,7 @@ export function Favorites({ nested = false, anchor, close, folders, navigate, cu
     return () => { observer.disconnect(); lifetime.abort(); };
   }, [anchor, nested, nested ? null : close, editing]);
 
-  return h('section', { ref: panel, className: 'dwe-favorites dwe-file-menu-panel', 'aria-label': '收藏夹',
+  return h('section', { ref: panel, className: 'dwe-favorites dwe-file-menu-panel', 'aria-label': trExplorer('ui.favorites'),
     'data-editing': editing || undefined,
     onKeyDown: nested && editing ? event => {
       if (event.key !== 'Escape') return;
@@ -162,16 +163,16 @@ export function Favorites({ nested = false, anchor, close, folders, navigate, cu
       event.stopPropagation();
       stopEditing();
     } : undefined },
-    h('header', null, h('strong', null, '收藏夹'),
+    h('header', null, h('strong', null, trExplorer('ui.favorites')),
       editing && h('button', { type: 'button', className: 'dwe-clear-favorites',
         disabled: !folders.length, onClick: () => {
           if (!confirmClear) { setConfirmClear(true); return; }
           clearFavorites();
           setConfirmClear(false);
-        } }, confirmClear ? '确认清空 ' + folders.length + ' 项？' : '清空收藏'),
-      editing ? h('button', { type: 'button', className: 'dwe-favorites-exit', onClick: stopEditing }, '退出')
-        : h('button', { type: 'button', className: 'dwe-tool dwe-favorites-edit', title: '编辑收藏夹',
-          'aria-label': '编辑收藏夹', onClick: () => setEditing(true) }, icon('favorites-edit', 18))),
+        } }, confirmClear ? trExplorer('ui.clear') + folders.length + trExplorer('ui.items2') : trExplorer('ui.clearFavorites')),
+      editing ? h('button', { type: 'button', className: 'dwe-favorites-exit', onClick: stopEditing }, trExplorer('ui.exit'))
+        : h('button', { type: 'button', className: 'dwe-tool dwe-favorites-edit', title: trExplorer('ui.editFavorites'),
+          'aria-label': trExplorer('ui.editFavorites'), onClick: () => setEditing(true) }, icon('favorites-edit', 18))),
     folders.length ? h('ul', { onDragLeave: event => {
       if (!event.currentTarget.contains(event.relatedTarget)) clearDropRow();
     } }, ...folders.map(path => {
@@ -204,7 +205,7 @@ export function Favorites({ nested = false, anchor, close, folders, navigate, cu
         onDragEnd: resetDrag,
       },
         h('button', {
-          type: 'button', className: 'dwe-favorite-location', title: outsideRoot ? '工作区外 · ' + path : path,
+          type: 'button', className: 'dwe-favorite-location', title: outsideRoot ? trExplorer('ui.outsideWorkspace') + path : path,
           'aria-disabled': editing || undefined,
           onClick: editing ? undefined : () => navigate(path),
           disabled: !editing && outsideRoot,
@@ -212,10 +213,10 @@ export function Favorites({ nested = false, anchor, close, folders, navigate, cu
         }, fileIcon(name, 'directory'),
         h('span', { className: 'dwe-favorite-text' }, name)),
         !editing && outsideRoot && h('button', { type: 'button', className: 'dwe-outside',
-          title: '在新本机标签中打开 ' + path, onClick: () => openLocalTab(path) }, '工作区外 · 新标签打开'),
+          title: trExplorer('ui.openInNewLocalTab') + path, onClick: () => openLocalTab(path) }, trExplorer('ui.outsideWorkspaceOpenInNewTab')),
         editing && h('button', {
-          type: 'button', className: 'dwe-tool', title: '移除收藏', 'aria-label': '移除收藏 ' + name,
+          type: 'button', className: 'dwe-tool', title: trExplorer('ui.removeFavorite'), 'aria-label': trExplorer('ui.removeFavorite2') + name,
           onClick: () => removeFavorite(path),
         }, removeIcon));
-    })) : h('p', null, '点击地址栏右侧的星标收藏当前文件夹。'));
+    })) : h('p', null, trExplorer('ui.clickTheStarInTheAddress')));
 }

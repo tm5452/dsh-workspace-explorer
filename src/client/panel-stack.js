@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { maxDrawerWidth, railOffset, trackForPair, trackForSurvivor } from './sidebar-width.js';
 import { movePreview } from '../ui/preview-surface.js';
 import { previewMotionMs } from '../ui/panel-styles.js';
@@ -45,7 +46,7 @@ export function createPanelStack(getWidth, getGroup, sidebar, saveLayout) {
   const divider = element(null, 'dwe-column-gap');
   divider.setAttribute('role', 'separator');
   divider.setAttribute('aria-orientation', 'vertical');
-  divider.setAttribute('aria-label', '调整两栏宽度');
+  divider.setAttribute('aria-label', trExplorer('ui.resizePanes'));
   divider.tabIndex = 0;
   divider.addEventListener('pointerdown', event => start(event, null, 'split'));
   divider.addEventListener('keydown', event => {

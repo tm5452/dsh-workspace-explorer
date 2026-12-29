@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 // markdown-preview.js — rendered Markdown preview with a source toggle.
 //
 // The preview reads the file once through the local file service (the same
@@ -75,7 +76,7 @@ function MarkdownImage({ path, alt, root }) {
   }
   const label = alt?.trim();
   return h('span', { className: 'dwe-md-image-missing', 'data-state': state.status, title: path ?? undefined },
-    state.status === 'loading' ? '正在读取图片…' : label ? '图片：' + label : '图片无法显示');
+    state.status === 'loading' ? trExplorer('ui.readingImage') : label ? trExplorer('ui.image') + label : trExplorer('ui.cannotDisplayImage'));
 }
 
 function externalLink(href) {
@@ -118,7 +119,7 @@ function inlineChildren(nodes, key, context) {
 function renderListItem(item, index, context) {
   const box = item.checked === undefined ? null : h('span', {
     key: 'task', className: 'dwe-md-task', 'data-done': item.checked || undefined,
-    role: 'img', 'aria-label': item.checked ? '已完成' : '未完成',
+    role: 'img', 'aria-label': item.checked ? trExplorer('ui.completed2') : trExplorer('ui.incomplete'),
   }, '✓');
   let children;
   if (box && item.blocks[0]?.type === 'paragraph') {
@@ -230,8 +231,8 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
     const from = Number(quoteBlock(range.startContainer)?.dataset.mdBlock);
     const to = Number(quoteBlock(range.endContainer)?.dataset.mdBlock);
     const location = Number.isSafeInteger(from) && from > 0
-      ? '第 ' + from + ' 行' + (Number.isSafeInteger(to) && to !== from ? ' 至 ' + to + ' 行' : '')
-      : '渲染预览';
+      ? trExplorer('ui.lineNumber', { n: from }) + (Number.isSafeInteger(to) && to !== from ? trExplorer('ui.to') + trExplorer('ui.lineNumber', { n: to }) : '')
+      : trExplorer('ui.renderedPreview');
     return { text, location, rect: range.getClientRects()[0] };
   };
   const quoteButton = usePreviewQuote(surface, view === 'rendered' && state.status === 'ready' ? onQuote : undefined, readQuote);
@@ -246,9 +247,9 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
 
   let status = '';
   if (view === 'rendered' && state.status === 'ready') {
-    if (!parsed) status = '无法渲染此文件，已显示源码';
-    else if (state.eof === false) status = '仅显示文件开头，可在源码中查看全文';
-    else if (parsed.truncated) status = '仅渲染前 512 KB，可在源码中查看全文';
+    if (!parsed) status = trExplorer('ui.renderingFailedShowingSource');
+    else if (state.eof === false) status = trExplorer('ui.previewTruncatedSeeSourceForFull');
+    else if (parsed.truncated) status = trExplorer('ui.onlyTheFirst512KBRendered');
   }
 
   return h('div', { className: 'dwe-markdown-file', ref: surface },
@@ -259,15 +260,15 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
       : state.status === 'failed' ? h(PreviewUnavailable, { standalone, error: state.error })
         : state.status === 'ready' && parsed
           ? h('div', {
-            ref: scroll, className: 'dwe-markdown-scroll', tabIndex: 0, 'aria-label': 'Markdown 预览',
+            ref: scroll, className: 'dwe-markdown-scroll', tabIndex: 0, 'aria-label': trExplorer('ui.markdownPreview'),
           }, h(MarkdownDocument, { blocks: parsed.blocks, absolute: file.absolute, root }))
           : state.status === 'ready'
             ? h(TextFilePreview, { key: 'fallback', file, root, standalone, onQuote, beforePresent, onReady })
-            : h('p', { className: 'dwe-preview-hint', role: 'status' }, '正在读取 Markdown…'),
+            : h('p', { className: 'dwe-preview-hint', role: 'status' }, trExplorer('ui.readingMarkdown')),
     state.status !== 'failed' && h('div', { className: 'dwe-markdown-bar' },
       h('span', { className: 'dwe-markdown-status', role: 'status' }, status),
-      h('div', { className: 'dwe-markdown-switch', role: 'group', 'aria-label': 'Markdown 显示方式' },
-        toggle('预览', 'rendered'),
-        toggle('源码', 'source'))),
+      h('div', { className: 'dwe-markdown-switch', role: 'group', 'aria-label': trExplorer('ui.markdownView') },
+        toggle(trExplorer('ui.preview'), 'rendered'),
+        toggle(trExplorer('ui.source'), 'source'))),
     quoteButton);
 }

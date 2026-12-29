@@ -1,3 +1,4 @@
+import { t as trExplorer } from '../locales/index.js';
 import { isPreviewTab } from './preview-collections.js';
 
 export function splitDockPair(layout) {
@@ -109,7 +110,7 @@ export function createSidebarSplitControls(mergePane) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'dwe-pane-control dwe-merge-sidebar-pane';
-      button.title = '取消分栏';
+      button.title = trExplorer('ui.mergePanes');
       button.setAttribute('aria-label', button.title);
       button.setAttribute('data-window-drag-exclude', '');
       button.append(cloneSplitIcon(icon));

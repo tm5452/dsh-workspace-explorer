@@ -1,11 +1,12 @@
+import { t as trExplorer } from '../locales/index.js';
 import { officeAssetsPath } from '../document-types.js';
 
-async function resource(url, label, signal) {
+async function resource(url, label, signal, documentFile = false) {
   const response = await fetch(url, { signal, credentials: 'same-origin' });
   signal.throwIfAborted();
   if (!response.ok) {
-    const error = new Error(label + '读取失败（' + response.status + '）');
-    if (label === 'Office 文档') error.status = response.status;
+    const error = new Error(label + trExplorer('ui.readFailed') + response.status + '）');
+    if (documentFile) error.status = response.status;
     throw error;
   }
   return response;
@@ -15,15 +16,15 @@ async function resource(url, label, signal) {
 // same-origin frame by structured clone only after its listener is installed.
 export async function prepareOfficeFrame(source, signal) {
   signal.throwIfAborted();
-  const asset = file => resource(officeAssetsPath + '?file=' + file, 'Office 阅读器', signal);
+  const asset = file => resource(officeAssetsPath + '?file=' + file, trExplorer('ui.officeReader'), signal);
   const [template, engine, client, file] = await Promise.all([
     asset('viewer').then(r => r.text()), asset('engine').then(r => r.blob()),
-    asset('client').then(r => r.blob()), resource(source.url, 'Office 文档', signal).then(r => r.blob()),
+    asset('client').then(r => r.blob()), resource(source.url, trExplorer('ui.officeDocument'), signal, true).then(r => r.blob()),
   ]);
   signal.throwIfAborted();
-  if (!file.size || file.size !== source.size) throw new Error('Office 文件为空或读取不完整，请重试');
+  if (!file.size || file.size !== source.size) throw new Error(trExplorer('ui.emptyOrIncompleteOfficeFileTry'));
   if (!template.includes('id="office-view"') || !engine.size || !client.size)
-    throw new Error('Office 阅读器资源不完整，请重新加载插件');
+    throw new Error(trExplorer('ui.officeReaderIncompleteReloadThePlugin'));
   const urls = [];
   const dispose = () => { for (const url of urls.splice(0)) URL.revokeObjectURL(url); };
   try {
@@ -40,4 +41,17 @@ export async function prepareOfficeFrame(source, signal) {
     dispose();
     throw error;
   }
+}
+
+// Pointer events do not bubble across the preview frame boundary.
+export function installOutlineDismissal(doc, host) {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const close = () => doc.querySelector('.de-outline .de-outline-head button')?.click();
+  doc.addEventListener('pointerdown', event => {
+    if (!event.target.closest?.('.de-outline, .de-outline-toggle')) close();
+  }, options);
+  host.addEventListener('pointerdown', close, options);
+  doc.defaultView.addEventListener('blur', close, { signal: controller.signal });
+  return () => controller.abort();
 }

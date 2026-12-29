@@ -12,7 +12,7 @@ const colors = {
 };
 const updatedToolbarIcons = new Set([
   'back', 'copy', 'cut', 'delete', 'drive', 'favorites', 'forward', 'home', 'paste',
-  'preview', 'preview-fullscreen', 'preview-native', 'preview-open-sidebar', 'preview-open-window',
+  'selection-quote', 'preview', 'preview-fullscreen', 'preview-native', 'preview-open-sidebar', 'preview-open-window',
   'preview-return-inline', 'reveal', 'up', 'workspace', 'workspace-scope',
 ]);
 const icons = {};

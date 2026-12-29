@@ -1,3 +1,5 @@
+import { browserId, copyPathText } from '../browser-tools.js';
+import { useExplorerLocale, t as trExplorer, localText, installLocale } from '../locales/index.js';
 import { installConversationHistory, observeSidebarColumn } from './conversation-layout.js';
 import { createPanelStack } from './panel-stack.js';
 import { installCompactDrawer } from './compact-drawer.js';
@@ -17,8 +19,8 @@ import { explorerCss } from '../ui/styles.js';
 import { installScrollThumbs } from '../ui/scroll-thumbs.js';
 import { scrollHorizontally, scrollSidebarTabs } from '../ui/horizontal-wheel.js';
 import { localPath, parentOf, pathKey, pathName, resourceAddress, samePath, sessionFilePath, underPath } from '../ui/navigation.js';
-import { localHomeLabel, supportedPlatform } from '../ui/platform.js';
-import { isDesktopFilesPage } from '../desktop-capability.js';
+import { localHomeLabel } from '../ui/platform.js';
+import { isDesktopFilesPage, isStandaloneFilesPage, isRemoteFilesPage } from '../desktop-capability.js';
 import { renameFavorites } from '../ui/favorites.js';
 import { sendComposerFiles, installConversationPathDrop } from '../ui/composer-drop.js';
 import { insertPreviewQuote } from '../ui/preview-quote.js';
@@ -98,16 +100,20 @@ function CardIcon({ size = 26, className, computer = false }) {
 
 
 function apply(ctx) {
-  if (!supportedPlatform || !isDesktopFilesPage(location)) return;
+  installLocale(ctx);
   const preferences = createPreferences();
-  function Settings() { return h(ExplorerPreferences, { preferences }); }
+  function Settings() {
+    useExplorerLocale();
+    return h(ExplorerPreferences, { preferences });
+  }
   function SettingsIcon({ size = 16 }) { return icon('settings-explorer', size); }
   ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id, label: () => '电脑文件资源管理器', order: 30,
+    name: 'settings.section', id, label: () => trExplorer('ui.fileExplorer'), order: 30,
   }, Settings)));
   ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id,
   }, SettingsIcon)));
+  if (!isDesktopFilesPage(location) && !isStandaloneFilesPage(location) && !isRemoteFilesPage(location)) return;
 
   ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'conversation', 'sessions'], (scope) => {
     const sidebar = scope.sidebarRight;
@@ -158,6 +164,7 @@ function apply(ctx) {
     const links = createReviewLinks(sidebar.mounted, changedFileButton, row => pathKey(changedFilePath(row)));
     let resolveRow;
     function ReviewLink({ absolute }) {
+      useExplorerLocale();
       const key = pathKey(localPath(absolute));
       const source = react.useSyncExternalStore(links.subscribe, () => links.get(key));
       return source ? h(FileComparison, { key, source, resolve: () => {
@@ -283,7 +290,7 @@ function apply(ctx) {
     function createView(initialPath, initialWorkspaceRoot = null, savedAddress) {
       const host = document.createElement('div');
       host.className = 'dwe-host';
-      const address = savedAddress ?? (initialPath === null ? computerPrefix : instancePrefix) + crypto.randomUUID();
+      const address = savedAddress ?? (initialPath === null ? computerPrefix : instancePrefix) + browserId();
       const previewPane = document.createElement('div');
       previewPane.className = 'dwe-preview-pane-host';
       const view = { host, address, path: initialPath ?? null, initialPath,
@@ -750,7 +757,7 @@ function apply(ctx) {
     }
 
     function openFolderTab(path, paneId, location) {
-      const address = instancePrefix + crypto.randomUUID();
+      const address = instancePrefix + browserId();
       folderTabs.set(address, { path, location });
       try {
         if (paneId) openNextToActive(address, { kind: tabKind, paneId });
@@ -900,6 +907,17 @@ function apply(ctx) {
       }
       if (focus) activatePreview(entry);
       return true;
+    }
+
+    async function openPreviewFile(item) {
+      if (!item) return;
+      try { await openSystemFile(item.file.absolute, item.root, openLocal); }
+      catch (error) {
+        const message = error?.message || trExplorer('ui.fileOperationFailed');
+        const menus = scope.get?.('contextMenus');
+        if (menus?.notify) menus.notify(message);
+        else window.alert(message);
+      }
     }
 
     function activeFloatItem(entry) {
@@ -1477,7 +1495,7 @@ function apply(ctx) {
       if (!item.surface) {
         const host = document.createElement('div');
         host.className = 'dwe-preview-surface';
-        item.surface = { host, key: crypto.randomUUID(),
+        item.surface = { host, key: browserId(),
           pdfPosition: item.pdfPosition ?? (/\.pdf$/i.test(item.file.name) ? {} : undefined) };
       }
       return item.surface;
@@ -1528,6 +1546,7 @@ function apply(ctx) {
     }
 
     const PreviewSurfaces = react.memo(function PreviewSurfaces({ views }) {
+      useExplorerLocale();
       react.useSyncExternalStore(subscribeSurfaces, () => previewSurfacesRevision);
       react.useSyncExternalStore(subscribe, previews.revision);
       const entries = react.useSyncExternalStore(subscribe, previews.entries);
@@ -1552,6 +1571,7 @@ function apply(ctx) {
     });
 
     const PreviewSurface = react.memo(function PreviewSurface({ surface, item, inline, entry }) {
+      useExplorerLocale();
       const [, updateReader] = react.useState(0);
       react.useLayoutEffect(() => watchReader(surface, () => {
         updateReader(value => value + 1);
@@ -1607,6 +1627,7 @@ function apply(ctx) {
     });
 
     function PreviewTitle({ sessionId, useTabInfo }) {
+      useExplorerLocale();
       const { tab } = useTabInfo();
       const file = react.useSyncExternalStore(subscribe, () => previews.entries().find(entry =>
         entry.sessionId === sessionId && entry.tabId === tab.id)?.stack.tabs[0]?.file);
@@ -1614,6 +1635,7 @@ function apply(ctx) {
     }
 
     const PreviewPresentation = react.memo(function PreviewPresentation({ entry }) {
+      useExplorerLocale();
       const stack = react.useSyncExternalStore(subscribe, () => entry.stack);
       const target = react.useSyncExternalStore(subscribe, () => entry.target);
       const needsOpen = react.useSyncExternalStore(subscribe, () => Boolean(entry.needsOpen));
@@ -1635,7 +1657,8 @@ function apply(ctx) {
       const openFloat = doubleClick => {
         if (openSmallPreview(entry) && doubleClick === true) floatDock.animateFileOpen(entry, true);
       };
-      return h(react.Fragment, null, floating && h(PreviewFloatControls, { dock: floatDock, entry, openFloat, returnInline }),
+      return h(react.Fragment, null, floating && h(PreviewFloatControls, { dock: floatDock, entry, openFloat, returnInline,
+        openSystem: () => openPreviewFile(activeFloatItem(entry)) }),
         reactDom.createPortal(h(FilePreviewTab, {
         sessionId, address, paneId, visible: Boolean(target), floating: true, floatTitle: entry.floatTitle,
         reading, stack, preferences, openLocal, parkSurface,
@@ -1928,6 +1951,7 @@ function apply(ctx) {
     }
 
     function Title({ sessionId, useTabInfo }) {
+      useExplorerLocale();
       const { tab } = useTabInfo();
       const path = react.useSyncExternalStore(subscribe, () => boundView(sessionId, tab.id)?.path ?? null);
       const workspaceMode = react.useSyncExternalStore(subscribe, () => Boolean(boundView(sessionId, tab.id)?.workspaceRoot));
@@ -1942,9 +1966,9 @@ function apply(ctx) {
         if (!path || view?.path !== path) return;
         try {
           if (id === 'path') {
-            await navigator.clipboard.writeText(path);
+            await copyPathText(path);
             window.dispatchEvent(new Event('dwe-clipboard-change'));
-            view.fileActions?.setActionNotice('已复制文件夹路径');
+            view.fileActions?.setActionNotice(trExplorer('ui.folderPathCopied'));
           } else if (id === 'reveal') await openLocal(path, 'reveal');
         } catch (error) { view.fileActions?.setActionError(error.message); }
       }
@@ -1952,6 +1976,7 @@ function apply(ctx) {
     }
 
     const View = react.memo(function View({ view, cwd, followWorkspace }) {
+      useExplorerLocale();
       const target = react.useSyncExternalStore(view.subscribeTarget, view.getTarget);
       const expandedNow = react.useSyncExternalStore(subscribe, () => Boolean(target && !target.isFloating && sidebar.isExpanded()));
       react.useEffect(() => () => { if (!view.target) view.host.remove(); }, [view]);
@@ -2000,7 +2025,7 @@ function apply(ctx) {
         const tabId = layout?.nodes[id]?.activeTabId;
         const tab = layout?.tabs[tabId];
         if (tab?.kind !== 'guide') return;
-        sidebar.openResource(computerPrefix + crypto.randomUUID(), { kind: tabKind, paneId: id, replaceTab: tabId });
+        sidebar.openResource(computerPrefix + browserId(), { kind: tabKind, paneId: id, replaceTab: tabId });
         syncTabs();
       }
 
@@ -2015,7 +2040,7 @@ function apply(ctx) {
           if (cards.has(card) || !card.querySelector(':scope > button')) continue;
           const button = document.createElement('button');
           button.type = 'button';
-          button.title = '打开' + localHomeLabel;
+          button.title = trExplorer('ui.openLocation', { place: localText(localHomeLabel) });
           button.setAttribute('aria-label', button.title);
           button.className = 'dwe-guide-compat-computer';
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2052,6 +2077,7 @@ function apply(ctx) {
     }
 
     function ExplorerGuide({ kind, title, description, useTabInfo }) {
+      useExplorerLocale();
       const { tab, panel } = useTabInfo();
       function openFromGuide(open) {
         open();
@@ -2068,9 +2094,9 @@ function apply(ctx) {
         h('span', { className: 'dwe-guide-copy' },
           h('span', { className: 'dwe-guide-title' }, title),
           description !== undefined && h('span', { className: 'dwe-guide-description' }, description))),
-        h('button', { type: 'button', className: 'dwe-guide-computer', title: '打开' + localHomeLabel,
-          'aria-label': '打开' + localHomeLabel,
-          onClick: () => openFromGuide(() => sidebar.openResource(computerPrefix + crypto.randomUUID(), {
+        h('button', { type: 'button', className: 'dwe-guide-computer', title: trExplorer('ui.openLocation', { place: localText(localHomeLabel) }),
+          'aria-label': trExplorer('ui.openLocation', { place: localText(localHomeLabel) }),
+          onClick: () => openFromGuide(() => sidebar.openResource(computerPrefix + browserId(), {
             kind: tabKind, paneId: panel.id, replaceTab: tab.id,
           })),
         }, h(CardIcon, { computer: true })));
@@ -2134,6 +2160,7 @@ function apply(ctx) {
           openFloat: () => floatDock.maximize(entry, false) })),
         h(PreviewFloatDock, { dock: floatDock, host: floatDockHost, shortcuts, activate: togglePreview,
           getSessionId: sidebar.mounted.getSnapshot, drop: openShortcutAt, getDropPreview: getShortcutDropPreview, prepareShortcutLoad, motionEnabled,
+          openFile: openPreviewFile, locateFile: locateInNewTab,
           switchPreview: (entry, maximized) => openShortcutAt(entry, { maximized }),
           openEmpty: sessionId ? () => openPreviewFloat(sessionId) : undefined }),
         h(HiddenPreviewTabs, { tabs: previews.find(sessionId), guides: protectedGuides(sidebar.mountedSurface()?.layout) }),
@@ -2317,14 +2344,14 @@ function apply(ctx) {
     // built-in page when it steps aside), and file clicks still land on our page through
     // installFileOpener(), which patches the host's openResource whatever kind is in front.
     scope.effect(() => scope.sidebarRightTabs.register({
-      id: PREVIEW_KIND, kind: PREVIEW_KIND, priority: 'extension', multiple: true, title: () => '文件预览',
+      id: PREVIEW_KIND, kind: PREVIEW_KIND, priority: 'extension', multiple: true, title: () => trExplorer('ui.filePreview'),
     }));
     scope.effect(() => scope.sidebarRightTabs.register({
-      id: PREVIEW_WINDOW_KIND, kind: PREVIEW_WINDOW_KIND, priority: 'extension', title: () => '文件预览',
+      id: PREVIEW_WINDOW_KIND, kind: PREVIEW_WINDOW_KIND, priority: 'extension', title: () => trExplorer('ui.filePreview'),
     }));
     scope.effect(() => {
       // The tab strip and the guide row both read 电脑文件资源管理器.
-      const label = () => '电脑文件资源管理器';
+      const label = () => trExplorer('ui.fileExplorer');
       const dispose = scope.sidebarRightTabs.register({
         id, kind: OWN_KIND, priority: 'extension', multiple: true, keepMounted: true, title: label,
         guide: [{
@@ -2333,7 +2360,7 @@ function apply(ctx) {
           // contributes cards of its own.
           id: 'workspace', commandId: 'workspace.files', order: -1000000,
           title: label,
-          description: () => '打开工作区，点右侧电脑图标浏览磁盘',
+          description: () => trExplorer('ui.openAWorkspaceThenClickThe'),
           icon: CardIcon,
         }],
       });
