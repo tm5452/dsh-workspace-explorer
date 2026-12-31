@@ -721,5 +721,7 @@ export const ja = {
   "ui.openLocation": "{place} を開く",
   "ui.deleteOne": "{bin}に移動しますか？",
   "ui.deleteMany": "{n} 件を{bin}に移動しますか？",
-  "ui.moveAction": "{bin}に移動"
+  "ui.moveAction": "{bin}に移動",
+  "ui.reviewTurn": "ファイル比較 · ターン {n}",
+  "ui.changesTurn": "変更 · ターン {n}"
 };

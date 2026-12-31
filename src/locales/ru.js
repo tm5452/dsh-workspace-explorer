@@ -721,5 +721,7 @@ export const ru = {
   "ui.openLocation": "Открыть {place}",
   "ui.deleteOne": "Переместить в корзину ({bin})?",
   "ui.deleteMany": "Переместить в корзину ({bin}), шт.: {n}?",
-  "ui.moveAction": "В корзину ({bin})"
+  "ui.moveAction": "В корзину ({bin})",
+  "ui.reviewTurn": "Сравнение файлов · Ход {n}",
+  "ui.changesTurn": "Изменения · Ход {n}"
 };

@@ -1,3 +1,4 @@
+import { ReviewButton, hasUnifiedDiff, diffKind } from './review-button.js';
 import { t as trExplorer } from '../locales/index.js';
 import { disks } from './workspace.js';
 import { PreviewUnavailable } from './preview-unavailable.js';
@@ -53,7 +54,15 @@ function sourcePosition(text, offset, firstLine, firstColumn) {
   return trExplorer('ui.lineColumn', { p0: line, p1: column });
 }
 
-function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine, firstColumn }) {
+function renderChunk(text, colored) {
+  const value = !text || text.endsWith('\n') ? text + '\u200b' : text;
+  if (!colored) return value;
+  const lines = value.split('\n');
+  return lines.map((line, i) => h('span', { key: i, 'data-dwe-diff': diffKind(line) },
+    line + (i < lines.length - 1 ? '\n' : '')));
+}
+
+function TextPreview({ text, colored, eof, file, onReachEnd, surface, onQuote, firstLine, firstColumn }) {
   const viewport = useRef(null);
   const heightCache = useRef(new Map());
   const pendingLine = useRef(null);
@@ -147,7 +156,8 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
       const chunk = chunks[target.index];
       const offset = chunk.lengths.slice(0, target.line - chunk.firstLine).reduce((sum, length) => sum + length + 1, 0);
       const range = document.createRange();
-      range.setStart(row.firstChild, Math.min(offset, chunk.value.length));
+      if (colored) range.setStart(row.children[target.line - chunk.firstLine] ?? row, 0);
+      else range.setStart(row.firstChild, Math.min(offset, chunk.value.length));
       range.collapse(true);
       const lineTop = range.getClientRects().length ? range.getBoundingClientRect().top : row.getBoundingClientRect().top;
       node.scrollTop += lineTop - node.getBoundingClientRect().top - padding - previewTopInset(node);
@@ -163,13 +173,14 @@ function TextPreview({ text, eof, file, onReachEnd, surface, onQuote, firstLine,
     },
   }, h('div', { style: { height: offsets[first] }, 'aria-hidden': true }),
   ...chunks.slice(first, last).map((chunk, index) => h('div', { key: first + index, 'data-text-chunk': first + index },
-    !chunk.value || chunk.value.endsWith('\n') ? chunk.value + '\u200b' : chunk.value)),
+    renderChunk(chunk.value, colored))),
   h('div', { style: { height: offsets.at(-1) - offsets[last] }, 'aria-hidden': true }),
   !eof && h('p', { className: 'dwe-text-limit' }, trExplorer('ui.truncatedOpenTheNativePreviewTo'))), quoteButton);
 }
 
 export function TextFilePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
   const surface = useRef(null);
+  const [colored, setColored] = useState(false);
   const [cursors, setCursors] = useState([null]);
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState(null);
@@ -202,7 +213,10 @@ export function TextFilePreview({ file, root, standalone, onQuote, beforePresent
   }
 
   return h('div', { className: 'dwe-text-file', ref: surface },
-    page ? h(TextPreview, {
+    (colored || hasUnifiedDiff(page?.text)) && h(ReviewButton, {
+      label: colored ? trExplorer('ui.backToOriginalText') : trExplorer('ui.viewPatchDiff'), active: colored, onClick: () => setColored(!colored),
+    }),
+    page ? h(TextPreview, { colored,
       key: index, text: page.text, eof: page.eof ?? true, file: page.legacy ? file : {},
       firstLine: page.firstLine ?? 1, firstColumn: page.firstColumn ?? 1, onReachEnd: next, surface, onQuote,
     }) : failed ? h(PreviewUnavailable, { standalone, error: result.error })

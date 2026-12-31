@@ -75,6 +75,9 @@ export function resourceAddress(path, sessionId) {
 export function sessionFilePath(address, sessionId) {
   const match = /^dsh-resource:\/\/file\/session\/([^/?#]+)\/([^?#]+)(?:[?#].*)?$/.exec(address);
   if (!match || !sessionId) return null;
+  // A remote execution host can have a path identical to a local file.
+  const query = address.split('#', 1)[0].split('?')[1];
+  if (query && new URLSearchParams(query).get('host')) return null;
   try {
     if (decodeURIComponent(match[1]) !== sessionId) return null;
     return match[2].split('/').map(decodeURIComponent).join('/');

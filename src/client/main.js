@@ -47,6 +47,9 @@ import { icon } from '../ui/interface-icon.js';
 import { installExtensionEffects } from '../extensions/registry.js';
 import { createNativeFileOpener } from './native-file-open.js';
 
+import { FileComparison } from '../ui/file-comparison.js';
+import { changesReviewPrefix, createReviewLinks, createReviewWindows, reviewTarget, reviewTurn } from './change-review.js';
+import { resolveChatClick, statSessionFile } from './session-file.js';
 import { installConversationFileMenu } from './conversation-file-menu.js';
 import { changedFileButton, installConversationDrop } from './conversation-drop.js';
 
@@ -63,7 +66,6 @@ const h = react.createElement;
 const instancePrefix = 'dsh-resource://workspace-explorer/tab/';
 const computerPrefix = instancePrefix + 'computer/';
 const PREVIEW_WINDOW_KIND = 'dsh-workspace-explorer-preview-window';
-const changesReviewPrefix = 'dsh-resource://changes-review/session/';
 
 function browseGroup(tabScope, sessionId, workspace) {
   if (tabScope === 'global') return 'global';
@@ -111,7 +113,7 @@ function apply(ctx) {
   }, SettingsIcon)));
   if (!isDesktopFilesPage(location) && !isStandaloneFilesPage(location) && !isRemoteFilesPage(location)) return;
 
-  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'conversation', 'sessions'], (scope) => {
+  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'conversation', 'sessions'], (scope) => {
     const sidebar = scope.sidebarRight;
     let sidebarWidth;
     const bindings = new Map();
@@ -148,12 +150,25 @@ function apply(ctx) {
         if (entry.sessionId === sidebar.mounted.getSnapshot()) sidebar.focus(entry.tabId);
       },
       close: closePreviewShortcut,
-      persist: previews.persistWindow,
+      persist: entry => { if (!entry.review) previews.persistWindow(entry); },
       pin: entry => previews.setPinned(entry, true),
       onMinimize: entry => initialFloatFits.delete(entry),
       onRestore: restorePreviewFloatPosition,
       motionEnabled: () => preferences.get().motionEnabled,
     });
+    const reviews = createReviewWindows(sidebar, floatDock, positionPreviewFloat);
+    const links = createReviewLinks(sidebar.mounted, changedFileButton, row => pathKey(changedFilePath(row)));
+    let resolveRow;
+    function ReviewLink({ absolute }) {
+      useExplorerLocale();
+      const key = pathKey(localPath(absolute));
+      const source = react.useSyncExternalStore(links.subscribe, () => links.get(key));
+      return source ? h(FileComparison, { key, source, resolve: () => {
+        const current = links.get(key);
+        if (current instanceof Element) return resolveRow?.(current);
+        return current;
+      } }) : null;
+    }
     let sidebarPlacement;
     let placingPreview = false;
     let previewSurfacesRevision = 0;
@@ -692,6 +707,7 @@ function apply(ctx) {
     }
 
     function togglePreview(entry, button) {
+      if (entry.review) return entry.window?.dockOrder === undefined ? floatDock.minimize(entry) : floatDock.restore(entry, {});
       if (!previews.entries().includes(entry) || entry.group !== presentedGroup) return;
       if (previews.afterPark(entry, () => togglePreview(entry, button), true)) return;
       floatDock.cancelShortcutFlight(entry);
@@ -917,6 +933,13 @@ function apply(ctx) {
     }
 
     function openShortcutAt(entry, destination) {
+      if (entry.review) {
+        const maximized = Boolean(destination.maximized);
+        floatDock.restore(entry, { maximized });
+        if (Boolean(entry.window?.maximized) !== maximized) floatDock.maximize(entry, maximized);
+        if (Number.isFinite(destination.x)) positionPreviewFloat(entry, destination);
+        return true;
+      }
       if (!previews.entries().includes(entry) || entry.group !== presentedGroup) return false;
       if (previews.afterPark(entry, () => openShortcutAt(entry, destination))) return true;
       floatDock.cancelShortcutFlight(entry);
@@ -1106,12 +1129,8 @@ function apply(ctx) {
       return opened;
     }
 
-    async function statFile(sessionId, file, signal) {
-      try {
-        const result = await scope.remote.workspaceFiles.stat(sessionId, file, signal);
-        const absolute = localPath(result.ok && result.value.absolutePath);
-        if (absolute) return { absolute, name: pathName(absolute), size: result.value.bytes };
-      } catch { /* The built-in preview can report a failed session file lookup. */ }
+    function statFile(sessionId, file, signal) {
+      return statSessionFile(scope, sessionId, file, signal);
     }
 
     function revealFile(view, file, line, surface) {
@@ -1122,7 +1141,7 @@ function apply(ctx) {
 
     function fileRequest(address, options) {
       const sessionId = sidebar.mounted.getSnapshot();
-      const file = workspace && sessionId === presentedSession && sessionFilePath(address, sessionId);
+      const file = sessionId === presentedSession && sessionFilePath(address, sessionId);
       if (file) return { address, sessionId, file, params: options?.params };
     }
 
@@ -1340,6 +1359,7 @@ function apply(ctx) {
     }
 
     function prepareShortcutLoad(entry, { waitForLanding = true } = {}) {
+      if (entry.review) return;
       const item = entry.stack.tabs.find(tab => tab.id === entry.stack.active);
       if (!item) return;
       const surface = surfaceFor(item);
@@ -1441,6 +1461,7 @@ function apply(ctx) {
       };
       if (surface.expired) return null;
       return reactDom.createPortal(h(RecoveryContext.Provider, { value: recovery },
+        h(ReviewLink, { absolute: file.absolute }),
         h(PreviewBoundary, { key: key + ':' + (surface.generation ?? 0) + ':' + attempt, standalone: !inline, onReady },
         h(Preview, {
           file: source.file, root: source.root, openImmediately: !inline, confirmed: !inline || item.confirmed, sendQuote, pdfPosition: surface.pdfPosition,
@@ -1521,8 +1542,8 @@ function apply(ctx) {
     }
 
     async function openConversationFile(request, signal, onUnavailable, destination) {
-      const { address, sessionId, file, params } = request;
-      const metadata = await statFile(sessionId, file, signal);
+      const { address, sessionId, params } = request;
+      const metadata = await resolveChatClick(request, signal, statFile, disks.locate);
       if (signal.aborted || sidebar.mounted.getSnapshot() !== sessionId) return;
       if (!metadata) {
         if (onUnavailable) onUnavailable();
@@ -1530,6 +1551,7 @@ function apply(ctx) {
         return;
       }
       const preview = { ...metadata, line: params?.line };
+      if (request.review) links.remember(pathKey(preview.absolute), request.review);
       if (destination?.address) openPreviewFiles([preview], null, destination.paneId, sessionId, destination.address);
       else if (destination) revealInExplorer(preview, undefined, false, destination);
       else showConversationFile(preview, sessionId);
@@ -1560,7 +1582,28 @@ function apply(ctx) {
       let fileClick;
       const pending = new Set();
       let dragSource;
-      let openingReview = false;
+      let clicked;
+      let chatClick;
+      // Let the actual host click supply the original index, even for an
+      // older turn that changed a path also present in a newer card.
+      function rememberClick(event) {
+        chatClick = undefined;
+        if (dragSource || event.defaultPrevented || event.shiftKey || event.button !== 0) return;
+        const content = event.target.closest?.('[data-conversation-content]');
+        const sessionId = content?.dataset.conversationSession;
+        if (event.isTrusted && currentConversation(sessionId) && isDesktopFilesPage(location)) {
+          const origin = chatClick = { sessionId };
+          // DSH resolves relative links and line numbers during this click.
+          setTimeout(() => { if (chatClick === origin) chatClick = undefined; }, 0);
+        }
+        const button = event.target.closest?.(changedFileButton);
+        if (!button) return;
+        const request = changedFileRequest(button);
+        if (!request) return;
+        chatClick = undefined;
+        clicked = request;
+        setTimeout(() => { if (clicked === request) clicked = undefined; }, 0);
+      }
       function openFile(request, onUnavailable, destination) {
         const controller = new AbortController();
         if (!destination && preferences.get().conversationFileView === 'split') {
@@ -1579,33 +1622,40 @@ function apply(ctx) {
           }
           return;
         }
+        if (!dragSource && reviewTurn(address, sidebar.mounted.getSnapshot())) {
+          const review = { address, params: options?.params };
+          if (clicked && reviewTarget(review, clicked.sessionId)) {
+            const request = { ...clicked, review };
+            clicked = undefined;
+            openFile(request, () => {
+              openResource.call(this, address, { ...options, destination: 'float' });
+              reviews.opened(address);
+            });
+            return;
+          }
+          const opened = openResource.call(this, address, { ...options, destination: 'float' });
+          reviews.opened(address);
+          return opened;
+        }
         const request = (!options || Object.keys(options).every(key => key === 'params')) && fileRequest(address, options);
         if (!request) return openResource.call(this, address, options);
         if (dragSource) {
           dragSource.file = request;
           return;
         }
+        if (chatClick?.sessionId === request.sessionId) {
+          request.desktopClick = true;
+          chatClick = undefined;
+        }
         openFile(request);
       }
       function changedFileRequest(button) {
         const sessionId = sidebar.mounted.getSnapshot();
         const absolute = changedFilePath(button);
-        if (absolute) return fileRequest(resourceAddress(absolute, sessionId));
-      }
-      function clickChangedFile(event) {
-        // Shift-click retains the native change review for an individual file.
-        if (openingReview || dragSource?.changed || event.shiftKey || !(event.target instanceof Element)) return;
-        const button = event.target.closest(changedFileButton);
-        const request = button && changedFileRequest(button);
-        if (!request) return;
-        event.preventDefault();
-        event.stopPropagation();
-        openFile(request, () => {
-          if (!button.isConnected) return;
-          openingReview = true;
-          try { button.click(); }
-          finally { openingReview = false; }
-        });
+        if (absolute && currentConversation(sessionId)) {
+          const address = resourceAddress(absolute, sessionId);
+          return { address, sessionId, file: sessionFilePath(address, sessionId) };
+        }
       }
       function readDragSource(button) {
         const isChanged = button.matches(changedFileButton);
@@ -1619,21 +1669,27 @@ function apply(ctx) {
         return capture.file ?? changed;
       }
       sidebar.openResource = open;
+      resolveRow = row => reviewTarget(readDragSource(row)?.review, sidebar.mounted.getSnapshot());
       const stopDrop = installConversationDrop(sidebar.mounted, readDragSource, (request, paneId, previewAddress) => {
         const { sessionId, review } = request;
         if (sidebar.mounted.getSnapshot() !== sessionId) return;
-        if (review) sidebar.openResource(review.address, { paneId: dockedPane(paneId), params: review.params });
-        else openFile(request, () => openDocument(request.address, { paneId, params: request.params }),
-          { paneId, address: previewAddress });
+        openFile(request, () => {
+          if (review) sidebar.openResource(review.address, { paneId: dockedPane(paneId), params: review.params });
+          else openDocument(request.address, { paneId, params: request.params });
+        }, { paneId, address: previewAddress });
       });
-      document.addEventListener('click', clickChangedFile, true);
+      document.addEventListener('click', rememberClick, true);
       const cancel = () => {
+        clicked = undefined;
+        chatClick = undefined;
+        links.reset();
         for (const controller of pending) controller.abort();
         pending.clear();
       };
       const stop = sidebar.mounted.subscribe(cancel);
       return () => {
-        document.removeEventListener('click', clickChangedFile, true);
+        document.removeEventListener('click', rememberClick, true);
+        resolveRow = undefined;
         stopDrop();
         stop();
         cancel();
@@ -1902,9 +1958,11 @@ function apply(ctx) {
       react.useLayoutEffect(() => {
         if (sessionId && sidebar.mounted.getSnapshot() === sessionId) present(sessionId, cwd, tabScope);
       }, [sessionId, cwd, tabScope]);
+      const reviewEntries = react.useSyncExternalStore(reviews.subscribe, reviews.entries);
       const shortcuts = currentGroup === undefined ? [] : entries
         .filter(entry => entry.group === currentGroup && entry.stack.tabs.length && !entry.unpinned)
         .map(entry => ({ entry, ...(shortcutPresentation(entry) ?? entry.shortcut) }));
+      for (const entry of reviewEntries) shortcuts.push({ entry, floating: true, displayed: entry.window?.dockOrder === undefined });
       react.useLayoutEffect(() => {
         for (const { entry, floating, displayed } of shortcuts) {
           if (floating !== undefined) entry.shortcut = { floating, displayed };
@@ -1912,6 +1970,8 @@ function apply(ctx) {
       }, [shortcuts]);
       const views = [...new Set([...currentViews, ...[...inactiveGroups.values()].flatMap(group => group.viewList)])];
       return h(react.Fragment, null,
+        reviewEntries.map(entry => h(PreviewFloatControls, { key: entry.key, dock: floatDock, entry,
+          openFloat: () => floatDock.maximize(entry, false) })),
         h(PreviewFloatDock, { dock: floatDock, host: floatDockHost, shortcuts, activate: togglePreview,
           getSessionId: sidebar.mounted.getSnapshot, drop: openShortcutAt, getDropPreview: getShortcutDropPreview, prepareShortcutLoad, motionEnabled,
           openFile: openPreviewFile, locateFile: locateInNewTab,
@@ -1942,6 +2002,7 @@ function apply(ctx) {
         }
       }
       document.addEventListener('wheel', wheel, { passive: false, capture: true });
+      const disposeReviews = reviews.install();
       const disposeFileOpener = installFileOpener();
       const disposeGuideComputer = installGuideComputerShortcut();
       const disposeConversationPathDrop = installConversationPathDrop(sidebar.mounted, getInput);
@@ -2009,6 +2070,7 @@ function apply(ctx) {
       return () => {
         stopMusic();
         disposeFileOpener();
+        disposeReviews();
         disposeGuideComputer();
         disposeConversationPathDrop();
         disposePreferences();

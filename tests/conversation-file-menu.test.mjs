@@ -118,3 +118,45 @@ test('uploaded files are scoped to the exact chat node and file position, not ju
   content.shift();
   assert.equal(uploadedFile(scope, cards[1], 'one'), undefined);
 });
+
+test('capture survives a browser microtask and reroutes a cached DSH opener exactly once', async t => {
+  const { handlers } = setup();
+  const previous = globalThis.document;
+  const doc = Object.assign(new EventTarget(), { activeElement: null });
+  globalThis.document = doc;
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  let session = 'one', active, listener;
+  const calls = [];
+  const cached = (target, point) => { calls.push([target, point]); active = target; listener?.(); };
+  const menus = {
+    register: () => () => {}, resolve() {}, open: cached,
+    active: { getSnapshot: () => active, subscribe(fn) { listener = fn; return () => { listener = null; }; } },
+  };
+  const remove = installConversationFileMenu({ contextMenus: menus, slots: { inject() {} } }, handlers);
+  t.after(remove);
+  doc.closest = selector => selector === '[data-conversation-content]' && { dataset: { conversationSession: session } };
+  const point = { x: 81, y: 92 };
+  const gesture = () => doc.dispatchEvent(Object.assign(new Event('contextmenu'), { clientX: point.x, clientY: point.y }));
+  const file = { kind: 'file', value };
+  gesture();
+  await Promise.resolve();
+  menus.open(file, point);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(active.value, file);
+  gesture();
+  cached(file, point);
+  await Promise.resolve();
+  assert.equal(calls.length, 3);
+  assert.equal(active.value, file);
+  assert.deepEqual(calls.at(-1)[1], point);
+  gesture();
+  cached(file, point);
+  session = 'two';
+  await Promise.resolve();
+  assert.equal(active, file);
+  session = 'one';
+  await new Promise(resolve => setTimeout(resolve, 5));
+  menus.open(file, point);
+  assert.equal(active, file);
+});

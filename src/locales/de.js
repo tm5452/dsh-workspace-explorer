@@ -721,5 +721,7 @@ export const de = {
   "ui.openLocation": "{place} öffnen",
   "ui.deleteOne": "In den Papierkorb verschieben ({bin})?",
   "ui.deleteMany": "{n} Elemente nach „{bin}“ verschieben?",
-  "ui.moveAction": "Nach „{bin}“ verschieben"
+  "ui.moveAction": "Nach „{bin}“ verschieben",
+  "ui.reviewTurn": "Dateivergleich · Runde {n}",
+  "ui.changesTurn": "Änderungen · Runde {n}"
 };

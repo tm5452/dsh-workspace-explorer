@@ -721,5 +721,7 @@ export const fr = {
   "ui.openLocation": "Ouvrir {place}",
   "ui.deleteOne": "Déplacer vers {bin} ?",
   "ui.deleteMany": "Déplacer {n} éléments vers {bin} ?",
-  "ui.moveAction": "Déplacer vers {bin}"
+  "ui.moveAction": "Déplacer vers {bin}",
+  "ui.reviewTurn": "Comparaison des fichiers · Tour {n}",
+  "ui.changesTurn": "Modifications · Tour {n}"
 };

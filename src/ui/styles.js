@@ -1851,6 +1851,63 @@ video.dwe-video-frame:not([data-ready]) { visibility: hidden; }
   white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18.6px monospace;
 }
 .dwe-text-limit { margin: 18.6px 0 0; }
+.dwe-preview-body button.dwe-review-link {
+  position: absolute; top: var(--dwe-preview-action-start, 54px); right: 20px; z-index: 4;
+  width: var(--dwe-tool-size, 32px); height: var(--dwe-tool-size, 32px); padding: 0;
+  border-radius: 50% !important; corner-shape: round !important; display: grid; place-items: center; -webkit-app-region: no-drag;
+}
+.dwe-preview-body:has(.dwe-preview-media-action, [data-dwe-extension-area="preview-actions"] button) button.dwe-review-link {
+  right: calc(20px + var(--dwe-preview-action-step, 40px));
+}
+.dwe-preview-surface:has(> .dwe-review-link) .dwe-text-file > .dwe-review-link {
+  top: calc(var(--dwe-preview-action-start, 54px) + var(--dwe-preview-action-step, 40px));
+}
+.dwe-preview-body .dwe-preview-surface > button.dwe-review-link {
+  z-index: 32; pointer-events: auto; cursor: pointer;
+}
+.dwe-review-link > svg { pointer-events: none; }
+.dwe-preview-surface:has(> .dwe-file-comparison) > :not(.dwe-review-link, .dwe-file-comparison),
+.dwe-preview-body:has(.dwe-file-comparison) > [data-dwe-extension-area="preview-actions"] {
+  visibility: hidden; pointer-events: none;
+}
+.dwe-file-comparison {
+  position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column;
+  padding-top: var(--dwe-preview-top-inset, 0px); box-sizing: border-box;
+  background: var(--dwe-tool-background); color: var(--dwe-ink, inherit); pointer-events: auto;
+}
+.dwe-file-comparison > p { margin: auto; padding: 16px; text-align: center; }
+.dwe-diff-tools {
+  display: flex; align-items: center; gap: 6px; flex: none;
+  padding: 10px 88px 10px 12px; min-height: var(--dwe-tool-size); flex-wrap: wrap;
+  border-bottom: 1px solid var(--dwe-line); font-size: 12px;
+}
+.dwe-diff-tools strong { margin-right: auto; font-weight: 500; }
+.dwe-file-comparison button {
+  background: color-mix(in srgb, currentColor 6%, transparent); border: none; color: inherit;
+  font: inherit; cursor: pointer; padding: 5px 9px; border-radius: 20px;
+}
+.dwe-file-comparison button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.dwe-diff-scroll {
+  flex: 1; overflow: auto; min-height: 0; user-select: text; cursor: text;
+  font: 12.5px/1.65 ui-monospace, Consolas, monospace; tab-size: 4; overscroll-behavior: contain;
+}
+.dwe-diff-hunk { padding: 3px 12px; background: rgba(75,139,245,.13); }
+.dwe-diff-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.dwe-diff-pair > :last-child { border-left: 1px solid var(--dwe-line); }
+.dwe-diff-line { display: flex; white-space: pre; padding-right: 6px; }
+.dwe-diff-scroll[data-wrap] .dwe-diff-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dwe-diff-scroll:not([data-wrap]) > div { width: max-content; min-width: 100%; }
+.dwe-diff-scroll:not([data-wrap]) .dwe-diff-pair { grid-template-columns: repeat(2,1fr); }
+.dwe-diff-line i { flex: none; min-width: 4ch; padding-right: .8ch; font-style: normal; text-align: right; opacity: .55; user-select: none; }
+.dwe-diff-line b { width: 2ch; flex: none; user-select: none; }
+.dwe-diff-line[data-sign="+"] { background: rgba(28,190,92,.17); }
+.dwe-diff-line[data-sign="-"] { background: rgba(240,68,68,.17); }
+.dwe-diff-line[data-sign="+"] b { color: #19ab6a; }
+.dwe-diff-line[data-sign="-"] b { color: #ef5350; }
+.dwe-diff-empty { background: color-mix(in srgb, currentColor 5%, transparent); }
+.dwe-text [data-dwe-diff="added"] { background: rgba(28,190,92,.19); }
+.dwe-text [data-dwe-diff="removed"] { background: rgba(240,68,68,.19); }
+.dwe-text [data-dwe-diff="header"] { background: rgba(75,139,245,.15); }
 .dwe-text-file { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .dwe-text-file > :is(.dwe-text, .dwe-preview-hint) { flex: 1; min-height: 0; }
 .dwe button.dwe-selection-quote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

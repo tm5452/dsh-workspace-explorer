@@ -67,7 +67,7 @@ export function installConversationDrop(mounted, readFile, openPreview) {
     }
     event.preventDefault();
     icon.move(event.clientX, event.clientY);
-    const label = gesture.file.review ? trExplorer('ui.dropHereToReviewChangesIn') : trExplorer('ui.dropHereToOpen');
+    const label = trExplorer('ui.dropHereToOpen');
     const page = previewPageAt(document.elementFromPoint(event.clientX, event.clientY), gesture.file.sessionId);
     overlay.show(event.clientX, event.clientY, { label, covered: Boolean(page) });
     previewOverlay.show(page, true, label);

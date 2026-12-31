@@ -721,5 +721,7 @@ export const zh = {
   "ui.openLocation": "打开{place}",
   "ui.deleteOne": "移入{bin}？",
   "ui.deleteMany": "将这 {n} 项移入{bin}？",
-  "ui.moveAction": "移入{bin}"
+  "ui.moveAction": "移入{bin}",
+  "ui.reviewTurn": "第 {n} 轮文件对比",
+  "ui.changesTurn": "第 {n} 轮改动"
 };
