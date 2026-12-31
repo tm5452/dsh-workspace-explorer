@@ -1,10 +1,28 @@
-# DSH 工作区资源管理器
+<p align="center">
+  <img src="assets/card-icon.svg" width="88" alt="">
+</p>
 
-**简体中文** · [English](README.en.md)
+<h1 align="center">DSH 工作区资源管理器</h1>
 
-界面跟随 DSH 的语言设置，支持简体中文、英语、俄语、日语、德语、法语、西班牙语和葡萄牙语。欢迎通过 [PR](CONTRIBUTING.md) 修订翻译或调整长文本排版。
+<p align="center">在 DeepSeek Harness 里浏览文件、预览文档，把选中的内容引用到对话中。</p>
 
-在 DeepSeek Harness 桌面端浏览本机文件、整理资料和预览文档。
+<p align="center">
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/latest"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/latest?label=stable&amp;color=16845B" alt="正式版"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/beta?label=beta&amp;color=8854C4" alt="预发布版"></a>&emsp;<a href="https://www.npmjs.com/package/dsh-workspace-explorer"><img src="https://img.shields.io/npm/dm/dsh-workspace-explorer?logo=npm&amp;label=npm&amp;color=CB3837" alt="npm 月下载量"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/github/downloads/tm5452/dsh-workspace-explorer/total?logo=github&amp;label=downloads&amp;color=2674C8" alt="GitHub 累计下载量"></a>
+  <br>
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="主分支构建状态"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="MIT 许可证"></a>&emsp;<a href="#安装与平台"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="支持 Windows、macOS 和 Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="支持 8 种语言"></a>
+</p>
+
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz">下载&nbsp;2.0.0-beta.43</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43">版本说明</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/1.3.0-floating-preview.png" width="880" alt="在浮窗中预览视频，右侧栏继续浏览文件">
+  <br>
+  <sub>浮窗预览视频，侧栏继续浏览文件 · 桌面版 v1.3.0 界面示例</sub>
+</p>
+
+支持 Windows、macOS 和兼容的 Linux 桌面宿主。界面跟随 DSH 的语言设置，支持简体中文、英语、俄语、日语、德语、法语、西班牙语和葡萄牙语。欢迎通过 [PR](CONTRIBUTING.md) 修订翻译或调整长文本排版。
 
 「减少动态效果」位于文件打开预设的第四格，独立于三种预设。侧列快捷项右键选中后，可用默认应用打开文件或在新标签中定位。
 
@@ -22,9 +40,9 @@
 
 ## 2.0.0-beta.43 右侧栏探索版
 
-在 DSH 的「插件 → 添加插件」中使用 npm 包名 `dsh-workspace-explorer@beta` 安装已发布的测试版，或选择本地安装包 `dsh-workspace-explorer-2.0.0-beta.43.tgz`，安装后完全退出并重新启动 DSH。桌面端单击 AI 回复中的本地文件链接或交付卡片时，插件按「操作方式」设置打开文件，并保留链接行号。
+在 DSH 的「插件 → 添加插件」中使用 npm 包名 `dsh-workspace-explorer@beta` 安装已发布的测试版，或选择本地安装包 `dsh-workspace-explorer-2.0.0-beta.43.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)桌面端单击 AI 回复中的本地文件链接或交付卡片时，插件按「操作方式」设置打开文件，并保留链接行号。
 
-此版本基于 1.4.2，仍在试验侧栏布局。[版本记录](CHANGELOG.md)
+此版本基于 1.4.2，仍在试验侧栏布局。
 
 - 右侧栏打开时，小窗默认贴合整栏，分栏时覆盖两栏。右侧栏关闭时，按文件默认尺寸在窗口中央打开。
 - 拖动小窗顶栏，鼠标进入右侧栏或下方预览区时，小窗会自动贴合整栏。分栏时可分别贴合左右栏，拖到中间接缝附近可覆盖两栏。重新拖动已吸附的小窗即可恢复原尺寸。离开起拖区域后可再次吸附到该区域，按 Esc 取消本次拖动。
@@ -103,8 +121,6 @@
 在 DSH 浮窗中预览视频、图片或文档，右侧栏保留资源浏览。小窗可移动、最小化、最大化，也可以通过「更多 → 返回底部预览」移回预览窗。
 
 图片拖动或缩放后，点击右下角的「贴合窗口」恢复初始位置与大小。PDF 右下角的减号和加号可逐档缩放。点击「Fit」切到 100%，点击百分比恢复适宽。
-
-![视频在 DSH 独立浮窗中打开，右侧仍显示文件浏览页](docs/screenshots/1.3.0-floating-preview.png)
 
 ## 本地预览与依赖
 

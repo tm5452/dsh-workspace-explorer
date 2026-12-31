@@ -1,8 +1,26 @@
-# DSH Workspace Explorer
+<p align="center">
+  <img src="assets/card-icon.svg" width="88" alt="">
+</p>
 
-[简体中文](README.md) · **English** · [Download 2.0.0-beta.43](https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz) · [Release notes](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43)
+<h1 align="center">DSH Workspace Explorer</h1>
 
-Browse files, preview documents and bring selected text or files into a DeepSeek Harness conversation. You can keep a document open while you search another folder, compare files or continue chatting.
+<p align="center">Browse files, preview documents and quote passages in DeepSeek Harness.</p>
+
+<p align="center">
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/latest"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/latest?label=stable&amp;color=16845B" alt="Stable"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/beta?label=beta&amp;color=8854C4" alt="Beta"></a>&emsp;<a href="https://www.npmjs.com/package/dsh-workspace-explorer"><img src="https://img.shields.io/npm/dm/dsh-workspace-explorer?logo=npm&amp;label=npm&amp;color=CB3837" alt="npm downloads"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/github/downloads/tm5452/dsh-workspace-explorer/total?logo=github&amp;label=downloads&amp;color=2674C8" alt="GitHub downloads"></a>
+  <br>
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="Build"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="License"></a>&emsp;<a href="#install-200-beta43"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="Windows · macOS · Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="8 languages"></a>
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz">Download&nbsp;2.0.0-beta.43</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43">Release&nbsp;notes</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/1.3.0-floating-preview.png" width="880" alt="Video preview in a floating window beside the file browser">
+  <br>
+  <sub>Floating video preview and file browser · Desktop v1.3.0</sub>
+</p>
 
 On desktop, local file links and delivery cards in AI replies follow your opening preference and retain line numbers.
 
@@ -102,8 +120,6 @@ These examples show an earlier desktop layout. Controls and positioning vary by 
 ![Open File Explorer from the right sidebar](docs/screenshots/1.3.0-sidebar-entry.png)
 
 ![Browse thumbnails with a preview underneath](docs/screenshots/1.3.0-file-browser.png)
-
-![Watch a video in a floating window](docs/screenshots/1.3.0-floating-preview.png)
 
 ## License and credits
 
