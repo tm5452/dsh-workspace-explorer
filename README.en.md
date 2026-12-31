@@ -1,14 +1,16 @@
 # DSH Workspace Explorer
 
-[简体中文](README.md) · **English** · [Download 2.0.0-beta.42](https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.42/dsh-workspace-explorer-2.0.0-beta.42.tgz) · [Release notes](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.42)
+[简体中文](README.md) · **English** · [Download 2.0.0-beta.43](https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz) · [Release notes](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43)
 
 Browse files, preview documents and bring selected text or files into a DeepSeek Harness conversation. You can keep a document open while you search another folder, compare files or continue chatting.
 
-## Install 2.0.0-beta.42
+On desktop, local file links and delivery cards in AI replies follow your opening preference and retain line numbers.
+
+## Install 2.0.0-beta.43
 
 **Pre-release.** Use `dsh-workspace-explorer@beta` to follow the experimental channel. For the stable sidebar, install `dsh-workspace-explorer@latest`.
 
-1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.42` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
+1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.43` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
 2. Fully quit and restart DSH. For a standalone WebUI, restart the web service and follow [Remote access](#remote-access).
 3. Open a workspace and click **+** in the right sidebar. Choose **File Explorer** to browse the current workspace, or click the computer icon to browse drives and volumes.
 4. Select a file to preview it. Right-click for file actions. Double-click or press Enter to use your configured opening method.
@@ -18,7 +20,7 @@ The same package works with compatible DSH hosts on Windows, macOS and Linux. Fi
 To install into the web profile from a terminal, run
 
 ```sh
-dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.42
+dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.43
 ```
 
 ### Language

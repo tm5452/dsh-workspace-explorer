@@ -18,7 +18,7 @@ import { ExplorerPreferences } from '../ui/preferences.js';
 import { explorerCss } from '../ui/styles.js';
 import { installScrollThumbs } from '../ui/scroll-thumbs.js';
 import { scrollHorizontally, scrollSidebarTabs } from '../ui/horizontal-wheel.js';
-import { localPath, parentOf, pathKey, pathName, resourceAddress, samePath, sessionFilePath, underPath } from '../ui/navigation.js';
+import { localPath, parentOf, pathKey, resourceAddress, samePath, sessionFilePath, underPath } from '../ui/navigation.js';
 import { localHomeLabel } from '../ui/platform.js';
 import { isDesktopFilesPage, isStandaloneFilesPage, isRemoteFilesPage } from '../desktop-capability.js';
 import { renameFavorites } from '../ui/favorites.js';
@@ -50,6 +50,7 @@ import { icon } from '../ui/interface-icon.js';
 import { installExtensionEffects } from '../extensions/registry.js';
 import { createNativeFileOpener } from './native-file-open.js';
 
+import { resolveChatClick, statSessionFile } from './session-file.js';
 import { installConversationFileMenu } from './conversation-file-menu.js';
 import { FileComparison } from '../ui/file-comparison.js';
 import { changesReviewPrefix, createReviewLinks, createReviewWindows, reviewTarget, reviewTurn } from './change-review.js';
@@ -115,7 +116,7 @@ function apply(ctx) {
   }, SettingsIcon)));
   if (!isDesktopFilesPage(location) && !isStandaloneFilesPage(location) && !isRemoteFilesPage(location)) return;
 
-  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles', 'conversation', 'sessions'], (scope) => {
+  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'remote', 'conversation', 'sessions'], (scope) => {
     const sidebar = scope.sidebarRight;
     let sidebarWidth, compactDrawer;
     const bindings = new Map();
@@ -1276,12 +1277,8 @@ function apply(ctx) {
       return opened;
     }
 
-    async function statFile(sessionId, file, signal) {
-      try {
-        const result = await scope.remote.workspaceFiles.stat(sessionId, file, signal);
-        const absolute = localPath(result.ok && result.value.absolutePath);
-        if (absolute) return { absolute, name: pathName(absolute), size: result.value.bytes };
-      } catch { /* The built-in preview can report a failed session file lookup. */ }
+    function statFile(sessionId, file, signal) {
+      return statSessionFile(scope, sessionId, file, signal);
     }
 
     function revealFile(view, file, line, surface) {
@@ -1292,7 +1289,7 @@ function apply(ctx) {
 
     function fileRequest(address, options) {
       const sessionId = sidebar.mounted.getSnapshot();
-      const file = workspace && sessionId === presentedSession && sessionFilePath(address, sessionId);
+      const file = sessionId === presentedSession && sessionFilePath(address, sessionId);
       if (file) return { address, sessionId, file, params: options?.params };
     }
 
@@ -1698,8 +1695,8 @@ function apply(ctx) {
     }
 
     async function openConversationFile(request, signal, onUnavailable, destination) {
-      const { address, sessionId, file, params } = request;
-      const metadata = await statFile(sessionId, file, signal);
+      const { address, sessionId, params } = request;
+      const metadata = await resolveChatClick(request, signal, statFile, disks.locate);
       if (signal.aborted || sidebar.mounted.getSnapshot() !== sessionId) return;
       if (!metadata) {
         if (onUnavailable) onUnavailable();
@@ -1739,14 +1736,24 @@ function apply(ctx) {
       const pending = new Set();
       let dragSource;
       let clicked;
+      let chatClick;
       // Let the actual host click supply the original index, even for an
       // older turn that changed a path also present in a newer card.
       function rememberClick(event) {
+        chatClick = undefined;
         if (dragSource || event.defaultPrevented || event.button !== 0) return;
+        const content = event.target.closest?.('[data-conversation-content]');
+        const sessionId = content?.dataset.conversationSession;
+        if (event.isTrusted && currentConversation(sessionId) && isDesktopFilesPage(location)) {
+          const origin = chatClick = { sessionId };
+          // DSH resolves relative links and line numbers during this click.
+          setTimeout(() => { if (chatClick === origin) chatClick = undefined; }, 0);
+        }
         const button = event.target.closest?.(changedFileButton);
         if (!button) return;
         const request = changedFileRequest(button);
         if (!request) return;
+        chatClick = undefined;
         clicked = request;
         setTimeout(() => { if (clicked === request) clicked = undefined; }, 0);
       }
@@ -1789,6 +1796,10 @@ function apply(ctx) {
           dragSource.file = request;
           return;
         }
+        if (chatClick?.sessionId === request.sessionId) {
+          request.desktopClick = true;
+          chatClick = undefined;
+        }
         openFile(request);
       }
       function changedFileRequest(button) {
@@ -1823,6 +1834,7 @@ function apply(ctx) {
       document.addEventListener('click', rememberClick, true);
       const cancel = () => {
         clicked = undefined;
+        chatClick = undefined;
         links.reset();
         for (const controller of pending) controller.abort();
         pending.clear();

@@ -137,7 +137,7 @@ export function installConversationFileMenu(scope, handlers) {
   function chatFile(target, element) {
     const value = target?.value;
     return (target?.kind === 'file' || target?.kind === 'image') &&
-      typeof value?.path === 'string' && value.path && inConversation(element, value.sessionId);
+      typeof value?.path === 'string' && value.path && !value.hostId && inConversation(element, value.sessionId);
   }
   function route(target, point, ...rest) {
     const source = origin?.element ?? document.activeElement;
