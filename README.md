@@ -1,12 +1,28 @@
-# DSH 工作区资源管理器
+<p align="center">
+  <img src="assets/card-icon.svg" width="88" alt="">
+</p>
 
-**简体中文** · [English](README.en.md)
+<h1 align="center">DSH 工作区资源管理器</h1>
 
-界面跟随 DSH 的语言设置，支持简体中文、英语、俄语、日语、德语、法语、西班牙语和葡萄牙语。欢迎通过 [PR](CONTRIBUTING.md) 修订翻译或调整长文本排版。
+<p align="center">在 DeepSeek Harness 里浏览文件、预览文档，把选中的内容引用到对话中。</p>
 
-在 DeepSeek Harness 桌面端浏览本机文件、整理资料和预览文档。**适配 Windows、macOS 和兼容的 Linux 桌面宿主，支持在独立窗口中预览文件。** 你可以继续在文件列表里查找、复制或整理文件，同时在另一栏或浮窗里阅读文档、看图或播放媒体。
+<p align="center">
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/latest"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/latest?label=stable&amp;color=16845B" alt="正式版"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/beta?label=beta&amp;color=8854C4" alt="预发布版"></a>&emsp;<a href="https://www.npmjs.com/package/dsh-workspace-explorer"><img src="https://img.shields.io/npm/dm/dsh-workspace-explorer?logo=npm&amp;label=npm&amp;color=CB3837" alt="npm 月下载量"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/github/downloads/tm5452/dsh-workspace-explorer/total?logo=github&amp;label=downloads&amp;color=2674C8" alt="GitHub 累计下载量"></a>
+  <br>
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="主分支构建状态"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="MIT 许可证"></a>&emsp;<a href="#安装与平台"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="支持 Windows、macOS 和 Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="支持 8 种语言"></a>
+</p>
 
-[下载安装包](https://github.com/tm5452/dsh-workspace-explorer/releases) · [版本记录](CHANGELOG.md)
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v1.4.6/dsh-workspace-explorer-1.4.6.tgz">下载 1.4.6</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.4.6">版本说明</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/1.3.0-floating-preview.png" width="880" alt="在浮窗中预览视频，右侧栏继续浏览文件">
+  <br>
+  <sub>浮窗预览视频，侧栏继续浏览文件 · 桌面版 v1.3.0 界面示例</sub>
+</p>
+
+支持 Windows、macOS 和兼容的 Linux 桌面宿主。界面跟随 DSH 的语言设置，支持简体中文、英语、俄语、日语、德语、法语、西班牙语和葡萄牙语。欢迎通过 [PR](CONTRIBUTING.md) 修订翻译或调整长文本排版。
 
 在「设置 → 电脑文件资源管理器 → 文件打开预设」中可选择「默认」「浏览后细看」或「全屏阅读」。首次使用时，单击文件会展开底部预览，双击文件或点击会话文件会打开小窗。选择「浏览后细看」可将双击交给系统默认应用。原来设为「会话旁阅读」的打开方式会改用小窗。
 
@@ -14,7 +30,7 @@
 
 ## 1.4.6 正式版
 
-在 DSH 的「插件 → 添加插件」中输入 `dsh-workspace-explorer`，或选择本地安装包 `dsh-workspace-explorer-1.4.6.tgz`，安装后完全退出并重新启动 DSH。
+在 DSH 的「插件 → 添加插件」中输入 `dsh-workspace-explorer`，或选择本地安装包 `dsh-workspace-explorer-1.4.6.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)
 
 桌面端单击 AI 回复中的本地文件链接或交付卡片，由插件定位文件并按设置打开。点击变更列表中的单个文件先看当前内容，点「＋/−」切换到该轮差异，可并排查看或自动换行。文件已删除时打开原生差异窗口。打开统一格式的 diff 补丁可切换增删行着色。
 
@@ -108,8 +124,6 @@ Linux 支持拖动文件或文件夹引用到会话、拖动文件夹到标签�
 ### 独立窗口
 
 在 DSH 浮窗中预览视频、图片或文档，右侧栏保留资源浏览。小窗可移动、最小化、最大化，也可以重新吸附。
-
-![视频在 DSH 独立浮窗中打开，右侧仍显示文件浏览页](docs/screenshots/1.3.0-floating-preview.png)
 
 ## 本地预览与依赖
 

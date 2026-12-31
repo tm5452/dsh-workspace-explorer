@@ -1,8 +1,26 @@
-# DSH Workspace Explorer
+<p align="center">
+  <img src="assets/card-icon.svg" width="88" alt="">
+</p>
 
-[简体中文](README.md) · **English** · [Download 1.4.6](https://github.com/tm5452/dsh-workspace-explorer/releases/download/v1.4.6/dsh-workspace-explorer-1.4.6.tgz) · [Release notes](https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.4.6)
+<h1 align="center">DSH Workspace Explorer</h1>
 
-Browse files, preview documents and bring selected text or files into a DeepSeek Harness conversation. You can keep a document open while you search another folder, compare files or continue chatting.
+<p align="center">Browse files, preview documents and quote passages in DeepSeek Harness.</p>
+
+<p align="center">
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/latest"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/latest?label=stable&amp;color=16845B" alt="Stable"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/beta?label=beta&amp;color=8854C4" alt="Beta"></a>&emsp;<a href="https://www.npmjs.com/package/dsh-workspace-explorer"><img src="https://img.shields.io/npm/dm/dsh-workspace-explorer?logo=npm&amp;label=npm&amp;color=CB3837" alt="npm downloads"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/github/downloads/tm5452/dsh-workspace-explorer/total?logo=github&amp;label=downloads&amp;color=2674C8" alt="GitHub downloads"></a>
+  <br>
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="Build"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="License"></a>&emsp;<a href="#install-146"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="Windows · macOS · Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="8 languages"></a>
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v1.4.6/dsh-workspace-explorer-1.4.6.tgz">Download 1.4.6</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v1.4.6">Release&nbsp;notes</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/1.3.0-floating-preview.png" width="880" alt="Video preview in a floating window beside the file browser">
+  <br>
+  <sub>Floating video preview and file browser · Desktop v1.3.0</sub>
+</p>
 
 On desktop, Explorer locates local files from reply links and delivery cards and opens them according to your preferences. Click a changed file to see its current contents, then use **+/−** to compare that turn's changes inline or side by side, with optional line wrapping. Deleted files open in the native review window. For unified patches, use **+/−** to toggle highlighting.
 
@@ -102,8 +120,6 @@ These examples show an earlier desktop layout. Controls and positioning vary by 
 ![Reopen a pinned document from the shortcut rail](docs/screenshots/1.3.0-preview-shortcuts.png)
 
 ![Browse a folder beside a Word document](docs/screenshots/1.3.0-split-view.png)
-
-![Watch a video in a floating window](docs/screenshots/1.3.0-floating-preview.png)
 
 ## License and credits
 
