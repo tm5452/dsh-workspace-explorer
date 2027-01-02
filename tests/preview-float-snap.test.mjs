@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { previewSnapSide } from '../src/client/sidebar-split.js';
 import { createSnapCover } from '../src/client/preview-float-cover.js';
 import { initialSnapBounds, dragSnapTarget, snapRegion, snapBounds, interpolateBounds } from '../src/client/preview-float-snap.js';
 
@@ -149,11 +150,30 @@ test('initial placement covers all visible columns but respects a closed sidebar
   assert.deepEqual(initialSnapBounds('active', true), bounds);
   panel.querySelector = () => ({ getBoundingClientRect: () => ({ ...seam, height: 840 }) });
   assert.deepEqual(initialSnapBounds('active', true), bounds);
+  assert.deepEqual(initialSnapBounds('active', true, undefined, 'left'), { ...bounds, width: 380 });
+  assert.deepEqual(initialSnapBounds('active', true, undefined, 'right'), { ...bounds, x: 894, width: 506 });
   assert.equal(initialSnapBounds('active', false), undefined);
   assert.equal(initialSnapBounds('other', true), undefined);
   assert.equal(initialSnapBounds('active', true, { x: 50, y: 50 }), undefined);
   panel.dataset.sidebarRightPanel = 'fullscreen';
-  assert.deepEqual(initialSnapBounds('active', true), { ...bounds, x: 554, width: 846 });
+  assert.equal(initialSnapBounds('active', true), undefined);
   panel.hasAttribute = name => name === 'data-dwe-overlay';
   assert.deepEqual(initialSnapBounds('active', true), bounds);
+});
+
+test('default snap follows the source tab across folder changes, moves and tab closure', () => {
+  const pane = tabs => ({ kind: 'pane', host: 'dock', tabs });
+  const layout = { rootId: 'root', nodes: { root: { kind: 'split', children: ['a', 'b'] },
+    a: pane(['unrelated', 'source']), b: pane(['other']) }, tabs: {} };
+  const view = { address: 'browser-1', path: '/first' };
+  const bindings = new Map([['source', view], ['other', { address: 'browser-2', path: '/first' }]]);
+  const side = () => previewSnapSide(layout, 'browser-1', bindings);
+  assert.equal(side(), 'left');
+  view.path = '/different';
+  assert.equal(side(), 'left');
+  layout.nodes.b.tabs.push(layout.nodes.a.tabs.pop());
+  assert.equal(side(), 'right');
+  layout.nodes.b.tabs.pop();
+  assert.equal(side(), 'all');
+  assert.equal(previewSnapSide(layout, undefined, bindings), 'all');
 });

@@ -902,3 +902,91 @@ test('close artwork cannot mask DockKit add, split or strip controls',()=>{
 test('preview windows keep the native close glyph and its size',()=>{
   assert.doesNotMatch(explorerCss,/\[data-dockkit-float-close\] svg\s*\{/);
 });
+
+function snapDock(t) {
+  const stops = [];
+  t.after(() => stops.forEach(stop => stop()));
+  fixture(t, false);
+  const saved = globalThis.window;
+  globalThis.window = new Box();
+  t.after(() => saved ? globalThis.window = saved : delete globalThis.window);
+  const closed = [], minimized = [];
+  const dock = createPreviewFloatDock({
+    motionEnabled: () => false, focus() {}, persist() {}, pin(entry) { entry.unpinned = false; },
+    close: entry => closed.push(entry), onMinimize: entry => minimized.push(entry),
+  });
+  function mount(side, sessionId = 'one', extras = {}) {
+    const entry = { sessionId, window: { snapSide: side, ...extras } };
+    const element = new Box(rect(600, 20, 400, 640));
+    const stop = dock.connect(entry, element);
+    stops.push(stop);
+    return { entry, element };
+  }
+  dock.syncSidebar('one', true, false, true);
+  return { dock, mount, closed, minimized };
+}
+
+test('a new snap retracts only the previous visible snap, even before a shortcut mounts', t => {
+  const { mount, dock, minimized } = snapDock(t);
+  const first = mount('left');
+  const independent = mount();
+  const otherSession = mount('all', 'two');
+  const maximized = mount('all', 'one', { maximized: true });
+  const right = mount('right');
+  assert.deepEqual(minimized, []);
+  const next = mount('left');
+  assert.deepEqual(minimized, [first.entry]);
+  assert.ok(first.element.inert);
+  dock.restore(first.entry);
+  assert.deepEqual(minimized, [first.entry, next.entry]);
+  assert.equal(first.element.inert, false);
+  for (const item of [independent, maximized, otherSession, right]) assert.equal(item.element.inert, false);
+});
+
+test('closing the drawer minimizes both attached readers exactly once without closing a tab', t => {
+  const { dock, mount, closed, minimized } = snapDock(t);
+  const left = mount('left');
+  const right = mount('right');
+  mount();
+  mount('right', 'other');
+  mount('all', 'one', { maximized: true });
+  dock.syncSidebar('one', false, false);
+  dock.syncSidebar('one', false, false);
+  dock.syncSidebar('other', false, false);
+  assert.deepEqual(closed, []);
+  assert.deepEqual(minimized, [left.entry, right.entry]);
+  dock.syncSidebar('one', true, false, true);
+  dock.restore(left.entry);
+  assert.equal(left.element.inert, false);
+  assert.equal(right.element.inert, true);
+});
+
+test('a spanning snap occupies both columns and a single side can replace it', t => {
+  const { mount, minimized } = snapDock(t);
+  const left = mount('left');
+  const right = mount('right');
+  const both = mount('all');
+  assert.deepEqual(minimized, [left.entry, right.entry]);
+  mount('right');
+  assert.deepEqual(minimized, [left.entry, right.entry, both.entry]);
+});
+
+test('merging the columns keeps only the most recently attached reader', t => {
+  const { mount, dock, minimized } = snapDock(t);
+  const right = mount('right');
+  const left = mount('left');
+  dock.syncSidebar('one', true, false, false);
+  assert.deepEqual(minimized, [right.entry]);
+  assert.equal(left.element.inert, false);
+});
+
+test('placement after mount claims the sidebar, explicit placement releases it', t => {
+  const { dock, mount, closed, minimized } = snapDock(t);
+  const first = mount('all');
+  const next = mount();
+  dock.placeInitial(next.entry, { x: 600, y: 20, width: 400, height: 640 });
+  assert.deepEqual(minimized, [first.entry]);
+  dock.placeInitial(next.entry, undefined);
+  dock.syncSidebar('one', false, false);
+  assert.deepEqual(closed, []);
+});

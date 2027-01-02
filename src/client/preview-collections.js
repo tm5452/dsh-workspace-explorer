@@ -331,6 +331,13 @@ export function createPreviewCollections(sidebar, openBeside, notify) {
       persist(entry);
       publish();
     },
+    updateOrigin(entry, file) {
+      const tab = entry.stack.tabs.find(item => samePath(item.file.absolute, file.absolute));
+      if (!tab || !file.origin || tab.file.origin === file.origin) return;
+      const { origin, originFolder, originWorkspace, originOutsideFolder } = file;
+      const updated = { ...tab, file: { ...tab.file, origin, originFolder, originWorkspace, originOutsideFolder } };
+      change(entry, { ...entry.stack, tabs: entry.stack.tabs.map(item => item === tab ? updated : item) });
+    },
     replace(entry, target) {
       const matching = entry.stack.tabs.filter(tab => samePath(tab.file.absolute, target.file.absolute));
       const stack = { ...entry.stack, tabs: matching };

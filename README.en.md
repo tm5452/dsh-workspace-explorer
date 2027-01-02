@@ -9,11 +9,11 @@
 <p align="center">
   <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/latest"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/latest?label=stable&amp;color=16845B" alt="Stable"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/npm/v/dsh-workspace-explorer/beta?label=beta&amp;color=8854C4" alt="Beta"></a>&emsp;<a href="https://www.npmjs.com/package/dsh-workspace-explorer"><img src="https://img.shields.io/npm/dm/dsh-workspace-explorer?logo=npm&amp;label=npm&amp;color=CB3837" alt="npm downloads"></a>&nbsp;<a href="https://github.com/tm5452/dsh-workspace-explorer/releases"><img src="https://img.shields.io/github/downloads/tm5452/dsh-workspace-explorer/total?logo=github&amp;label=downloads&amp;color=2674C8" alt="GitHub downloads"></a>
   <br>
-  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="Build"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="License"></a>&emsp;<a href="#install-200-beta43"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="Windows · macOS · Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="8 languages"></a>
+  <a href="https://github.com/tm5452/dsh-workspace-explorer/actions/workflows/build-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/tm5452/dsh-workspace-explorer/build-check.yml?branch=main&amp;label=build" alt="Build"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/github/license/tm5452/dsh-workspace-explorer?label=license&amp;color=667085" alt="License"></a>&emsp;<a href="#install-200-beta45"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-526982" alt="Windows · macOS · Linux"></a>&nbsp;<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/languages-8-087F8C" alt="8 languages"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz">Download&nbsp;2.0.0-beta.43</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43">Release&nbsp;notes</a>
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.45/dsh-workspace-explorer-2.0.0-beta.45.tgz">Download&nbsp;2.0.0-beta.45</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.45">Release&nbsp;notes</a>
 </p>
 
 <p align="center">
@@ -24,11 +24,11 @@
 
 On desktop, local file links and delivery cards in AI replies follow your opening preference and retain line numbers.
 
-## Install 2.0.0-beta.43
+## Install 2.0.0-beta.45
 
 **Pre-release.** Use `dsh-workspace-explorer@beta` to follow the experimental channel. For the stable sidebar, install `dsh-workspace-explorer@latest`.
 
-1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.43` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
+1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.45` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
 2. Fully quit and restart DSH. For a standalone WebUI, restart the web service and follow [Remote access](#remote-access).
 3. Open a workspace and click **+** in the right sidebar. Choose **File Explorer** to browse the current workspace, or click the computer icon to browse drives and volumes.
 4. Select a file to preview it. Right-click for file actions. Double-click or press Enter to use your configured opening method.
@@ -38,7 +38,7 @@ The same package works with compatible DSH hosts on Windows, macOS and Linux. Fi
 To install into the web profile from a terminal, run
 
 ```sh
-dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.43
+dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.45
 ```
 
 ### Language
@@ -70,6 +70,10 @@ Choose **File opening presets** in the plugin settings. **Default** opens a floa
 - By default, selecting a file opens the bottom preview and clearing the selection closes it. Right-click selects a file without replacing the current preview. Disable automatic preview to use the lower-right toggle manually.
 - Hover over the filename to reveal the pin button. Click the name to locate the file, or choose **Locate in new tab** to keep the current preview open. The preview menu also offers **Open with default app**.
 - Switch between the bottom pane, a floating window and a maximized preview from **…**. A reader can move with the file, keeping your place. Closing a file or leaving a reader inactive for 30 minutes can release it.
+- Each sidebar column can hold one snapped preview. When you open or restore a preview, it follows the originating tab even after you change folders. If the tab is gone or there is no source tab, the preview spans both columns.
+- A new snap minimizes only the previews it overlaps. Closing the sidebar minimizes its snapped previews to the shortcut rail. Independent and maximized windows stay open.
+- Closing the bottom preview or clearing the selection releases its reader after five seconds. Reopening cancels the timer. Readers shared with shortcuts or windows stay loaded.
+- When the sidebar enters full screen, the snapped preview animates to its default size in the center. Snapping resumes when you leave full screen.
 - Drag a docked window by its title bar to restore its floating size. The pointer stays the same distance from the right edge as the width changes. Ordinary window dragging is unchanged.
 - Pin files to the shortcut rail for quick access. Right-click a shortcut to select it and open the file externally or locate it in a new tab. Use **…** at the end of the rail to create a window, minimize all windows or close all rail previews.
 - Music can keep playing when minimized. Hover over its shortcut to play or pause. The progress strip shows playback position. Use the player to seek.

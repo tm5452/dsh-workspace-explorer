@@ -78,7 +78,7 @@ async function setup(mode){
     preferences:createPreferences(),previewPane:{},
     floatPreview:f=>requests.push(['float',f.absolute]),fullscreenPreview:f=>requests.push(['max',f.absolute]),
     saveLayout:noop,surfaceFor:item=>item.surface??={host:{}},parkSurface:noop,bindInlinePreview:noop,
-    openInlinePreviewAs:noop,subscribePreviewShortcuts:noop,previewShortcutStatus:noop,claimInlineMedia:noop};
+    openInlinePreviewAs:noop,subscribePreviewShortcuts:noop,previewShortcutStatus:noop,hasWindowReader:noop,claimInlineMedia:noop};
   if(mode) props.preferences.update({bottomPreviewMode:mode});
   await list();
 }
@@ -386,7 +386,7 @@ test('folder menu pastes inside the folder, other entry points paste in the curr
   control('paste').onClick();await wait();render();
   assert.deepEqual(requests,[['paste',folder],['paste',root],['paste',root],['paste',root]]);
 });
-test('hide preserves a reader but close clears the preview',async()=>{
+test('quick reopen preserves the reader and closing releases it after five seconds',async t=>{
   await setup();row().p.onClick(ev);render();
   const original=saved.state.previewStack.tabs[0];
   control('preview').onClick();render();
@@ -395,6 +395,13 @@ test('hide preserves a reader but close clears the preview',async()=>{
   assert.equal(saved.state.previewStack.tabs[0],original);
   assert.equal(by('dwe-preview-mount').p.hidden,false);
   elem(n=>n.t.name==='PreviewWindowButtons').p.close();render();
+  assert.equal(saved.state.previewStack.tabs[0],original);
+  assert.equal(saved.visiblePreview,false);
+  let expire;
+  const timer=t.mock.method(globalThis,'setTimeout',(fn,ms)=>{assert.equal(ms,5000);expire=fn;});
+  layout.find(fn=>String(fn).includes('releaseClosedPreview'))();
+  timer.mock.restore();
+  expire();render();
   assert.equal(saved.state.previewStack.tabs.length,0);assert.equal(by('dwe-preview-mount'),undefined);
 });
 test('local filtering includes folders, suppresses paste, and clears back to prior selection',async()=>{
@@ -532,6 +539,7 @@ test('More keeps unique panel keys and a working workspace toggle across repeate
   toggleMore();
   const {FileMenu}=await import('../src/ui/file-menu.js');
   const popup=menu();
+  assert.deepEqual(popup.groups.map(g=>g.items[0].id),['favorites','search','create-folder']);
   const start=slots.length;
   globalThis.document={body:{}};
   t.after(()=>{delete globalThis.document;});
@@ -578,8 +586,8 @@ test('address bar actions fold independently and reuse workspace and favorites b
   render();
   assert.ok(!by('dwe-favorites-tool')&&!by('dwe-scope-tool'));
   toggleMore();
-  assert.equal(menu().groups[0].items.at(-1).id,'view');
-  assert.deepEqual(menu().groups[1].items.map(i=>i.id),['favorites','workspace-scope']);
+  assert.equal(menu().groups[1].items.at(-1).id,'view');
+  assert.deepEqual(menu().groups[0].items.map(i=>i.id),['favorites','workspace-scope']);
   assert.ok(option('favorites').submenu.content.p.nested);
   assert.ok(option('view').submenu.items.length);
   assert.equal(option('workspace-scope').checked,true);
@@ -587,7 +595,7 @@ test('address bar actions fold independently and reuse workspace and favorites b
   toggleMore();assert.equal(option('workspace-scope').checked,false);
   props.favoritesDisplay='auto';render();
   assert.ok(by('dwe-favorites-tool')&&!option('favorites')&&option('workspace-scope'));
-  assert.deepEqual(menu().groups[1].items.map(i=>i.id),['workspace-scope']);
+  assert.deepEqual(menu().groups[0].items.map(i=>i.id),['workspace-scope']);
   props.workspaceButtonDisplay='auto';render();
   assert.equal(menu().groups[1].label,'文件管理');
 });

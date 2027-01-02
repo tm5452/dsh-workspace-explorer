@@ -23,7 +23,7 @@ import { icon } from './interface-icon.js';
 import { fileIcon } from './file-icon.js';
 import { audioType } from '../audio-types.js';
 import { thumbnailType } from '../thumbnail-types.js';
-import { confirmStackPreview, emptyPreviewStack, openInlinePreview, previewInScope, removeStackPreviews } from './preview-stack.js';
+import { releaseClosedPreview, confirmStackPreview, emptyPreviewStack, openInlinePreview, previewInScope, removeStackPreviews } from './preview-stack.js';
 import { PreviewWindowButtons } from './preview-float-dock.js';
 import { ExtensionButtons, folderExtensionContext, IconButton, PreviewExtensionButtons } from './extension-controls.js';
 import { extensionAreas } from '../extensions/registry.js';
@@ -253,7 +253,7 @@ export function Explorer({
   openFolderTab, openFileTab,
   openPreviewFiles, refreshDirectories, updateRenamedPath, getInput,
   preferences, previewPane, panelStack, floatPreview, fullscreenPreview, onDoubleClickPreview, saveLayout,
-  surfaceFor, parkSurface, bindInlinePreview, openInlinePreviewAs, subscribePreviewShortcuts, previewShortcutStatus, claimInlineMedia,
+  surfaceFor, parkSurface, bindInlinePreview, openInlinePreviewAs, subscribePreviewShortcuts, previewShortcutStatus, hasWindowReader, claimInlineMedia,
 }) {
     useExplorerLocale();
   const showComputer = useSyncExternalStore(preferences.subscribe, () => preferences.get().showComputerButton);
@@ -575,6 +575,16 @@ export function Explorer({
   const canPreview = !emptyPane && shownPreview && sessionId;
   const inlineSurface = keepMounted && displayed && !mediaElsewhere && !emptyPane
     ? surfaceFor(displayed) : displayed?.surface;
+  // Hiding a folder tab alone must not start a close deadline. The reader
+  // may also be shared by a minimized shortcut without a standalone anchor.
+  const cachedSurface = previewStack.tabs[0]?.surface;
+  const shared = useSyncExternalStore(subscribePreviewShortcuts,
+    () => Boolean(cachedSurface && hasWindowReader(cachedSurface)));
+  const closed = !normalOpen || empty;
+  useLayoutEffect(() => {
+    if (!closed || !cachedSurface || shared || inWindow) return;
+    return releaseClosedPreview(cachedSurface, hasWindowReader, setPreviewStack);
+  }, [closed, cachedSurface, shared, inWindow, hasWindowReader]);
   // Retain the connected reader while its drawer fades out. A parked
   // tab loses its session and playback still follows the visibility policy.
   const inlineVisible = !emptyPane && dockedPreview && (reading || Boolean(panelStack && sessionId && shownPreview && !isPlaybackFile(shownPreview.name)));
@@ -610,7 +620,6 @@ export function Explorer({
     });
   }, [root]);
   function closePreview() {
-    clearPreviewFile(activePreview.file.absolute);
     setPane({ open: false });
   }
   function openPreviewAs(mode) {
@@ -1474,6 +1483,16 @@ export function Explorer({
       id, label, checked, disabled, divider, icon: glyph && icon(glyph),
     });
     return [
+      ...(favoritesDisplay === 'more' || workspaceButtonDisplay === 'more' ? [{ label: trExplorer('ui.addressBar'), items: [
+        ...(favoritesDisplay === 'more' ? [{
+          id: 'favorites', label: trExplorer('ui.favorites'), icon: icon('favorites'),
+          submenu: { label: trExplorer('ui.favorites'), content: favoritesPanel(true) },
+        }] : []),
+        ...(workspaceButtonDisplay === 'more' ? [{
+          id: 'workspace-scope', label: trExplorer('ui.workspaceOnly'), checked: workspaceMode, toggle: true,
+          disabled: !workspace && !workspaceMode, icon: icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope'),
+        }] : []),
+      ] }] : []),
       { label: trExplorer('ui.searchAndLocation'), items: [
         { id: 'search', label: searchOpen ? trExplorer('ui.closeSearch') : trExplorer('ui.searchOrFilter'), icon: icon('search') },
         { id: 'home', icon: icon('home'), label: root ? trExplorer('ui.workspaceRoot') : localText(localHomeLabel), disabled: path === root },
@@ -1489,16 +1508,6 @@ export function Explorer({
             choice('grid', trExplorer('ui.largeIcons'), grid, !!term, 'grid'),
           ] } },
       ] },
-      ...(favoritesDisplay === 'more' || workspaceButtonDisplay === 'more' ? [{ label: trExplorer('ui.addressBar'), items: [
-        ...(favoritesDisplay === 'more' ? [{
-          id: 'favorites', label: trExplorer('ui.favorites'), icon: icon('favorites'),
-          submenu: { label: trExplorer('ui.favorites'), content: favoritesPanel(true) },
-        }] : []),
-        ...(workspaceButtonDisplay === 'more' ? [{
-          id: 'workspace-scope', label: trExplorer('ui.workspaceOnly'), checked: workspaceMode, toggle: true,
-          disabled: !workspace && !workspaceMode, icon: icon(workspaceMode ? 'workspace-scope-active' : 'workspace-scope'),
-        }] : []),
-      ] }] : []),
       { label: trExplorer('ui.manageFiles'), items: [
         { id: 'create-folder', label: trExplorer('host.newFolder'), icon: icon('folder-add'), disabled: !canWriteHere || !!newFolder },
         { id: 'copy', icon: icon('copy'), label: trExplorer('ui.copy'), disabled: !modifySelected },

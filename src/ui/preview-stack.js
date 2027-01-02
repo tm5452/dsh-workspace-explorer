@@ -50,3 +50,13 @@ export function removeStackPreviews(stack, shouldRemove, root) {
     ?? visible.slice(0, Math.max(0, activeIndex)).findLast(tab => tabs.includes(tab));
   return { ...stack, tabs, active: adjacent?.id ?? null };
 }
+
+// Only release this inline reference. The surface registry unmounts a reader
+// once its last owner has let go, including any newly opened window.
+export function releaseClosedPreview(surface, hasWindowReader, setStack, clock = globalThis) {
+  const timer = clock.setTimeout(() => {
+    if (surface.standaloneAnchor || surface.inlineAnchor || hasWindowReader(surface)) return;
+    setStack(stack => removeStackPreviews(stack, item => item.surface === surface));
+  }, 5000);
+  return () => clock.clearTimeout(timer);
+}

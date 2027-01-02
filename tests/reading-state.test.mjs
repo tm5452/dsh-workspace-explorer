@@ -1,3 +1,4 @@
+import { emptyPreviewStack, openInlinePreview, releaseClosedPreview } from '../src/ui/preview-stack.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -219,4 +220,34 @@ test('folder and float share one reader without any parking on ordinary tab swit
   assert.equal(parks,0);
   releaseFloat();release();
   assert.equal(parks,1);
+});
+
+test('only a closed unshared inline reader expires after five seconds', () => {
+  const clock = fakeClock(), surface = {};
+  const open = (name, reader) => openInlinePreview(emptyPreviewStack, { absolute: '/' + name }, null, reader);
+  let shared = false, stack = open('old', surface);
+  const schedule = () => releaseClosedPreview(surface, () => shared, fn => { stack = fn(stack); }, clock);
+  const cancel = schedule();
+  clock.advance(4999);
+  assert.equal(stack.tabs[0].surface, surface);
+  cancel();
+  clock.advance(1);
+  assert.equal(stack.tabs[0].surface, surface);
+  schedule();
+  shared = true;
+  clock.advance(5000);
+  assert.equal(stack.tabs[0].surface, surface);
+  shared = false;
+  schedule();
+  surface.standaloneAnchor = {};
+  clock.advance(5000);
+  assert.equal(stack.tabs[0].surface, surface);
+  delete surface.standaloneAnchor;
+  schedule();
+  clock.advance(5000);
+  assert.equal(stack.tabs.length, 0);
+  schedule();
+  stack = open('new', {});
+  clock.advance(5000);
+  assert.equal(stack.tabs[0].file.absolute, '/new');
 });

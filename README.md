@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.43/dsh-workspace-explorer-2.0.0-beta.43.tgz">下载&nbsp;2.0.0-beta.43</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.43">版本说明</a>
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.45/dsh-workspace-explorer-2.0.0-beta.45.tgz">下载&nbsp;2.0.0-beta.45</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.45">版本说明</a>
 </p>
 
 <p align="center">
@@ -38,13 +38,19 @@
 
 拖动已吸附小窗的顶栏时，鼠标到右边缘的距离保持不变，左边缘随宽度调整。普通拖动和屏幕边界限制保持原有行为。
 
-## 2.0.0-beta.43 右侧栏探索版
+## 2.0.0-beta.45 右侧栏探索版（预发布）
 
-在 DSH 的「插件 → 添加插件」中使用 npm 包名 `dsh-workspace-explorer@beta` 安装已发布的测试版，或选择本地安装包 `dsh-workspace-explorer-2.0.0-beta.43.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)桌面端单击 AI 回复中的本地文件链接或交付卡片时，插件按「操作方式」设置打开文件，并保留链接行号。
+在 DSH 的「插件 → 添加插件」中输入 `dsh-workspace-explorer@2.0.0-beta.45` 或选择安装包 `dsh-workspace-explorer-2.0.0-beta.45.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)
+
+桌面端单击 AI 回复中的本地文件链接或交付卡片时，插件按「操作方式」设置打开文件，并保留链接行号。
 
 此版本基于 1.4.2，仍在试验侧栏布局。
 
-- 右侧栏打开时，小窗默认贴合整栏，分栏时覆盖两栏。右侧栏关闭时，按文件默认尺寸在窗口中央打开。
+- 右侧栏打开时，新小窗默认吸附。分栏时，小窗跟随来源标签页当前所在的栏，切换文件夹不影响绑定。没有来源或来源标签页已关闭时，小窗默认覆盖两栏。
+- 左右栏各可吸附一个小窗。打开、恢复或拖入新窗时，只收回占用同一位置的窗口。跨栏小窗会占用两栏。
+- 收起右侧栏时，吸附窗最小化到侧列，点快捷项即可恢复。独立窗和最大化预览不受影响。右侧栏关闭时，新小窗按默认尺寸居中打开。
+- 取消选择或收起底部预览后，5 秒内重新打开可继续阅读。到期释放未共用的预览，保留侧列或小窗正在使用的内容。
+- 右侧栏切换到全屏时，吸附窗以动画过渡到居中的独立窗。全屏期间暂停吸附，退出全屏后可重新拖入侧栏。
 - 拖动小窗顶栏，鼠标进入右侧栏或下方预览区时，小窗会自动贴合整栏。分栏时可分别贴合左右栏，拖到中间接缝附近可覆盖两栏。重新拖动已吸附的小窗即可恢复原尺寸。离开起拖区域后可再次吸附到该区域，按 Esc 取消本次拖动。
 - 吸附、拖出或切换吸附目标时，正文上方渐显文件图标。连续切换时保留覆盖层，等最后一次动画结束再按新尺寸排版，排版后停留 300 毫秒再渐隐。
 - 吸附后仍是原来的小窗，不触发背景模糊。列表和预览的悬浮滚动条仅在滚动时出现，停下 1 秒后渐隐。

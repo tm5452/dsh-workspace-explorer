@@ -14,6 +14,13 @@ export function railOffset(track, room) {
   return track + Math.max(0, Math.min(16 * 8 / 13, room - track - 49 * 8 / 13));
 }
 
+// During the drawer transition its current edge and settled edge can differ.
+// Keep the shortcut blur on the conversation side of both.
+export function shortcutBackdropEdge(bounds, sidebarLeft, overlayLeft, railLeft) {
+  if (overlayLeft != null) return Math.min(bounds.right, overlayLeft, railLeft ?? Infinity);
+  return Math.min(bounds.right, sidebarLeft ?? bounds.right);
+}
+
 // The right gutter occurs once per drawer, the gap once per pair.
 export function trackForPair(singleTrack) {
   return Math.round(2 * singleTrack + (22 - 51) * 8 / 13);

@@ -270,3 +270,18 @@ test('replacing a floating preview keeps its native tab, shortcut slot, and inco
   assert.equal(entry.stack.active, id);
   assert.equal(entry.stack.tabs[0].surface, incoming.surface);
 });
+
+test('opening an existing file from another tab updates its origin without replacing its reader', () => {
+  const collections = createPreviewCollections({}, () => {}, () => {});
+  const entry = collections.record('group', undefined, 'window');
+  const surface = { key: 'reader' };
+  const first = { ...file('same.pdf'), origin: 'left-tab' };
+  collections.pin(entry, { ...normalizePreviewFile(first), surface });
+  const id = entry.stack.active;
+  collections.updateOrigin(entry, { ...first, origin: 'right-tab' });
+  assert.equal(entry.stack.active, id);
+  assert.equal(entry.stack.tabs[0].file.origin, 'right-tab');
+  assert.equal(entry.stack.tabs[0].surface, surface);
+  collections.updateOrigin(entry, file('same.pdf'));
+  assert.equal(entry.stack.tabs[0].file.origin, 'right-tab');
+});

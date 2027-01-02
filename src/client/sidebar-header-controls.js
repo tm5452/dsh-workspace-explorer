@@ -1,6 +1,6 @@
 import { t as trExplorer } from '../locales/index.js';
 import { observeSidebarColumn, setScrollExtension } from './conversation-layout.js';
-import { sidebarTrackWidth, railOffset } from './sidebar-width.js';
+import { sidebarTrackWidth, railOffset, shortcutBackdropEdge } from './sidebar-width.js';
 import { unit } from './panel-stack.js';
 import { extensionAreas } from '../extensions/registry.js';
 import { ExtensionButtons } from '../ui/extension-controls.js';
@@ -180,7 +180,7 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     observedSidebarColumn?.style.removeProperty('--dwe-left-column');
   }
 
-  function positionBackdrop(sidebarColumn, conversation, sidebarLeft, fullscreenBounds) {
+  function positionBackdrop(sidebarColumn, conversation, sidebarLeft, fullscreenBounds, overlayLeft, railLeft) {
     if (conversation !== observedConversation || sidebarColumn !== observedSidebarColumn) releaseGeometry();
     const dark = document.body.hasAttribute('data-ds-dark-theme');
     if (conversation !== observedConversation || dark !== backdropDark) {
@@ -207,7 +207,9 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
       sidebarColumn.style.setProperty('--dwe-left-column', center.left + 'px');
       if (!conversation.hasAttribute('data-dwe-reflow-hold')) setScrollExtension(conversation, extension);
     }
-    const seam = bounds && Math.min(bounds.right, sidebarLeft ?? bounds.right);
+    // The overlay leaves the conversation full width. Clip only the blur,
+    // without reserving layout space or changing the conversation scroll gutter.
+    const seam = bounds && shortcutBackdropEdge(bounds, sidebarLeft, overlayLeft, railLeft);
     const width = bounds ? seam - bounds.left : 0;
     const visible = width > 0 && bounds.height > 0;
     group.toggleAttribute('data-dwe-shortcut-backdrop', visible);
@@ -291,7 +293,8 @@ export function installSidebarHeaderControls(sidebar, preferences, floatDockHost
     overlay = panel?.hasAttribute('data-dwe-overlay');
     const settled = push && sidebarTrackWidth(panel);
     const railLeft = settled ? document.documentElement.clientWidth - settled : sidebarLeft;
-    positionBackdrop(sidebarColumn, conversation, expanded ? sidebarLeft : undefined, railBounds);
+    const overlayLeft = panelOpen && overlay ? panel.getBoundingClientRect().left : undefined;
+    positionBackdrop(sidebarColumn, conversation, expanded ? sidebarLeft : undefined, railBounds, overlayLeft, railLeft);
     let corner = observedHeader?.isConnected && conversation?.contains(observedHeader) &&
       !observedHeader.closest('[hidden], [inert], [aria-hidden="true"]') ? observedHeader.querySelector(cornerSelector) : null;
     corner ??= conversation?.querySelector('header ' + cornerSelector + ':not([hidden] *, [inert] *, [aria-hidden="true"] *)');

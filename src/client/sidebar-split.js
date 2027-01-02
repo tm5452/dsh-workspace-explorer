@@ -8,6 +8,16 @@ export function splitDockPair(layout) {
   if (panes.every(pane => pane?.kind === 'pane' && pane.host === 'dock')) return panes;
 }
 
+// Resolve the originating tab on each open, including inactive tabs that moved
+// to another column. Folder navigation does not change the browser address.
+export function previewSnapSide(layout, origin, bindings) {
+  if (!origin) return 'all';
+  const pair = splitDockPair(layout);
+  const index = pair?.findIndex(pane => pane.tabs.some(id =>
+    layout.tabs?.[id]?.contentId === origin || bindings?.get(id)?.address === origin));
+  return index === 0 ? 'left' : index === 1 ? 'right' : 'all';
+}
+
 export function mergeSidebarPane(sidebar, sessionId, paneId) {
   if (sidebar.mounted.getSnapshot() !== sessionId) return false;
   const current = () => sidebar.mountedSurface()?.layout;

@@ -1,5 +1,5 @@
 import { createSnapCover } from './preview-float-cover.js';
-import { previewFloatViewport, placePreviewFloat } from './preview-float-size.js';
+import { previewFloatViewport, previewFloatCenter, placePreviewFloat } from './preview-float-size.js';
 
 const axes = ['x', 'y', 'width', 'height'];
 const snapped = 'data-dwe-snapped';
@@ -37,28 +37,32 @@ export function interpolateBounds(from, to, progress) {
   return result;
 }
 
+function fullscreen(panel) {
+  // The compact drawer borrows the native fullscreen mode for its overlay.
+  return panel.dataset.sidebarRightPanel === 'fullscreen' && !panel.hasAttribute('data-dwe-overlay');
+}
+
 function readArea(session) {
   const panel = document.querySelector('[data-sidebar-right-panel][data-sidebar-right-open][data-sidebar-right-session="' + CSS.escape(session) + '"]');
-  if (!panel) return;
-  const full = panel.dataset.sidebarRightPanel === 'fullscreen' && !panel.hasAttribute('data-dwe-overlay');
+  if (!panel || fullscreen(panel)) return;
   const box = panel.getBoundingClientRect();
-  const inset = full ? parseFloat(getComputedStyle(panel).paddingLeft) || 0 : 0;
-  const bounds = { x: box.left + inset, y: box.top, width: box.width - inset, height: box.height };
+  const bounds = { x: box.left, y: box.top, width: box.width, height: box.height };
   if (bounds.width <= 0 || bounds.height <= 0) return;
-  const divider = panel.querySelector(full ? '[data-dockkit-divider]' : ':scope > .dwe-column-gap');
+  const divider = panel.querySelector(':scope > .dwe-column-gap');
   const rect = divider?.getBoundingClientRect();
   const seam = rect?.height && rect.left > bounds.x && rect.right < box.right ? rect : undefined;
   return { bounds, seam, panel, divider };
 }
 
-// The entire drawer is the default target, including both columns and previews.
-export function initialSnapBounds(session, expanded, point) {
-  return expanded && !point ? readArea(session)?.bounds : undefined;
+// A conversation file or a missing origin defaults to the entire drawer.
+export function initialSnapBounds(session, expanded, point, side = 'all') {
+  const area = expanded && !point && readArea(session);
+  if (area) return snapBounds(area.bounds, area.seam, side);
 }
 
 // The host owns the float and reader. Override only the shell rectangle while
 // following the pointer or the sidebar. Publish a single layout on release.
-export function installFloatSnap(entry, element, { commit, defaultSize, refresh, persist, motion, begin }) {
+export function installFloatSnap(entry, element, { commit, defaultSize, refresh, persist, motion, begin, onSnap }) {
   const header = element.querySelector('[data-dockkit-float-grip]');
   if (!header) return;
   const cover = createSnapCover(element, header);
@@ -90,12 +94,7 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
     observedDivider = area?.divider;
     if (!observed) return;
     resize.observe(observed);
-    if (observedDivider) {
-      resize.observe(observedDivider);
-      // Fullscreen DockKit updates grid tracks without resizing the divider.
-      const grid = observedDivider.closest('[data-dockkit-split]');
-      if (grid && grid !== observed) layout.observe(grid, { attributeFilter: ['style'] });
-    }
+    if (observedDivider) resize.observe(observedDivider);
     layout.observe(observed, { attributeFilter: ['style', 'data-dwe-paired', 'data-dwe-preview-split',
       'data-sidebar-right-panel', 'data-sidebar-right-open', 'data-dwe-overlay'] });
   }
@@ -152,7 +151,7 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
   }
   function aim(rect, next, animate) {
     if (animate) {
-      const keepRight = !next && Boolean(side) && painted.width !== rect.width;
+      const keepRight = Boolean(drag) && !next && Boolean(side) && painted.width !== rect.width;
       tween = motion() ? { start: painted, time: performance.now(), keepRight } : undefined;
       if (tween && next !== side) cover.freeze();
     }
@@ -172,7 +171,7 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
       paint(element.getBoundingClientRect());
       element.setAttribute(moving, '');
     }
-    const area = drag.area?.panel.hasAttribute('data-sidebar-right-open') ? drag.area : undefined;
+    const area = drag.area?.panel.hasAttribute('data-sidebar-right-open') && !fullscreen(drag.area.panel) ? drag.area : undefined;
     const region = area && snapRegion(area.bounds, area.seam, x, y);
     const next = dragSnapTarget(drag, region);
     if (next) {
@@ -208,7 +207,10 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
     entry.snapReturnSize = side ? saved.size : undefined;
     remember(side);
     commit(entry, goal);
-    if (side) syncArea();
+    if (side) {
+      syncArea();
+      onSnap?.(entry);
+    }
     refresh();
   }
   function start(e) {
@@ -259,15 +261,29 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
     goal = box;
     paint(box);
     element.setAttribute(snapped, '');
+    remember(side);
     syncArea();
     refresh();
   }
-  function place(bounds) {
+  function center() {
+    if (drag) finish();
+    if (!side) return;
+    watch();
+    const viewport = previewFloatViewport();
+    const rect = placePreviewFloat(defaultSize(entry, viewport), viewport, previewFloatCenter(viewport));
+    // Retain the visible rectangle until DockKit has committed the free layout.
+    element.setAttribute(moving, '');
+    entry.snapReturnSize = undefined;
+    aim(rect, undefined, true);
+    remember(undefined);
+    commit(entry, rect);
+  }
+  function place(bounds, target = 'all') {
     if (drag) finish();
     watch();
     cover.dispose();
     clear();
-    mark(bounds ? 'all' : undefined);
+    mark(bounds ? target : undefined);
     if (bounds) {
       goal = bounds;
       paint(bounds);
@@ -282,5 +298,5 @@ export function installFloatSnap(entry, element, { commit, defaultSize, refresh,
     clear();
     element.removeAttribute(snapped);
   }
-  return { place, dispose };
+  return { place, center, dispose };
 }

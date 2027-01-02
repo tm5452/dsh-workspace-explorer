@@ -38,7 +38,7 @@ import { installEmptySidebarRecovery, installSidebarClose, ordinaryTabs, protect
 import { installSidebarFade } from './sidebar-fade.js';
 import { installSidebarTabInteractions } from './sidebar-tab-drag.js';
 import { installSidebarHeaderControls } from './sidebar-header-controls.js';
-import { mergeSidebarPane } from './sidebar-split.js';
+import { mergeSidebarPane, previewSnapSide, splitDockPair } from './sidebar-split.js';
 import { captureSidebarPlacement, isFloatingPane, matchFolderTabs, restoreSidebarPlacement } from './preview-windows.js';
 import { canReturnToBrowser, collectionKey, createPreviewCollections, isCollectionAddress, isPreviewTab, newCollectionAddress, normalizePreviewFile, PREVIEW_KIND } from './preview-collections.js';
 import { installDesktopPreviewDrop } from './preview-drop.js';
@@ -979,6 +979,10 @@ function apply(ctx) {
 
     function syncPreviewSidebar({ sessionId, panel, conversation, push, fullscreenPanel, rightGap }) {
       panelStack.sync(panel);
+      if (sessionId && sessionId === presentedSession && !projecting && !detached) {
+        floatDock.syncSidebar(sessionId, sidebar.isExpanded(), Boolean(fullscreenPanel),
+          Boolean(splitDockPair(sidebar.mountedSurface?.()?.layout)));
+      }
       floatDock.updateBackdropSidebar(rightGap, fullscreenPanel, conversation);
       const rightWidth = push ? previewFloatSidebarWidth(panel) : 0;
       const previous = previewSidebarFrame;
@@ -1022,10 +1026,11 @@ function apply(ctx) {
       // An explicit drop keeps its pointer destination even if this file
       // previously occupied the entire sidebar.
       if (point && entry.window?.snapSide) initial = true;
-      const bounds = initial ? initialSnapBounds(entry.sessionId, sidebar.isExpanded(), point) : undefined;
+      const side = initial ? previewSnapSide(sidebar.mountedSurface?.()?.layout, activeFloatItem(entry)?.file.origin, bindings) : undefined;
+      const bounds = initial ? initialSnapBounds(entry.sessionId, sidebar.isExpanded(), point, side) : undefined;
       if (initial) {
         initialFloatFits.delete(entry);
-        floatDock.placeInitial(entry, bounds);
+        floatDock.placeInitial(entry, bounds, side);
       }
       const rect = bounds ?? previewFloatPlacement(pane.rect, point, initial, activeFloatItem(entry), viewport);
       placedFloatFrames.set(entry, { frame: previewSidebarFrame, paneId: pane.id, center: defaultPreviewFloatCenter().x });
@@ -1187,7 +1192,9 @@ function apply(ctx) {
       };
       const existing = target && findPreviewFile(sessionId, target.file);
       if (existing) {
-        if (minimized || !rebindShortcut(existing, point)) return false;
+        if (minimized) return false;
+        if (target.file.origin) previews.updateOrigin(existing, target.file);
+        if (!rebindShortcut(existing, point)) return false;
         if (target.file.line) previews.replace(existing, target);
         if (fromInline && maximized) {
           if (previewPaneFor(existing)?.host === 'dock' && !showPreviewWindow(existing, false)) return false;
@@ -1200,6 +1207,9 @@ function apply(ctx) {
           return finish(true, existing);
         }
         if (point) positionPreviewFloat(existing, point);
+        else if (target.file.origin && !maximized && existing.window?.snapSide && existing.window.dockOrder === undefined) {
+          positionPreviewFloat(existing, undefined, true);
+        }
         if (existing.window?.minimizedFromInline) {
           floatDock.restore(existing, { maximized, restoreToInline: false, minimizedFromInline: false });
         } else if (existing.window?.maximized !== maximized) floatDock.maximize(existing, maximized);
@@ -1496,6 +1506,10 @@ function apply(ctx) {
           pdfPosition: item.pdfPosition ?? (/\.pdf$/i.test(item.file.name) ? {} : undefined) };
       }
       return item.surface;
+    }
+
+    function hasWindowReader(surface) {
+      return previews.entries().some(entry => entry.stack.tabs.some(item => item.surface === surface));
     }
 
     function standaloneSurfaceFor(entry, item) {
@@ -2007,7 +2021,7 @@ function apply(ctx) {
         onPath: view.onPath, openLocal, openFolderTab, refreshDirectories, updateRenamedPath, getInput,
         openFileTab: file => locateInNewTab(file, target?.paneId),
         previewPane: view.previewPane, panelStack, saveLayout: view.save,
-        surfaceFor, parkSurface, bindInlinePreview: view.bindInlinePreview,
+        surfaceFor, parkSurface, hasWindowReader, bindInlinePreview: view.bindInlinePreview,
         subscribePreviewShortcuts: subscribe,
         previewShortcutStatus: file => {
           const entry = findPreviewFile(sessionId, file);

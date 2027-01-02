@@ -36,8 +36,11 @@
       right: var(--offset); bottom: var(--offset); padding: 0;
       overflow: visible; border: none; background: transparent; box-shadow: none;
     }
-    #office-view :is(button, .de-zoom > span) { border-radius: 9999px !important; corner-shape: round !important; }
+    #office-view :is(button:not(.de-tab), .de-zoom > span) { border-radius: 9999px !important; corner-shape: round !important; }
     html[data-theme="dark"] #office-view :is(.de-zoom, .de-outline-toggle, .de-outline) { --outline: #434346; --ink: #d7dae1; }
+    #office-view .de-tabs { gap: 0; }
+    #office-view .de-tabs .de-tab { border-radius: 0; box-shadow: none; }
+    #office-view .de-tabs .de-tab + .de-tab { border-inline-start: 1px solid var(--de-border); }
     #office-view .de-zoom > :is(button, span) { position: relative; }
     #office-view :is(.de-zoom > button, .de-zoom > span, .de-outline-toggle) {
       box-sizing: border-box; display: grid; place-items: center;

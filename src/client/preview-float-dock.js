@@ -144,6 +144,10 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     const previous = window.entry.window;
     window.entry.window = state;
     apply(window);
+    if (previous?.maximized && visibleSnap(window.entry) &&
+        sidebarState?.sessionId === window.entry.sessionId && !sidebarState.expanded) {
+      window.snap?.center();
+    } else claimSnap(window.entry);
     // dockOrder is transient. Skip storage and index work on ordinary toggles.
     if (!previous || previous.shortcutOrder !== state.shortcutOrder || previous.maximized !== state.maximized ||
         previous.minimizedFromInline !== state.minimizedFromInline) persist(window.entry);
@@ -171,6 +175,54 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       minimizedFromInline: entry.window?.restoreToInline || entry.window?.minimizedFromInline });
     if (destination?.width && destination.height) animate(window, source, destination, interrupted ? undefined : source);
     else if (source) window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
+  }
+
+  // Left and right can coexist. A spanning preview occupies both columns.
+  // Hidden shortcuts keep their readers and can reclaim the slot on restore.
+  function visibleSnap(entry) {
+    const state = entry.window;
+    return state?.snapSide && !state.maximized && state.dockOrder === undefined && !entry.explicitClose;
+  }
+
+  let sidebarState, snapOrder = 0;
+  function claimSnap(entry) {
+    if (!visibleSnap(entry)) return;
+    if (sidebarState?.sessionId === entry.sessionId && sidebarState.fullscreen) {
+      windows.get(entry)?.snap?.center();
+      return;
+    }
+    const current = windows.get(entry);
+    if (current) current.snapOrder = ++snapOrder;
+    let changed = false;
+    for (const other of [...windows.values()]) {
+      if (other.entry === entry || other.entry.sessionId !== entry.sessionId || !visibleSnap(other.entry)) continue;
+      const side = entry.window.snapSide;
+      const occupied = other.entry.window.snapSide;
+      if (side !== 'all' && occupied !== 'all' && side !== occupied) continue;
+      // A second file can open before React mounts the first shortcut button.
+      minimize(other);
+      changed = true;
+    }
+    if (changed) publish();
+  }
+
+  function syncSidebar(sessionId, expanded, fullscreen, paired = false) {
+    const previous = sidebarState;
+    const same = previous?.sessionId === sessionId;
+    if (same && previous.expanded === expanded && previous.fullscreen === fullscreen && previous.paired === paired) return;
+    sidebarState = { sessionId, expanded, fullscreen, paired };
+    const closing = same && previous.expanded && !expanded;
+    const merging = same && previous.paired && !paired;
+    if (!closing && !fullscreen && !merging) return;
+    const attached = [...windows.values()].filter(({ entry }) => entry.sessionId === sessionId && visibleSnap(entry));
+    if (fullscreen) {
+      for (const window of attached) window.snap?.center();
+      return;
+    }
+    // A merge leaves one slot. Keep the most recently attached reader.
+    if (!closing) attached.sort((a, b) => b.snapOrder - a.snapOrder).shift();
+    for (const window of attached) minimize(window);
+    if (attached.length) publish();
   }
 
   function connectInput({ entry, element }) {
@@ -241,6 +293,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   }
 
   return {
+    syncSidebar,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -374,16 +427,17 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       }, options);
       return () => lifetime.abort();
     },
-    placeInitial(entry, bounds) {
+    placeInitial(entry, bounds, target = 'all') {
       // A native review can already be mounted. A new file can still be
       // waiting for React, so also carry the target through its first mount.
-      const side = bounds ? 'all' : undefined;
+      const side = bounds ? target : undefined;
       entry.snapReturnSize = undefined;
       if (entry.window?.snapSide !== side) {
         entry.window = { ...entry.window, snapSide: side };
         persist(entry);
       }
-      windows.get(entry)?.snap?.place(bounds);
+      windows.get(entry)?.snap?.place(bounds, side);
+      if (bounds && windows.has(entry)) claimSnap(entry);
     },
     connect(entry, element) {
       const window = { entry, element, slot: slots.get(entry) };
@@ -393,7 +447,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       element.setAttribute('data-dwe-file-preview-float', '');
       const disconnectInput = connectInput(window);
       window.snap = snap && installFloatSnap(entry, element, {
-        ...snap, persist, motion: playFullMotion, refresh: () => backdrop?.schedule(),
+        ...snap, onSnap: claimSnap, persist, motion: playFullMotion, refresh: () => backdrop?.schedule(),
       });
       setState(window, { ...entry.window, shortcutOrder });
       if (!element.inert && !entry.window?.maximized) backdrop?.resume();
@@ -436,6 +490,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (window) {
         cancelMotion(window);
         apply(window);
+        claimSnap(entry);
         backdrop?.schedule();
         publish();
       }

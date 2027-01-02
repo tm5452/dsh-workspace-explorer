@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarTrackWidth, installSidebarWidth, trackForPair, trackForSurvivor } from '../src/client/sidebar-width.js';
+import { shortcutBackdropEdge, sidebarTrackWidth, installSidebarWidth, trackForPair, trackForSurvivor } from '../src/client/sidebar-width.js';
 import { panelStyles } from '../src/ui/panel-styles.js';
 import { boundedShare, panelHeights, resizePanels, unit } from '../src/client/panel-stack.js';
 
@@ -126,4 +126,13 @@ test('adding a sibling preserves both visible widths and merging keeps either ac
       assert.ok(Math.abs(kept - visible * 2 * share) <= .5);
     }
   }
+});
+
+test('shortcut blur is clipped before an overlay even while its drawer is moving', () => {
+  const bounds = { left: 100, right: 840 };
+  assert.equal(shortcutBackdropEdge(bounds, undefined, 500, 350), 350);
+  assert.equal(shortcutBackdropEdge(bounds, undefined, 335, 350), 335);
+  assert.equal(shortcutBackdropEdge(bounds, undefined, 320), 320);
+  assert.equal(shortcutBackdropEdge(bounds, 390), 390);
+  assert.equal(shortcutBackdropEdge(bounds), 840);
 });
