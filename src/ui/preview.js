@@ -9,6 +9,7 @@ import { PdfPreview } from './pdf-preview.js';
 import { OfficePreview } from './office-preview.js';
 import { useMediaViewport } from './preview-zoom.js';
 import { TextFilePreview } from './text-preview.js';
+import { NativeTextPreview } from './native-text-preview.js';
 import { MarkdownFilePreview } from './markdown-preview.js';
 import { isMarkdownFile } from './markdown.js';
 import { formatSize } from './file-size.js';
@@ -44,7 +45,8 @@ export class PreviewBoundary extends react.Component {
   }
 
   render() {
-    return this.state.failed ? h(PreviewUnavailable, { standalone: this.props.standalone }) : this.props.children;
+    if (!this.state.failed) return this.props.children;
+    return this.props.fallback ?? h(PreviewUnavailable, { standalone: this.props.standalone });
   }
 }
 
@@ -94,7 +96,19 @@ function ImagePreview({ url, name, onError, onReady, onMediaSize }) {
       }, icon('image-fit', 18))));
 }
 
-export function Preview({ file, root, openImmediately = false, confirmed = openImmediately,
+// Serialized into the HTML preview, without access to Explorer or file APIs.
+function reportHtmlTop() {
+  function report() {
+    parent.postMessage({ type: 'dwe-html-top', top: document.scrollingElement.scrollTop <= 0 }, '*');
+  }
+  document.addEventListener('scroll', report, { passive: true });
+  window.addEventListener('message', event => {
+    if (event.source === parent && event.data === 'dwe-query-top') report();
+  });
+  report();
+}
+
+export function Preview({ native, file, root, openImmediately = false, confirmed = openImmediately,
   onConfirm, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize,
 }) {
     useExplorerLocale();
@@ -108,11 +122,11 @@ export function Preview({ file, root, openImmediately = false, confirmed = openI
   if (audio) {
     return h(MusicPreview, { file, root, mime: audio, beforePresent, onReady });
   }
-  return h(FilePreview, { file, root, openImmediately, confirmed, onConfirm, extension, mime: mediaType,
+  return h(FilePreview, { native, file, root, openImmediately, confirmed, onConfirm, extension, mime: mediaType,
     sendQuote, pdfPosition, beforePresent, onReady, onMediaSize });
 }
 
-function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extension, mime, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize }) {
+function FilePreview({ native, file, root, openImmediately, confirmed, onConfirm, extension, mime, sendQuote, pdfPosition, beforePresent, onReady, onMediaSize }) {
   useExplorerLocale();
   const [result, setResult] = useState({ kind: 'loading' });
   const isHtml = extension === 'html' || extension === 'htm';
@@ -141,10 +155,10 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
           if (signal.aborted) return;
           if (isHtml) {
             // Keep the original bytes, encoding and opaque-origin iframe.
-            // This local script only paints scrollbars inside the sandbox.
+            // Only report the top edge. The frame keeps its opaque origin.
             const dark = document.body.hasAttribute('data-ds-dark-theme');
             const thumbs = '<script>document.documentElement.toggleAttribute("data-dwe-dark-scroll",' +
-              dark + ');(' + installScrollThumbs.toString() + ')(document,true)</script>';
+              dark + ');(' + installScrollThumbs.toString() + ')(document,true);(' + reportHtmlTop.toString() + ')()</script>';
             objectUrl = URL.createObjectURL(new Blob([data, thumbs], { type: 'text/html' }));
             setResult({ kind: 'html', url: objectUrl });
           } else {
@@ -180,13 +194,16 @@ function FilePreview({ file, root, openImmediately, confirmed, onConfirm, extens
     if (waiting || result.kind === 'vendor' || result.kind === 'unavailable') onReady?.();
   }, [isMarkdown, waiting, result.kind, onReady]);
 
-  if (isMarkdown) return h(MarkdownFilePreview, {
-    key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately,
-    onQuote, beforePresent, onReady,
-  });
-  if (isText) return h(TextFilePreview, {
-    key: JSON.stringify([file.absolute, file.line, root]), file, root, standalone: openImmediately, onQuote, beforePresent, onReady,
-  });
+  if (isMarkdown || isText) {
+    const props = { file, root, standalone: openImmediately, onQuote, beforePresent, onReady };
+    const key = JSON.stringify([file.absolute, file.line, root]);
+    const fallback = h(TextFilePreview, { ...props, key });
+    const source = native && (file.size ?? 0) <= 32 * 1024 * 1024 && !/\.(diff|patch)$/i.test(file.name)
+      ? h(PreviewBoundary, { key: JSON.stringify([native.sessionId, file.absolute]), fallback },
+        h(NativeTextPreview, { ...props, native }))
+      : fallback;
+    return isMarkdown ? h(MarkdownFilePreview, { ...props, key, source, native }) : source;
+  }
   if (waiting) {
     const label = isHtml ? trExplorer('ui.openWebPreview') : coverActions[definition?.id] ?? trExplorer('ui.showPreview');
     return h(PreviewCover, { file, root, label, start: onConfirm });

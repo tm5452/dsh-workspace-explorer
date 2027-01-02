@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.45/dsh-workspace-explorer-2.0.0-beta.45.tgz">下载&nbsp;2.0.0-beta.45</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.45">版本说明</a>
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.50/dsh-workspace-explorer-2.0.0-beta.50.tgz">下载&nbsp;2.0.0-beta.50</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.50">版本说明</a>
 </p>
 
 <p align="center">
@@ -38,9 +38,9 @@
 
 拖动已吸附小窗的顶栏时，鼠标到右边缘的距离保持不变，左边缘随宽度调整。普通拖动和屏幕边界限制保持原有行为。
 
-## 2.0.0-beta.45 右侧栏探索版（预发布）
+## 2.0.0-beta.50 右侧栏探索版（预发布）
 
-在 DSH 的「插件 → 添加插件」中输入 `dsh-workspace-explorer@2.0.0-beta.45` 或选择安装包 `dsh-workspace-explorer-2.0.0-beta.45.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)
+在 DSH 的「插件 → 添加插件」中输入 `dsh-workspace-explorer@2.0.0-beta.50` 或选择安装包 `dsh-workspace-explorer-2.0.0-beta.50.tgz`，安装后完全退出并重新启动 DSH。[查看更新记录](CHANGELOG.md)
 
 桌面端单击 AI 回复中的本地文件链接或交付卡片时，插件按「操作方式」设置打开文件，并保留链接行号。
 
@@ -48,7 +48,7 @@
 
 - 右侧栏打开时，新小窗默认吸附。分栏时，小窗跟随来源标签页当前所在的栏，切换文件夹不影响绑定。没有来源或来源标签页已关闭时，小窗默认覆盖两栏。
 - 左右栏各可吸附一个小窗。打开、恢复或拖入新窗时，只收回占用同一位置的窗口。跨栏小窗会占用两栏。
-- 收起右侧栏时，吸附窗最小化到侧列，点快捷项即可恢复。独立窗和最大化预览不受影响。右侧栏关闭时，新小窗按默认尺寸居中打开。
+- 收起右侧栏时，吸附小窗随栏滑出，侧列快捷项立即可用。再次展开时，未操作的小窗随栏滑回。期间手动打开或收回的文件保持当前状态，左右栏分别判断。独立窗和最大化预览不受影响。右侧栏关闭时，新小窗按默认尺寸居中打开。
 - 取消选择或收起底部预览后，5 秒内重新打开可继续阅读。到期释放未共用的预览，保留侧列或小窗正在使用的内容。
 - 右侧栏切换到全屏时，吸附窗以动画过渡到居中的独立窗。全屏期间暂停吸附，退出全屏后可重新拖入侧栏。
 - 拖动小窗顶栏，鼠标进入右侧栏或下方预览区时，小窗会自动贴合整栏。分栏时可分别贴合左右栏，拖到中间接缝附近可覆盖两栏。重新拖动已吸附的小窗即可恢复原尺寸。离开起拖区域后可再次吸附到该区域，按 Esc 取消本次拖动。
@@ -100,6 +100,8 @@
 ## 文件预览方式
 
 - **单击快速预览。** 选中文件后可使用右下角按钮开关预览窗格。双击使用你在「设置 → 电脑文件资源管理器」中选定的打开方式。
+- **文本与代码编辑。** 在支持的 DSH 中，小窗和最大化预览可直接编辑工作区内的 UTF-8 文本和脚本（如 `.txt`、`.ps1`）。用原生工具栏保存，或按 Ctrl+S（macOS 用 Command+S）。阅读和编辑时都能划词引用。切换文件时，未保存的修改只保留在当前会话内存中，请在刷新或退出前保存。磁盘文件已变化时不会覆盖。原生编辑器或工作区读写条件不满足时保留只读预览。
+- **原生查看器。** 文本和 Markdown 源码跟随 DSH 终端字号，底部预览隐藏工具栏。打开小窗或最大化后，DSH 0.4.1-alpha.2 起可在支持的工作区中编辑保存。较早版本有原生查看器时使用只读模式，缺少查看器时保留插件文本预览。
 - **Markdown 直接排版阅读。** Markdown 文件默认渲染标题、列表、任务清单、引文、表格、代码块和本地图片，预览底部可在「预览」和「源码」之间切换。原始 HTML 按文本显示，远程图片不会联网加载。
 - **按需切换预览位置。** 同一个文件可在底部预览窗格、小窗和最大化预览之间切换。「返回底部预览」会尽量回到原来的浏览标签。
 - **把常看的文件留在侧列。** 侧列快捷键能重新打开预览，悬停可查看文件名和所在窗口状态。独立预览不会替换文件夹标签。
@@ -144,7 +146,7 @@
 
 需要能加载本插件的 **DeepSeek Harness 桌面宿主**。Windows、macOS 和兼容的 Linux 桌面宿主使用同一份安装包。磁盘和目录访问遵循运行 DSH 的账户权限。原生文件操作使用各系统的文件服务，Linux 上部分宗卷的回收站操作需要系统提供 `gio`。
 
-探索版请使用上方指定的本地安装包。[GitHub Releases](https://github.com/tm5452/dsh-workspace-explorer/releases) 可查看已发布版本。
+安装探索版可使用 `dsh-workspace-explorer@beta`，正式版使用 `dsh-workspace-explorer@latest`。[GitHub Releases](https://github.com/tm5452/dsh-workspace-explorer/releases) 可查看已发布版本。
 
 ## 开源许可与致谢
 

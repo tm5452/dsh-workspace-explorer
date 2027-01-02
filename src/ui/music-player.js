@@ -13,10 +13,23 @@ let pending;
 let snapshot = { track: null, playing: false, failed: false, ended: false, loadingKey: null, errorKey: null };
 let progress = emptyMusicProgress;
 let lastProgressAt = -Infinity;
+let progressTimer;
+
+// Some desktop hosts stop sending timeupdate for detached audio elements.
+// Poll only while playback has a visible progress consumer.
+function watchProgress() {
+  if (!snapshot.playing || !progressListeners.size) {
+    clearInterval(progressTimer);
+    progressTimer = undefined;
+  } else if (progressTimer === undefined) {
+    progressTimer = setInterval(() => syncProgress(false), 250);
+  }
+}
 
 function publish(update) {
   if (Object.keys(update).every(key => snapshot[key] === update[key])) return;
   snapshot = { ...snapshot, ...update };
+  watchProgress();
   for (const listener of listeners) listener();
 }
 
@@ -29,7 +42,11 @@ export function musicSnapshot() { return snapshot; }
 
 export function subscribeMusicProgress(listener) {
   progressListeners.add(listener);
-  return () => progressListeners.delete(listener);
+  watchProgress();
+  return () => {
+    progressListeners.delete(listener);
+    watchProgress();
+  };
 }
 
 export function musicProgress() { return progress; }
@@ -105,12 +122,24 @@ export function releaseTrack(track) {
   if (track.url) releaseMediaSource(track);
 }
 
+function audioLength() {
+  if (Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+  // Local streams may report Infinity before metadata is available.
+  // Expose only the portion we can actually reach until the duration settles.
+  for (const ranges of [audio.seekable, audio.buffered]) {
+    if (!ranges?.length) continue;
+    const end = ranges.end(ranges.length - 1);
+    if (Number.isFinite(end) && end > 0) return end;
+  }
+  return 0;
+}
+
 function syncProgress(force) {
   if (!snapshot.track || snapshot.track.pendingSeek !== undefined) return;
   const now = performance.now();
   if (!force && now - lastProgressAt < 200) return;
   lastProgressAt = now;
-  publishProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
+  publishProgress(audio.currentTime, audioLength());
 }
 
 function syncPlayback() {
@@ -154,11 +183,13 @@ function player() {
       if (!track?.url.startsWith('blob:') || track.pendingSeek === undefined || audio.currentSrc !== track.url) return;
       const time = track.pendingSeek;
       track.pendingSeek = undefined;
-      if (Number.isFinite(audio.duration)) audio.currentTime = Math.min(audio.duration, time);
+      audio.currentTime = Math.min(audioLength() || time, time);
       if (track.playRequested) void audio.play().catch(() => {});
       syncPlayback();
     });
-    audio.addEventListener('durationchange', () => syncProgress(true));
+    for (const event of ['loadedmetadata', 'durationchange', 'canplay', 'progress']) {
+      audio.addEventListener(event, () => syncProgress(true));
+    }
     audio.addEventListener('seeked', syncPlayback);
     audio.addEventListener('error', recoverPlayback);
     audio.addEventListener('ended', () => { if (snapshot.track) snapshot.track.playRequested = false; });
@@ -218,7 +249,7 @@ export function toggleMusic(track) {
 
 export function seekMusic(track, time) {
   if (track !== snapshot.track || !Number.isFinite(time)) return;
-  const duration = track.pendingSeek !== undefined ? progress.duration : audio.duration;
+  const duration = track.pendingSeek !== undefined ? progress.duration : audioLength();
   if (!Number.isFinite(duration) || duration <= 0) return;
   const current = Math.min(duration, Math.max(0, time));
   if (track.pendingSeek !== undefined || (!track.url.startsWith('blob:') && !mediaCanSeek(audio, current))) {

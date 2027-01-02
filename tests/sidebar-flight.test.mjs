@@ -903,7 +903,7 @@ test('preview windows keep the native close glyph and its size',()=>{
   assert.doesNotMatch(explorerCss,/\[data-dockkit-float-close\] svg\s*\{/);
 });
 
-function snapDock(t) {
+function snapDock(t, motion = false) {
   const stops = [];
   t.after(() => stops.forEach(stop => stop()));
   fixture(t, false);
@@ -912,7 +912,7 @@ function snapDock(t) {
   t.after(() => saved ? globalThis.window = saved : delete globalThis.window);
   const closed = [], minimized = [];
   const dock = createPreviewFloatDock({
-    motionEnabled: () => false, focus() {}, persist() {}, pin(entry) { entry.unpinned = false; },
+    motionEnabled: () => motion, focus() {}, persist() {}, pin(entry) { entry.unpinned = false; },
     close: entry => closed.push(entry), onMinimize: entry => minimized.push(entry),
   });
   function mount(side, sessionId = 'one', extras = {}) {
@@ -956,9 +956,57 @@ test('closing the drawer minimizes both attached readers exactly once without cl
   assert.deepEqual(closed, []);
   assert.deepEqual(minimized, [left.entry, right.entry]);
   dock.syncSidebar('one', true, false, true);
-  dock.restore(left.entry);
-  assert.equal(left.element.inert, false);
-  assert.equal(right.element.inert, true);
+  for (const { element, entry } of [left, right]) {
+    assert.equal(element.inert, false);
+    assert.equal(entry.window.dockOrder, undefined);
+    assert.equal(element.hasAttribute('data-dwe-float-with-drawer'), false);
+  }
+});
+
+test('a drawer reversal never flies to the rail and only restores untouched readers', t => {
+  const { dock, mount } = snapDock(t, true);
+  const left = mount('left'), right = mount('right');
+  for (const { entry } of [left, right]) dock.setShortcutSlot(entry, new Box(rect(950, 20, 30, 30)));
+  dock.syncSidebar('one', false, false, true);
+  for (const { entry, element } of [left, right]) {
+    assert.ok(element.inert && entry.window.dockOrder);
+    assert.ok(element.hasAttribute('data-dwe-float-with-drawer'));
+    assert.equal(element.animations.length, 0);
+    assert.equal(element.hasAttribute('data-dwe-float-motion'), false);
+  }
+  dock.restore(left.entry, {}, { animate: false });
+  dock.minimize(left.entry);
+  assert.equal(left.element.hasAttribute('data-dwe-float-with-drawer'), false);
+  dock.syncSidebar('one', true, false, true);
+  assert.ok(left.element.inert);
+  assert.equal(right.element.inert, false);
+  assert.equal(right.element.animations.length, 0);
+});
+
+test('a different file, closed entry or changed window does not return with the drawer', t => {
+  const { dock, mount } = snapDock(t);
+  for (const change of [e => e.stack.active++, e => e.explicitClose = true, e => dock.maximize(e, true)]) {
+    const { entry, element } = mount('all');
+    entry.stack = { active: 1 };
+    dock.syncSidebar('one', false, false);
+    change(entry);
+    dock.syncSidebar('one', true, false);
+    assert.ok(element.inert);
+    assert.equal(element.hasAttribute('data-dwe-float-with-drawer'), false);
+  }
+});
+
+test('reopening into one column resumes only the most recent snap and ignores manual minimization', t => {
+  const { dock, mount } = snapDock(t);
+  const old = mount('all');
+  const left = mount('left'), right = mount('right');
+  dock.syncSidebar('one', false, false);
+  dock.syncSidebar('one', true, false);
+  assert.ok(old.element.inert && left.element.inert);
+  assert.equal(right.element.inert, false);
+  dock.syncSidebar('one', false, false);
+  dock.syncSidebar('one', true, true);
+  assert.ok(right.element.inert);
 });
 
 test('a spanning snap occupies both columns and a single side can replace it', t => {

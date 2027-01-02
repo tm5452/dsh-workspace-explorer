@@ -1,14 +1,12 @@
 import { t as trExplorer } from '../locales/index.js';
 // markdown-preview.js — rendered Markdown preview with a source toggle.
 //
-// The preview reads the file once through the local file service (the same
-// 2 MB text window the source view uses), renders it with React elements and
+// The rendered view reads a text window through the local file service and
 // keeps a bottom switch between the rendered document and the raw text. The
 // choice is remembered per file while the page lives, so moving the preview
 // between the inline pane, the sidebar and a floating window keeps it.
 
 import { PreviewUnavailable } from './preview-unavailable.js';
-import { TextFilePreview } from './text-preview.js';
 import { disks } from './workspace.js';
 import { resolveMarkdownAsset, parseMarkdown } from './markdown.js';
 import { usePreviewQuote } from './preview-quote.js';
@@ -24,14 +22,16 @@ function viewKey(file, root) {
   return (root ?? '') + '\u0000' + file.absolute;
 }
 
-function readMarkdown(file, root, active, beforePresent) {
+function readMarkdown(file, root, active, beforePresent, native) {
   const [state, setState] = useState({ status: 'idle' });
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     const { signal } = controller;
     setState({ status: 'loading' });
-    void disks.read(file.absolute, signal, root).then(async page => {
+    // A switch immediately after Ctrl+S must not render the previous disk version.
+    const pending = native?.drafts.get(JSON.stringify([native.sessionId, file.absolute]))?.saving;
+    void Promise.resolve(pending).then(() => disks.read(file.absolute, signal, root)).then(async page => {
       await beforePresent?.();
       if (signal.aborted) return;
       const text = typeof page?.text === 'string' ? page.text : '';
@@ -184,12 +184,12 @@ export function MarkdownDocument({ blocks, absolute, root }) {
   return h('div', { className: 'dwe-markdown' }, ...renderBlocks(blocks, context));
 }
 
-export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePresent, onReady }) {
+export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePresent, onReady, source, native }) {
   const surface = useRef(null);
   const scroll = useRef(null);
   const key = viewKey(file, root);
   const [view, setView] = useState(() => viewMemory.get(key) ?? 'rendered');
-  const state = readMarkdown(file, root, view === 'rendered', beforePresent);
+  const state = readMarkdown(file, root, view === 'rendered', beforePresent, native);
   const parsed = useMemo(() => {
     if (state.status !== 'ready') return null;
     try {
@@ -235,7 +235,7 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
       : trExplorer('ui.renderedPreview');
     return { text, location, rect: range.getClientRects()[0] };
   };
-  const quoteButton = usePreviewQuote(surface, view === 'rendered' && state.status === 'ready' ? onQuote : undefined, readQuote);
+  const quoteButton = usePreviewQuote(surface, view === 'rendered' && parsed ? onQuote : undefined, readQuote);
 
   const choose = next => {
     viewMemory.set(key, next);
@@ -254,16 +254,14 @@ export function MarkdownFilePreview({ file, root, standalone, onQuote, beforePre
 
   return h('div', { className: 'dwe-markdown-file', ref: surface },
     view === 'source'
-      ? h(TextFilePreview, {
-        key: 'source', file, root, standalone, onQuote, beforePresent, onReady,
-      })
+      ? source
       : state.status === 'failed' ? h(PreviewUnavailable, { standalone, error: state.error })
         : state.status === 'ready' && parsed
           ? h('div', {
             ref: scroll, className: 'dwe-markdown-scroll', tabIndex: 0, 'aria-label': trExplorer('ui.markdownPreview'),
           }, h(MarkdownDocument, { blocks: parsed.blocks, absolute: file.absolute, root }))
           : state.status === 'ready'
-            ? h(TextFilePreview, { key: 'fallback', file, root, standalone, onQuote, beforePresent, onReady })
+            ? source
             : h('p', { className: 'dwe-preview-hint', role: 'status' }, trExplorer('ui.readingMarkdown')),
     state.status !== 'failed' && h('div', { className: 'dwe-markdown-bar' },
       h('span', { className: 'dwe-markdown-status', role: 'status' }, status),

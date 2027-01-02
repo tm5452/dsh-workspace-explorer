@@ -123,7 +123,7 @@ export function FileMenu({ menu, groups, close, invoke, caption, label = trExplo
     return h('div', { className: 'dwe-file-menu-panel', key: nested ? 'submenu:' + active.id : 'group:' + (items[0]?.id ?? label), role: nested ? 'menu' : 'group', 'aria-label': label,
       ...(nested && { ref: submenu, tabIndex: -1, 'data-dwe-view-column': true }) },
       ...items.map((item, index) => h(Fragment, { key: item.id },
-        index > 0 && (item.divider || item.id === 'reveal') && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
+        index > 0 && (item.divider ?? (item.id === 'reveal')) && h('div', { className: 'dwe-file-menu-divider', role: 'separator' }),
         h('button', {
           type: 'button', role: item.checked === undefined ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio', 'aria-checked': item.checked, disabled: item.disabled, 'data-dwe-action': item.id,
           'data-dwe-destructive': item.destructive || undefined,

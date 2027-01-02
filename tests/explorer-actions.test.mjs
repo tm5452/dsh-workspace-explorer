@@ -489,7 +489,8 @@ test('floating windows share More and swap maximize for exit fullscreen without 
     assert.ok(!draw().find(item=>item.t.name==='FileMenu'));
     if(options.fileActions) {
       assert.deepEqual(popup.groups.slice(1).flatMap(g=>g.items.map(i=>i.id)),
-        ['composer-path','composer-attach','system','reveal','path','rename']);
+        ['system','reveal']);
+      assert.equal(popup.groups[1].items[1].divider,false);
       assert.equal(popup.groups.flatMap(g=>g.items).filter(i=>i.label==='用默认应用打开').length,1);
     }
     const menu=popup.groups[0].items.map(i=>i.label);
@@ -1319,6 +1320,44 @@ test('inline label waits two seconds, cancels on re-entry and resets for the nex
   send('focusout', false); tick(2000); assert.equal(folded, true);
   dispose();
   send('pointerleave', false); tick(3000); assert.equal(folded, false);
+});
+
+test('a vertical preview label follows the scroll edge and folds one second after hover', async t => {
+  const { watchPreviewLabel } = await import('../src/ui/preview-tabs.js');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = { window: globalThis.window, MutationObserver: globalThis.MutationObserver };
+  globalThis.window = new EventTarget();
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  t.after(() => Object.assign(globalThis, previous));
+  let folded = false;
+  const label = Object.assign(new EventTarget(), {
+    matches: () => false, setAttribute: () => folded = true, removeAttribute: () => folded = false,
+  });
+  const body = Object.assign(new EventTarget(), { scrollTop: 0 });
+  const reader = { scrollTop: 0, matches: () => false };
+  const anchor = Object.assign(new EventTarget(), {
+    parentElement: body, querySelector: selector => selector.includes('.cm-scroller') ? reader : null,
+  });
+  const scroll = top => { reader.scrollTop = top; body.dispatchEvent(new Event('scroll')); };
+  const stop = watchPreviewLabel(label, anchor);
+  t.mock.timers.tick(3000);
+  assert.equal(folded, false);
+  scroll(20);
+  assert.equal(folded, true);
+  label.dispatchEvent(new Event('pointerenter'));
+  label.dispatchEvent(new Event('pointerleave'));
+  t.mock.timers.tick(999);
+  assert.equal(folded, false);
+  t.mock.timers.tick(1);
+  assert.equal(folded, true);
+  scroll(0);
+  assert.equal(folded, false);
+  label.dispatchEvent(new Event('pointerleave'));
+  t.mock.timers.tick(3000);
+  assert.equal(folded, false);
+  stop();
+  scroll(120);
+  assert.equal(folded, false);
 });
 
 test('motion is an independent fourth card and gestures precede collapsed remote access',async()=>{

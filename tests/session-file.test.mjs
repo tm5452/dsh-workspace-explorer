@@ -1,7 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveChatClick, statSessionFile } from '../src/client/session-file.js';
+import { bindWorkspaceFiles, resolveChatClick, statSessionFile } from '../src/client/session-file.js';
 import { resourceAddress, sessionFilePath } from '../src/ui/navigation.js';
+
+test('the shell stays usable without a file service and receives it only in an injected scope', () => {
+  let attach, dispose, active;
+  const scope = {
+    get() { throw Error('cannot get property without inject'); },
+    get remote() { throw Error('must use child scope'); },
+    inject(keys, callback) {
+      assert.deepEqual(keys, ['remote:workspaceFiles']);
+      attach = callback;
+    },
+  };
+  bindWorkspaceFiles(scope, files => { active = files; });
+  assert.equal(active, undefined);
+  const workspaceFiles = {};
+  attach({ remote: { workspaceFiles }, effect(callback) { dispose = callback(); } });
+  assert.equal(active, workspaceFiles);
+  dispose();
+  assert.equal(active, undefined);
+});
 
 for (const modern of [false, true]) {
   test('conversation file lookup uses ' + (modern ? 'WorkspaceLocation' : 'legacy path'), async () => {
@@ -10,9 +29,9 @@ for (const modern of [false, true]) {
       calls.push(args);
       return { ok: true, value: { absolutePath: '/folder/a.txt', bytes: 8 } };
     } };
-    const scope = { remote: { workspaceFiles }, get: key => modern && key === 'remote:workspaceFiles' && workspaceFiles };
+    const scope = { remote: { workspaceFiles }, get() { throw Error('undeclared service'); } };
     const { signal } = new AbortController();
-    assert.deepEqual(await statSessionFile(scope, 's', 'a.txt', signal),
+    assert.deepEqual(await statSessionFile(scope, 's', 'a.txt', signal, modern ? workspaceFiles : undefined),
       { absolute: '/folder/a.txt', name: 'a.txt', size: 8 });
     assert.deepEqual(calls, [['s', modern ? { path: 'a.txt' } : 'a.txt', signal]]);
   });

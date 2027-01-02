@@ -591,8 +591,8 @@ export function Explorer({
   const previewLabel = useRef(null);
   const inlineLabel = useRef(null);
   useLayoutEffect(() => {
-    if (previewOpen && !emptyPane && reading && inlineLabel.current) return watchPreviewLabel(inlineLabel.current);
-  }, [previewOpen, emptyPane, reading, shownPreview?.absolute]);
+    if (previewOpen && !emptyPane && reading && inlineLabel.current) return watchPreviewLabel(inlineLabel.current, previewAnchor.current);
+  }, [previewOpen, emptyPane, reading, shownPreview?.absolute, inlineSurface]);
   const retainInline = keepMounted && shownPreview && !isPlaybackFile(shownPreview.name);
   useLayoutEffect(() => {
     if (retainInline && inlineSurface && previewAnchor.current) {
@@ -1188,12 +1188,14 @@ export function Explorer({
     { id: 'composer-attach', label: trExplorer('ui.attachFile'), icon: icon('copy'),
       disabled: !menu.entries.every(entry => entry.type === 'file') },
   ] : [];
+  const revealAction = { id: 'reveal', label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') };
   const openActions = oneEntry ? [
     ...(term && menu.entry.type !== 'drive' ? [{ id: 'locate', label: trExplorer('ui.openContainingFolder'), icon: icon('file-folder') }] : []),
     ...(menu.entry.type === 'file' ? [
       { id: 'preview-file', label: previewActions.float[0], icon: icon(previewActions.float[1]) },
       { id: 'run-native', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
     ] : []),
+    revealAction,
   ] : [];
   const pasteItem = { id: 'paste', label: menu?.entry && ['directory', 'drive'].includes(menu.entry.type)
     ? trExplorer('ui.pasteIntoThisFolder') : pasteLabel, icon: icon('paste'), disabled: !pasteTarget || working };
@@ -1201,7 +1203,6 @@ export function Explorer({
     { id: 'copy', label: trExplorer('ui.copy'), icon: icon('copy'), disabled: !mutable || working },
     { id: 'cut', label: trExplorer('ui.cut'), icon: icon('cut'), disabled: !mutable || working },
     ...(!term && oneEntry ? [pasteItem] : []),
-    ...(oneEntry ? [{ id: 'reveal', label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') }] : []),
     { id: 'path', label: trExplorer('ui.copyPath'), icon: icon('path') },
     ...(oneEntry ? [{ id: 'rename', label: trExplorer('ui.rename'), icon: icon('edit'), disabled: !mutable || working }] : []),
     { id: 'delete', label: trExplorer('ui.delete'), icon: icon('delete'), disabled: !mutable || working },
@@ -1781,7 +1782,7 @@ export function Explorer({
         canPreview && h('div', { className: 'dwe-preview-float-controls', role: 'group', 'aria-label': trExplorer('ui.previewWindowActions') },
           h(PreviewWindowButtons, {
             closeLabel: trExplorer('ui.closeCurrentPreview'), closeInMenu: true, menuPlacement: 'left',
-            fileActions: () => previewMenu.actions({ ...displayed, root: shownRoot }),
+            fileActions: () => previewMenu.actions({ ...displayed, root: shownRoot }, true),
             locateNew: () => openFileTab(shownPreview),
             openFloat: () => openPreviewAs('window'),
             maximize: () => openPreviewAs('maximized'), close: closePreview,
@@ -1806,7 +1807,7 @@ export function Explorer({
         ? conversationActions.filter(({ id }) => id === 'composer-path') : conversationActions },
       { label: trExplorer('ui.openWith'), items: menu.source === 'breadcrumb' ? [] : openActions },
       { label: trExplorer('ui.manageFiles'), items: menu.source === 'breadcrumb'
-        ? actions.filter(({ id }) => id === 'reveal' || id === 'path') : actions },
+        ? [revealAction, ...actions.filter(({ id }) => id === 'path')] : actions },
     ] }),
     sessionId && renaming && h(RenameDialog, { entry: renaming, close: () => setRenaming(null), rename: renameEntry }),
     sessionId && deleting && h(DeleteDialog, { entries: deleting, close: () => setDeleting(null), remove: deleteEntry }),

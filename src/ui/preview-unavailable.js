@@ -1,4 +1,6 @@
-import { t as trExplorer, useExplorerLocale } from '../locales/index.js';
+import { t as trExplorer, localText, useExplorerLocale } from '../locales/index.js';
+import { fileManagerLabel } from './platform.js';
+
 const h = react.createElement;
 export const RecoveryContext = react.createContext(null);
 
@@ -22,7 +24,7 @@ export function PreviewUnavailable({ error } = {}) {
     h('span', null, reason),
     actions && h('div', { className: 'dwe-recovery' },
       !oversized && !unsupported && !denied && button(trExplorer('ui.retry'), actions.retry),
-      !denied && button(trExplorer('ui.showInFileManager'), actions.locate),
+      !denied && button(trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), actions.locate),
       !denied && !unavailable && button(trExplorer('ui.openWithDefaultApp'), actions.open)),
     feedback && h('span', { role: 'alert', className: 'dwe-error' }, feedback));
 }

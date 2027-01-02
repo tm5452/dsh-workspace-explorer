@@ -50,7 +50,7 @@ import { icon } from '../ui/interface-icon.js';
 import { installExtensionEffects } from '../extensions/registry.js';
 import { createNativeFileOpener } from './native-file-open.js';
 
-import { resolveChatClick, statSessionFile } from './session-file.js';
+import { bindWorkspaceFiles, resolveChatClick, statSessionFile } from './session-file.js';
 import { installConversationFileMenu } from './conversation-file-menu.js';
 import { FileComparison } from '../ui/file-comparison.js';
 import { changesReviewPrefix, createReviewLinks, createReviewWindows, reviewTarget, reviewTurn } from './change-review.js';
@@ -1288,7 +1288,7 @@ function apply(ctx) {
     }
 
     function statFile(sessionId, file, signal) {
-      return statSessionFile(scope, sessionId, file, signal);
+      return statSessionFile(scope, sessionId, file, signal, workspaceFiles);
     }
 
     function revealFile(view, file, line, surface) {
@@ -1556,7 +1556,22 @@ function apply(ctx) {
       };
     }
 
-    const PreviewSurfaces = react.memo(function PreviewSurfaces({ views }) {
+    const drafts = new Map();
+    let workspaceFiles;
+    bindWorkspaceFiles(scope, files => {
+      workspaceFiles = files;
+      refreshSurfaces();
+    });
+    scope.effect(() => {
+      function guardDrafts(event) {
+        if (![...drafts.values()].some(record => record.dirty)) return;
+        event.preventDefault();
+        event.returnValue = true;
+      }
+      window.addEventListener('beforeunload', guardDrafts);
+      return () => window.removeEventListener('beforeunload', guardDrafts);
+    });
+    const PreviewSurfaces = react.memo(function PreviewSurfaces({ views, renderFactorySlot }) {
       useExplorerLocale();
       react.useSyncExternalStore(subscribeSurfaces, () => previewSurfacesRevision);
       react.useSyncExternalStore(subscribe, previews.revision);
@@ -1575,13 +1590,13 @@ function apply(ctx) {
         if (!inline) continue;
         const surface = inline.item.surface;
         if (!surfaces.has(surface) || surfaces.get(surface).entry?.returningTo === view) {
-          surfaces.set(surface, { item: inline.item, inline });
+          surfaces.set(surface, { item: inline.item, inline, inlineSession: view.target?.sessionId });
         }
       }
-      return [...surfaces].map(([surface, props]) => h(PreviewSurface, { ...props, key: surface.key, surface }));
+      return [...surfaces].map(([surface, props]) => h(PreviewSurface, { ...props, key: surface.key, surface, renderFactorySlot, files: workspaceFiles }));
     });
 
-    const PreviewSurface = react.memo(function PreviewSurface({ surface, item, inline, entry }) {
+    const PreviewSurface = react.memo(function PreviewSurface({ surface, item, inline, entry, inlineSession, renderFactorySlot, files }) {
       useExplorerLocale();
       const [, updateReader] = react.useState(0);
       react.useLayoutEffect(() => watchReader(surface, () => {
@@ -1628,11 +1643,14 @@ function apply(ctx) {
         open: () => openSystemFile(file.absolute, root, openLocal),
       };
       if (surface.expired) return null;
+      const sessionId = entry?.sessionId ?? inlineSession;
+      const native = sessionId && renderFactorySlot
+        ? { sessionId, renderFactorySlot, files, drafts } : undefined;
       return reactDom.createPortal(h(RecoveryContext.Provider, { value: recovery },
         h(ReviewLink, { absolute: file.absolute }),
         h(PreviewBoundary, { key: key + ':' + (surface.generation ?? 0) + ':' + attempt, standalone: !inline, onReady },
         h(Preview, {
-          file: source.file, root: source.root, openImmediately: !inline, confirmed: !inline || item.confirmed, sendQuote, pdfPosition: surface.pdfPosition,
+          native, file: source.file, root: source.root, openImmediately: !inline, confirmed: !inline || item.confirmed, sendQuote, pdfPosition: surface.pdfPosition,
           onConfirm: inline?.onConfirm, beforePresent, onReady, onMediaSize,
         }))), surface.host);
     });
@@ -2138,7 +2156,7 @@ function apply(ctx) {
         .map(entry => ({ entry, ...(shortcutPresentation(entry, panes) ?? entry.shortcut) }));
     }
 
-    function Keeper({ useSessions }) {
+    function Keeper({ useSessions, renderFactorySlot }) {
       const sessionId = react.useSyncExternalStore(sidebar.mounted.subscribe, sidebar.mounted.getSnapshot);
       // Tab focus and floating geometry publish new inventories too. Only
       // changes to hidden reader/guide chips need a rail reconciliation.
@@ -2190,7 +2208,7 @@ function apply(ctx) {
           switchPreview: (entry, maximized) => openShortcutAt(entry, { maximized }),
           openEmpty: sessionId ? () => openPreviewFloat(sessionId) : undefined }),
         h(HiddenPreviewTabs, { tabs: previews.find(sessionId), guides: protectedGuides(sidebar.mountedSurface()?.layout) }),
-        folders, readers, h(PreviewSurfaces, { views, inventory }));
+        folders, readers, h(PreviewSurfaces, { views, inventory, renderFactorySlot }));
     }
 
     scope.effect(() => {

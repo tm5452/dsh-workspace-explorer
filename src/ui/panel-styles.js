@@ -159,6 +159,14 @@ body [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overla
     opacity var(--dwe-duration) var(--dwe-ease), visibility 0s linear var(--dwe-delay),
     height var(--dwe-cell-time, 0ms) var(--dwe-preview-curve);
 }
+/* Fixed snapped readers inherit the same offset, phase and reversal as the
+   dock cells. Only a drawer-initiated minimize may stay painted on exit. */
+body [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay])
+  [data-dwe-file-preview-float][data-dwe-snapped]:not([data-dwe-float-maximized], [data-dwe-float-motion]):is(:not([data-dwe-float-minimized]), [data-dwe-float-with-drawer]) {
+  transform: var(--dwe-slide); opacity: var(--dwe-fade); visibility: var(--dwe-visible);
+  transition: transform var(--dwe-duration) var(--dwe-ease),
+    opacity var(--dwe-duration) var(--dwe-ease), visibility 0s linear var(--dwe-delay) !important;
+}
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-dwe-motion-off], [data-dwe-stack-resizing]) [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overlay]):not([data-dwe-sidebar-restore]) {
     --dwe-duration: 230ms;
@@ -301,6 +309,18 @@ body [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overla
 .dwe-preview-pane-host > .dwe-preview > .dwe-preview-body:has(.dwe-image-scroll, .dwe-video-viewport) {
   --dwe-preview-top-inset: 0px;
 }
+/* Keep CodeMirror mounted when the shared reader moves to a window. */
+.dwe-native-editor [data-code-viewer] .cm-editor {
+  font-size: var(--dsh-terminal-font-size, 13px) !important;
+  line-height: 1.55;
+}
+.dwe-preview-pane-host .dwe-native-editor [data-code-viewer] > :first-child:has(button):not(:has(.cm-editor)) {
+  display: none;
+}
+.dwe-preview-pane-host .dwe-native-editor .cm-scroller {
+  box-sizing: border-box;
+  padding-block-start: var(--dwe-preview-top-inset, 0px);
+}
 .dwe-preview-pane-host .dwe-preview-cover {
   padding-block-start: calc(6px + var(--dwe-preview-bar-height));
   min-height: calc(106px + var(--dwe-preview-bar-height));
@@ -310,7 +330,7 @@ body [data-rightbar-col] :is([data-sidebar-right-panel="push"], [data-dwe-overla
   content: ''; display: block; height: var(--dwe-preview-bar-height);
 }
 .dwe-preview-pane-host .dwe-music-viewport {
-  padding: calc(var(--dwe-preview-bar-height) + 3px) 20px 8px;
+  padding: calc(var(--dwe-preview-bar-height) + 23px) 20px 28px;
 }
 .dwe-panel-content > .dwe-preview-pane-host { flex: 1 1 0; overflow: clip; }
 .dwe-panel-content > .dwe-preview-pane-host[hidden] { display: none; }
@@ -367,8 +387,7 @@ html[data-dwe-stack-resizing] [data-dwe-drag-frame] { transition: none !importan
   box-shadow: var(--dwe-edge);
   &:hover:not(:disabled) { box-shadow: var(--dwe-edge), var(--dwe-button-shadow); }
 }
-.dwe-preview-body button:is(.dwe-preview-media-action, .dwe-extension-button, .dwe-selection-quote,
-    .dwe-video-start, .dwe-video-toggle, .dwe-music-play):hover:enabled {
+.dwe-preview-body button:is(.dwe-preview-media-action, .dwe-extension-button, .dwe-selection-quote):hover:enabled {
   box-shadow: var(--dwe-floating-tool-shadow);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -377,7 +396,7 @@ html[data-dwe-stack-resizing] [data-dwe-drag-frame] { transition: none !importan
       [data-dockkit-host="dock"] .dwe-status-bar > :is(.dwe-search-pages, .dwe-extension-group),
       [data-dockkit-host="dock"] .dwe-status-bar button[data-dwe-tool="preview"],
       .dwe-zoom-controls > button, .dwe-preview-body button:is(.dwe-preview-media-action, .dwe-extension-button,
-        .dwe-selection-quote, .dwe-video-start, .dwe-video-toggle, .dwe-music-play)) {
+        .dwe-selection-quote)) {
     transition: box-shadow 160ms ease-out;
   }
 }

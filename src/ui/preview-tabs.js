@@ -4,20 +4,81 @@ import { createTabDragIcon } from './drag-icon.js';
 
 const { createElement: h, useEffect, useRef } = react;
 
-// Only the inline capsule folds. Keep the label and its click/drag target
-// mounted, and avoid re-rendering the Explorer when the idle timer fires.
-export function watchPreviewLabel(label) {
-  let timer;
+const verticalReader = '.cm-scroller, .dwe-text, .dwe-markdown-scroll, .dwe-pdf-scroll, .dwe-diff-scroll, .dshpx-scroll';
+const frames = '.dwe-office-frame, .dwe-html-preview';
+
+// The portal may acquire a reader after the label mounts, or exchange a
+// document for a diff. Track the document viewport, not nested code blocks.
+function watchReaderPosition(anchor, report, signal) {
+  const body = anchor.parentElement;
+  const options = { signal, capture: true, passive: true };
+  let reader, embedded, htmlTop = true;
+  function update() {
+    if (!reader) return report(undefined);
+    const top = body.scrollTop <= 0 && (reader.matches('.dwe-html-preview') ? htmlTop : reader.scrollTop <= 0);
+    report(top);
+  }
+  function scroll(event) {
+    if (event.target === body || event.target === reader) update();
+    else if (event.target.matches?.(verticalReader)) {
+      reader = event.target;
+      update();
+    }
+  }
+  function connect() {
+    const frame = anchor.querySelector(frames);
+    if (frame !== embedded) htmlTop = true;
+    embedded = frame;
+    reader = anchor.querySelector('.dwe-diff-scroll') ?? anchor.querySelector(verticalReader) ?? frame;
+    if (frame?.matches('.dwe-office-frame')) {
+      const doc = frame.contentDocument;
+      if (doc) {
+        reader = doc.querySelector('.de-grid, .de-scroll') ?? frame;
+        doc.addEventListener('scroll', officeScroll, options);
+      }
+    }
+    if (frame?.matches('.dwe-html-preview')) frame.contentWindow?.postMessage('dwe-query-top', '*');
+    update();
+  }
+  function officeScroll(event) {
+    if (!anchor.contains(embedded) || event.target.ownerDocument !== embedded?.contentDocument ||
+        !event.target.matches?.('.de-scroll, .de-grid')) return;
+    reader = event.target;
+    update();
+  }
+  body.addEventListener('scroll', scroll, options);
+  anchor.addEventListener('load', event => {
+    if (event.target.matches?.(frames)) connect();
+  }, options);
+  window.addEventListener('message', event => {
+    if (!embedded?.matches('.dwe-html-preview') || event.source !== embedded.contentWindow ||
+        event.data?.type !== 'dwe-html-top' || typeof event.data.top !== 'boolean') return;
+    htmlTop = event.data.top;
+    update();
+  }, options);
+  const observer = new MutationObserver(records => {
+    if (!reader || (!embedded && !anchor.contains(reader)) || (embedded && !anchor.contains(embedded)) ||
+        records.some(record => [...record.addedNodes].some(node => node.matches?.('.dwe-file-comparison')))) connect();
+  });
+  observer.observe(anchor, { childList: true, subtree: true });
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  connect();
+}
+
+// Keep the click and drag target mounted throughout the fold.
+export function watchPreviewLabel(label, anchor) {
+  let timer, atTop;
   const active = ':hover, :has(:focus-visible)';
   function expand() {
     clearTimeout(timer);
     label.removeAttribute('data-dwe-label-folded');
   }
+  function fold() {
+    if (!atTop && !label.matches(active)) label.setAttribute('data-dwe-label-folded', '');
+  }
   function schedule() {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (!label.matches(active)) label.setAttribute('data-dwe-label-folded', '');
-    }, 2000);
+    if (!atTop) timer = setTimeout(fold, atTop === false ? 1000 : 2000);
   }
   const controller = new AbortController();
   const options = { signal: controller.signal };
@@ -26,6 +87,14 @@ export function watchPreviewLabel(label) {
   label.addEventListener('pointerleave', schedule, options);
   label.addEventListener('focusout', schedule, options);
   if (!label.matches(active)) schedule();
+  if (anchor) watchReaderPosition(anchor, top => {
+    if (top === atTop) return;
+    atTop = top;
+    clearTimeout(timer);
+    if (top) expand();
+    else if (top === false) fold();
+    else schedule();
+  }, controller.signal);
   return () => {
     controller.abort();
     expand();

@@ -6,6 +6,7 @@ import { translatePreviewFloat, visibleFloatRect } from './preview-float-size.js
 
 const motionAttribute = 'data-dwe-float-motion';
 const sidebarMotionAttribute = 'data-dwe-float-sidebar-moving';
+const drawerAttribute = 'data-dwe-float-with-drawer';
 const collapsingAttribute = 'data-dwe-float-collapsing';
 
 export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize, onRestore, motionEnabled, showFolder, parking, snap }) {
@@ -92,6 +93,11 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     previous?.cancel?.();
   }
 
+  function forgetDrawer(window) {
+    window.drawerReturn = undefined;
+    window.element.removeAttribute(drawerAttribute);
+  }
+
   function apply({ entry, element }) {
     const { maximized, dockOrder } = entry.window ?? {};
     element.toggleAttribute('data-dwe-float-maximized', Boolean(maximized));
@@ -141,6 +147,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
   }
 
   function setState(window, state) {
+    forgetDrawer(window);
     const previous = window.entry.window;
     window.entry.window = state;
     apply(window);
@@ -158,10 +165,10 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     return window && (window.slot || window.entry.unpinned) && window.entry.window?.dockOrder === undefined;
   }
 
-  function minimize(window) {
+  function minimize(window, withDrawer = false) {
     const { element, entry } = window;
     cancelFileOpen(entry);
-    const source = playFullMotion() ? element.getBoundingClientRect() : undefined;
+    const source = !withDrawer && playFullMotion() ? element.getBoundingClientRect() : undefined;
     const destination = source && window.slot?.getBoundingClientRect();
     const interrupted = element.hasAttribute(motionAttribute) || element.hasAttribute(sidebarMotionAttribute);
     if (entry.unpinned) pin(entry);
@@ -173,6 +180,13 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     }
     setState(window, { ...entry.window, dockOrder: ++order,
       minimizedFromInline: entry.window?.restoreToInline || entry.window?.minimizedFromInline });
+    if (withDrawer) {
+      // The rail is already clickable. The live window follows the drawer CSS
+      // until it is offscreen, without a separate flight to the shortcut.
+      window.drawerReturn = { order: entry.window.dockOrder, side: entry.window.snapSide,
+        active: entry.stack?.active, session: entry.sessionId };
+      element.setAttribute(drawerAttribute, '');
+    }
     if (destination?.width && destination.height) animate(window, source, destination, interrupted ? undefined : source);
     else if (source) window.frame = requestAnimationFrame(() => animate(window, source, window.slot?.getBoundingClientRect()));
   }
@@ -184,6 +198,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     return state?.snapSide && !state.maximized && state.dockOrder === undefined && !entry.explicitClose;
   }
 
+  const overlaps = (a, b) => a === 'all' || b === 'all' || a === b;
   let sidebarState, snapOrder = 0;
   function claimSnap(entry) {
     if (!visibleSnap(entry)) return;
@@ -198,7 +213,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       if (other.entry === entry || other.entry.sessionId !== entry.sessionId || !visibleSnap(other.entry)) continue;
       const side = entry.window.snapSide;
       const occupied = other.entry.window.snapSide;
-      if (side !== 'all' && occupied !== 'all' && side !== occupied) continue;
+      if (!overlaps(side, occupied)) continue;
       // A second file can open before React mounts the first shortcut button.
       minimize(other);
       changed = true;
@@ -213,16 +228,42 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
     sidebarState = { sessionId, expanded, fullscreen, paired };
     const closing = same && previous.expanded && !expanded;
     const merging = same && previous.paired && !paired;
-    if (!closing && !fullscreen && !merging) return;
-    const attached = [...windows.values()].filter(({ entry }) => entry.sessionId === sessionId && visibleSnap(entry));
+    const local = [...windows.values()].filter(({ entry }) => entry.sessionId === sessionId);
+    const attached = local.filter(({ entry }) => visibleSnap(entry));
+    if (closing) {
+      for (const window of attached) minimize(window, true);
+      if (attached.length) publish();
+      return;
+    }
+    if (!expanded) return;
+    // A manual restore, even if immediately minimized again, consumes the
+    // return. Never evict a new reader to resume a previous one.
+    const returning = local.filter(window => window.drawerReturn)
+      .sort((a, b) => b.snapOrder - a.snapOrder);
+    let changed = false;
+    for (const window of returning) {
+      const { entry, drawerReturn: saved } = window;
+      forgetDrawer(window);
+      if (fullscreen || saved.session !== sessionId || saved.order !== entry.window?.dockOrder ||
+          saved.side !== entry.window.snapSide || saved.active !== entry.stack?.active ||
+          entry.window.maximized || entry.explicitClose || entry.needsOpen || entry.stack?.suspended ||
+          attached.some(other => !paired || overlaps(saved.side, other.entry.window.snapSide))) continue;
+      // Retain the actual snap (including a manually chosen half), without
+      // taking focus or invoking normal shortcut placement.
+      setState(window, { ...entry.window, dockOrder: undefined });
+      attached.push(window);
+      changed = true;
+    }
     if (fullscreen) {
       for (const window of attached) window.snap?.center();
       return;
     }
-    // A merge leaves one slot. Keep the most recently attached reader.
-    if (!closing) attached.sort((a, b) => b.snapOrder - a.snapOrder).shift();
-    for (const window of attached) minimize(window);
-    if (attached.length) publish();
+    if (merging && attached.length > 1) {
+      attached.sort((a, b) => b.snapOrder - a.snapOrder).shift();
+      for (const window of attached) minimize(window);
+      changed = true;
+    }
+    if (changed) publish();
   }
 
   function connectInput({ entry, element }) {
@@ -457,6 +498,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
         window.snap?.dispose();
         if (windows.get(entry) !== window) return;
         cancelMotion(window);
+        forgetDrawer(window);
         delete entry.floatControls;
         windows.delete(entry);
         backdrop?.schedule();
@@ -489,6 +531,7 @@ export function createPreviewFloatDock({ focus, close, persist, pin, onMinimize,
       const window = windows.get(entry);
       if (window) {
         cancelMotion(window);
+        forgetDrawer(window);
         apply(window);
         claimSnap(entry);
         backdrop?.schedule();

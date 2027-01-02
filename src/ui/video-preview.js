@@ -1,33 +1,67 @@
 import { t as trExplorer } from '../locales/index.js';
-import { disks } from './workspace.js';
 import { makeThumbnail } from './thumbnail.js';
-import { MediaProgress, mediaButton, mediaIcon } from './media-controls.js';
-import { formatSize } from './file-size.js';
+import { mediaButton, timeLabel } from './media-controls.js';
 import { bufferMediaSource, mediaCanSeek, openMediaSource, releaseMediaSource } from './media-source.js';
 
-const { createElement: h, useCallback, useEffect, useId, useRef, useState } = react;
+const { createElement: h, useCallback, useEffect, useRef, useState } = react;
 
-function VideoPlaybackBar({ playback, seek, play }) {
-  const toggle = playback.playing ? 'pause' : playback.ended ? 'replay' : 'play';
-  const label = { pause: trExplorer('ui.pause'), replay: trExplorer('ui.replay'), play: trExplorer('ui.play') }[toggle];
-  return h('div', {
-    className: 'dwe-video-dock', 'data-autohide': !playback.ended || undefined,
-  }, h('div', { className: 'dwe-video-control-row' },
-    h('div', { className: 'dwe-video-controls' }, h(MediaProgress, { ...playback, seek })),
-    mediaButton(toggle, label, play, 'dwe-video-toggle')));
+function clock(seconds) {
+  return timeLabel(seconds).padStart(5, '0');
+}
+
+function VideoPlaybackBar({ playback, seek, play, muted, toggleMute }) {
+  const [tip, setTip] = useState(null);
+  const { current, duration, playing, ended, buffered } = playback;
+  const length = Number.isFinite(duration) ? duration : 0;
+  const ratio = length ? current / length : 0;
+  const toggle = playing ? 'pause' : ended ? 'replay' : 'play';
+  const label = playing ? trExplorer('ui.pause') : ended ? trExplorer('ui.replay') : trExplorer('ui.play');
+  const time = clock(current) + ' / ' + clock(length);
+  function point(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTip(Math.max(0, Math.min(1, (event.clientX - rect.left - 5.5) / Math.max(1, rect.width - 11))));
+  }
+  return h(react.Fragment, null,
+    mediaButton(toggle, label, play, 'dwe-video-start'),
+    h('div', { className: 'dwe-video-dock' },
+      h('div', { className: 'dwe-video-track' },
+        h('input', {
+          type: 'range', min: 0, max: length, step: 'any', value: current, disabled: !length,
+          'aria-label': trExplorer('ui.playbackPosition'), 'aria-valuetext': time,
+          style: { '--played': ratio * 100 + '%', '--buffered': (length ? buffered / length * 100 : 0) + '%' },
+          onPointerDown: point, onPointerMove: point, onPointerLeave: () => setTip(null),
+          onPointerUp: () => setTip(null), onPointerCancel: () => setTip(null),
+          onChange: event => seek(Number(event.currentTarget.value)),
+        }),
+        tip !== null && length > 0 && h('span', { style: { left: 'clamp(3em,' + tip * 100 + '%,100% - 3em)' } }, clock(tip * length))),
+      h('div', { className: 'dwe-video-control-row' },
+        mediaButton(toggle, label, play, 'dwe-video-toggle'),
+        h('span', null, time),
+        mediaButton(muted ? 'muted' : 'sound', muted ? trExplorer('ui.unmute') : trExplorer('ui.mute'), toggleMute, 'dwe-video-toggle'))));
 }
 
 export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onReady, onMediaSize }) {
   const player = useRef(null);
   const restorePlayback = useRef(null);
-  const infoId = useId();
+  const pendingSeek = useRef(null);
   const [started, setStarted] = useState(false);
   const [poster, setPoster] = useState(null);
   const [source, setSource] = useState(null);
   const [useBuffer, setUseBuffer] = useState(false);
-  const [size, setSize] = useState(file.size);
+  const [muted, setMuted] = useState(false);
   const [aspect, setAspect] = useState(16 / 9);
-  const [playback, setPlayback] = useState({ current: 0, duration: 0, playing: false, ended: false });
+  const [playback, setPlayback] = useState({ current: 0, buffered: 0, duration: 0, playing: false, ended: false });
+  const idleTimer = useRef(null);
+  const [idle, setIdle] = useState(false);
+  const showControls = useCallback(event => {
+    clearTimeout(idleTimer.current);
+    setIdle(false);
+    if (playback.playing && !event?.buttons) idleTimer.current = setTimeout(() => setIdle(true), 1000);
+  }, [playback.playing]);
+  useEffect(() => {
+    showControls();
+    return () => clearTimeout(idleTimer.current);
+  }, [showControls]);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -40,21 +74,19 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
-    void makeThumbnail(file.absolute, mime, signal, root, true, beforePresent, (width, height) => {
-      if (!player.current?.videoWidth) fit(width, height);
+    void makeThumbnail(file.absolute, mime, signal, root, true, beforePresent, (width, height, duration) => {
+      if (!player.current?.videoWidth) {
+        fit(width, height);
+        setPlayback(previous => ({ ...previous, duration }));
+      }
     }).then(image => {
       if (!signal.aborted) setPoster(image);
     }).catch(async () => {
       await beforePresent?.();
       if (!controller.signal.aborted) onReady?.();
     });
-    if (file.size === undefined) {
-      void disks.locate(file.absolute, controller.signal, root).then(info => {
-        if (!controller.signal.aborted) setSize(info.size);
-      }, () => {});
-    }
     return () => controller.abort();
-  }, [file.absolute, file.size, root, mime, beforePresent, onReady, fit]);
+  }, [file.absolute, root, mime, beforePresent, onReady, fit]);
 
   useEffect(() => {
     if (!started) return;
@@ -94,8 +126,12 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
   function sync(event) {
     const video = event.currentTarget;
     if (restorePlayback.current) return;
+    let buffered = 0;
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (video.buffered.start(i) <= video.currentTime) buffered = video.buffered.end(i);
+    }
     setPlayback({
-      current: video.currentTime, duration: video.duration,
+      buffered, current: pendingSeek.current ?? video.currentTime, duration: video.duration,
       playing: !video.paused && !video.ended, ended: video.ended,
     });
   }
@@ -109,17 +145,28 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
       video.currentTime = Math.min(restore.current, video.duration);
       if (restore.playing) void video.play().catch(() => {});
     }
+    if (pendingSeek.current !== null) {
+      const time = pendingSeek.current;
+      pendingSeek.current = null;
+      seek(time);
+    }
     sync(event);
   }
 
   function seek(time) {
     const video = player.current;
-    if (!video || !Number.isFinite(time) || !Number.isFinite(video.duration)) return;
+    if (!Number.isFinite(time)) return;
+    if (!video || !Number.isFinite(video.duration)) {
+      pendingSeek.current = time;
+      setPlayback(previous => ({ ...previous, current: time }));
+      if (!started) play();
+      return;
+    }
     const current = Math.max(0, Math.min(time, video.duration));
     const restore = restorePlayback.current;
     if (restore) restore.current = current;
     else if (!useBuffer && !source?.url.startsWith('blob:') && !mediaCanSeek(video, current)) {
-      recover(video, current, !video.paused && !video.ended);
+      recover(video, current, !ready || (!video.paused && !video.ended));
     } else video.currentTime = current;
     setPlayback(previous => ({ ...previous, current, ended: current === video.duration && previous.ended }));
   }
@@ -148,27 +195,24 @@ export function VideoPreview({ file, root, mime, onConfirm, beforePresent, onRea
   const message = failed ? trExplorer('ui.cannotPreviewThisVideo')
     : restorePlayback.current && ready ? trExplorer('ui.seeking') : started && !ready ? trExplorer('ui.loadingVideo') : null;
   return h('div', { className: 'dwe-video-viewport', 'aria-label': trExplorer('ui.videoPreview'), style: { '--dwe-video-aspect': aspect } },
-    h('div', { className: 'dwe-video-stage' },
+    h('div', {
+      className: 'dwe-video-stage', 'data-playing': playback.playing || undefined, 'data-idle': idle || undefined,
+      onPointerEnter: showControls, onPointerMove: showControls, onPointerDown: showControls,
+      onPointerUp: showControls, onPointerCancel: showControls, onKeyDown: showControls,
+      onClick: event => {
+        if (!failed && !event.target.closest('button, input')) play();
+      },
+    },
       poster && !ready && h('img', { className: 'dwe-video-frame', src: poster, alt: '', draggable: false,
         onLoad: onReady, onError: onReady }),
       source && h('video', {
-        ref: player, className: 'dwe-video-frame', src: source.url, playsInline: true, autoPlay: !useBuffer,
+        ref: player, className: 'dwe-video-frame', src: source.url, playsInline: true, muted, onProgress: sync, autoPlay: !useBuffer,
         'data-ready': ready || undefined,
         onResize: event => fit(event.currentTarget.videoWidth, event.currentTarget.videoHeight),
         onLoadedMetadata: loadedMetadata, onDurationChange: sync, onTimeUpdate: sync, onSeeked: sync,
         onPlay: sync, onPause: sync, onEnded: sync,
         onLoadedData: () => setReady(true), onError: mediaError,
       }),
-      !started && h('div', { className: 'dwe-video-intro' },
-        mediaButton('videoPlay', trExplorer('ui.playVideo'), play, 'dwe-video-start'),
-        h('div', { className: 'dwe-video-details' },
-          h('div', { className: 'dwe-video-name', title: file.name }, file.name),
-          h('div', { className: 'dwe-video-size' }, h('span', null, formatSize(size)),
-            h('button', { type: 'button', className: 'dwe-video-info', 'aria-label': trExplorer('ui.videoInformation'),
-              'aria-describedby': infoId }, mediaIcon('info', 10))),
-          h('div', { className: 'dwe-video-tooltip', role: 'tooltip', id: infoId },
-            h('span', { className: 'dwe-video-meta-file' }, file.name),
-            h('span', null, trExplorer('ui.video') + formatSize(size) + ' · ' + mime)))),
-      message && h('span', { className: 'dwe-video-message', role: 'status' }, message),
-      ready && !failed && h(VideoPlaybackBar, { playback, seek, play })));
+      !failed && h(VideoPlaybackBar, { playback, seek, play, muted, toggleMute: () => setMuted(value => !value) }),
+      message && h('span', { className: 'dwe-video-message', role: 'status' }, message)));
 }

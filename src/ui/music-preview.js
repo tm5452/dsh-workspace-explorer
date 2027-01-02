@@ -87,7 +87,7 @@ function MusicDetails({ track, file, active, playing }) {
 
 function playButton(track, playing) {
   return mediaButton(playing ? 'musicPause' : 'musicPlay', playing ? trExplorer('ui.pause') : trExplorer('ui.play'),
-    () => toggleMusic(track), 'dwe-music-play', !track?.url || track.failed);
+    () => toggleMusic(track), playing ? 'dwe-music-play dwe-music-pause' : 'dwe-music-play', !track?.url || track.failed);
 }
 
 function MusicCard({ track, file, active, playing }) {

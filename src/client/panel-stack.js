@@ -96,7 +96,7 @@ export function createPanelStack(getWidth, getGroup, sidebar, saveLayout) {
 
   function layout(col) {
     if (!panel) return;
-    const wanted = col.audio ? { lower: col.audioHeight ?? 1 } : col.preferred;
+    const wanted = col.audio ? { lower: col.audioHeight ?? 158 } : col.preferred;
     const previous = col.sizes;
     const sizes = col.sizes = panelHeights(available, wanted, col.open);
     if (col.open && !previous.lower && !drag && previous.upper > sizes.upper) {

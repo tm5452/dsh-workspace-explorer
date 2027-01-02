@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.45/dsh-workspace-explorer-2.0.0-beta.45.tgz">Download&nbsp;2.0.0-beta.45</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.45">Release&nbsp;notes</a>
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/download/v2.0.0-beta.50/dsh-workspace-explorer-2.0.0-beta.50.tgz">Download&nbsp;2.0.0-beta.50</a> · <a href="https://github.com/tm5452/dsh-workspace-explorer/releases/tag/v2.0.0-beta.50">Release&nbsp;notes</a>
 </p>
 
 <p align="center">
@@ -24,11 +24,11 @@
 
 On desktop, local file links and delivery cards in AI replies follow your opening preference and retain line numbers.
 
-## Install 2.0.0-beta.45
+## Install 2.0.0-beta.50
 
 **Pre-release.** Use `dsh-workspace-explorer@beta` to follow the experimental channel. For the stable sidebar, install `dsh-workspace-explorer@latest`.
 
-1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.45` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
+1. Open **Plugins → Add plugin** in DSH. Enter `dsh-workspace-explorer@2.0.0-beta.50` or select the downloaded `.tgz` file. If you previously linked a development directory, remove that entry first.
 2. Fully quit and restart DSH. For a standalone WebUI, restart the web service and follow [Remote access](#remote-access).
 3. Open a workspace and click **+** in the right sidebar. Choose **File Explorer** to browse the current workspace, or click the computer icon to browse drives and volumes.
 4. Select a file to preview it. Right-click for file actions. Double-click or press Enter to use your configured opening method.
@@ -38,7 +38,7 @@ The same package works with compatible DSH hosts on Windows, macOS and Linux. Fi
 To install into the web profile from a terminal, run
 
 ```sh
-dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.45
+dsh plugin --profile web add dsh-workspace-explorer@2.0.0-beta.50
 ```
 
 ### Language
@@ -71,7 +71,7 @@ Choose **File opening presets** in the plugin settings. **Default** opens a floa
 - Hover over the filename to reveal the pin button. Click the name to locate the file, or choose **Locate in new tab** to keep the current preview open. The preview menu also offers **Open with default app**.
 - Switch between the bottom pane, a floating window and a maximized preview from **…**. A reader can move with the file, keeping your place. Closing a file or leaving a reader inactive for 30 minutes can release it.
 - Each sidebar column can hold one snapped preview. When you open or restore a preview, it follows the originating tab even after you change folders. If the tab is gone or there is no source tab, the preview spans both columns.
-- A new snap minimizes only the previews it overlaps. Closing the sidebar minimizes its snapped previews to the shortcut rail. Independent and maximized windows stay open.
+- A new snap minimizes only the previews it overlaps. Snapped previews slide out with the sidebar. Their shortcuts become available immediately. When you reopen the sidebar, each untouched preview slides back into its original column. Files you opened or minimized in the meantime keep their current state. Independent and maximized windows stay open.
 - Closing the bottom preview or clearing the selection releases its reader after five seconds. Reopening cancels the timer. Readers shared with shortcuts or windows stay loaded.
 - When the sidebar enters full screen, the snapped preview animates to its default size in the center. Snapping resumes when you leave full screen.
 - Drag a docked window by its title bar to restore its floating size. The pointer stays the same distance from the right edge as the width changes. Ordinary window dragging is unchanged.
@@ -100,7 +100,12 @@ PDF.js and the Office engine are bundled. Desktop previews are processed locally
 | Word, Excel and PowerPoint | Preview DOC, DOCX, XLS, XLSX, XLSM, PPT and PPTX. Switch worksheets or zoom documents. XLSM previews do not run macros. Hover over a Word preview to reveal the outline in the upper left. Click outside the outline to dismiss it. |
 | Markdown | Switch between rendered text and source. Headings, lists, tasks, quotes, tables, code blocks and local images are supported. Raw HTML appears as text. Remote images are not fetched. |
 | Images and media | Pan and zoom images, then use the fit button to reset them. Preview common audio and video formats. |
-| Other files | View plain text, source code and selected archives and 3D model formats. |
+| Text and code | Edit UTF-8 workspace files such as `.txt` and `.ps1` in the native DSH editor, in a floating or maximized preview. Use Save or Ctrl+S (Command+S on macOS). Quote selections in either mode. If the native editor or file access is unavailable, the original read-only preview remains available. |
+| Other files | View selected archives and 3D model formats. |
+
+Text and Markdown source follow the DSH terminal font size. The editor toolbar appears when you open a floating or maximized preview. DSH 0.4.1-alpha.2 adds editing. Earlier viewers open read-only, with the plugin text reader as a fallback.
+
+Unsaved edits are kept in memory for the current session when switching files. Save before refreshing or exiting. Explorer will not overwrite a file changed on disk.
 
 Select content in plain text, Markdown, Word, Excel or PowerPoint and choose **Quote in chat** to reference the selection.
 

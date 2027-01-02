@@ -50,19 +50,23 @@ export function usePreviewFileMenu(sessionId, { openLocal, send, renamed }) {
     } catch (error) { setError(error?.message || String(error)); }
   }
 
-  function actions(item) {
-    return { invoke: id => invoke(id, item), groups: [
-      { label: trExplorer('ui.chatActions'), items: [
+  function actions(item, compact = false) {
+    const items = [
+      { id: 'system', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
+      { id: 'reveal', divider: !compact, label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') },
+    ];
+    const groups = [{ label: trExplorer('ui.manageFiles'), items }];
+    if (!compact) {
+      groups.unshift({ label: trExplorer('ui.chatActions'), items: [
         { id: 'composer-path', label: trExplorer('ui.referenceInChat'), icon: icon('path') },
         { id: 'composer-attach', label: trExplorer('ui.attachFile'), icon: icon('copy') },
-      ] },
-      { label: trExplorer('ui.manageFiles'), items: [
-        { id: 'system', label: trExplorer('ui.openWithDefaultApp'), icon: icon('external') },
-        { id: 'reveal', label: trExplorer('ui.showIn', { app: localText(fileManagerLabel) }), icon: icon('reveal') },
+      ] });
+      items.push(
         { id: 'path', label: trExplorer('ui.copyPath'), icon: icon('path') },
         { id: 'rename', label: trExplorer('ui.rename'), icon: icon('edit') },
-      ] },
-    ] };
+      );
+    }
+    return { invoke: id => invoke(id, item), groups };
   }
 
   return { show, actions, openSystem: item => invoke('system', item), reveal, render: h(react.Fragment, null,
